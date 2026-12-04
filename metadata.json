@@ -1,0 +1,6 @@
+{
+  "name": "Mô Hình 3D Vũ Trụ Hố Đen",
+  "description": "Mô phỏng 3D tương tác hố đen vũ trụ với đĩa bồi tụ hạt phát sáng, thấu kính hấp dẫn tương đối tính, dải Ngân Hà và quỹ đạo hành tinh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
