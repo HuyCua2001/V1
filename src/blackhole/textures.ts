@@ -102,16 +102,16 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
     bumpCtx.fillRect(0, y, width, h);
   }
 
-  // Crisp multi-scale impact craters
-  for (let i = 0; i < 240; i++) {
+  // Crisp multi-scale impact craters + ejecta rays & micro-pits
+  for (let i = 0; i < 380; i++) {
     const x = rand() * width;
     const y = rand() * height;
-    const r = 3 + Math.pow(rand(), 1.6) * 32;
+    const r = 2 + Math.pow(rand(), 1.8) * 34;
 
     const craterGrad = colorCtx.createRadialGradient(x, y, r * 0.1, x, y, r);
-    craterGrad.addColorStop(0, 'rgba(36, 7, 4, 0.52)');
-    craterGrad.addColorStop(0.68, 'rgba(118, 34, 19, 0.22)');
-    craterGrad.addColorStop(0.88, 'rgba(215, 96, 54, 0.34)');
+    craterGrad.addColorStop(0, 'rgba(36, 7, 4, 0.56)');
+    craterGrad.addColorStop(0.68, 'rgba(118, 34, 19, 0.24)');
+    craterGrad.addColorStop(0.88, 'rgba(225, 106, 62, 0.38)');
     craterGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     colorCtx.fillStyle = craterGrad;
     colorCtx.beginPath();
@@ -119,19 +119,50 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
     colorCtx.fill();
 
     const bumpGrad = bumpCtx.createRadialGradient(x, y, r * 0.1, x, y, r);
-    bumpGrad.addColorStop(0, 'rgba(24, 24, 24, 0.72)');
-    bumpGrad.addColorStop(0.74, 'rgba(95, 95, 95, 0.3)');
-    bumpGrad.addColorStop(0.9, 'rgba(245, 245, 245, 0.65)');
+    bumpGrad.addColorStop(0, 'rgba(16, 16, 16, 0.82)');
+    bumpGrad.addColorStop(0.74, 'rgba(95, 95, 95, 0.34)');
+    bumpGrad.addColorStop(0.9, 'rgba(250, 250, 250, 0.78)');
     bumpGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
     bumpCtx.fillStyle = bumpGrad;
     bumpCtx.beginPath();
     bumpCtx.arc(x, y, r, 0, Math.PI * 2);
     bumpCtx.fill();
 
-    roughCtx.fillStyle = rand() > 0.5 ? 'rgba(240,240,240,0.28)' : 'rgba(120,120,120,0.25)';
+    roughCtx.fillStyle = rand() > 0.5 ? 'rgba(240,240,240,0.3)' : 'rgba(115,115,115,0.28)';
     roughCtx.beginPath();
     roughCtx.arc(x, y, r * 0.85, 0, Math.PI * 2);
     roughCtx.fill();
+  }
+
+  // Deep canyon rifts & fine mineral grain stippling
+  for (let i = 0; i < 65; i++) {
+    let fx = rand() * width;
+    let fy = rand() * height;
+    colorCtx.strokeStyle = rand() > 0.5 ? 'rgba(32, 6, 3, 0.45)' : 'rgba(218, 112, 68, 0.25)';
+    colorCtx.lineWidth = 1.0 + rand() * 1.8;
+    bumpCtx.strokeStyle = rand() > 0.5 ? 'rgba(20, 20, 20, 0.65)' : 'rgba(225, 225, 225, 0.48)';
+    bumpCtx.lineWidth = colorCtx.lineWidth + 0.5;
+    colorCtx.beginPath();
+    bumpCtx.beginPath();
+    colorCtx.moveTo(fx, fy);
+    bumpCtx.moveTo(fx, fy);
+    for (let s = 0; s < 5; s++) {
+      fx += (rand() - 0.5) * 58;
+      fy += (rand() - 0.5) * 32;
+      colorCtx.lineTo(fx, fy);
+      bumpCtx.lineTo(fx, fy);
+    }
+    colorCtx.stroke();
+    bumpCtx.stroke();
+  }
+  for (let i = 0; i < 900; i++) {
+    const gx = rand() * width;
+    const gy = rand() * height;
+    const gs = 1 + rand() * 3.5;
+    colorCtx.fillStyle = rand() > 0.5 ? 'rgba(255, 165, 110, 0.16)' : 'rgba(25, 6, 2, 0.18)';
+    colorCtx.fillRect(gx, gy, gs, gs);
+    bumpCtx.fillStyle = rand() > 0.5 ? 'rgba(235, 235, 235, 0.28)' : 'rgba(30, 30, 30, 0.28)';
+    bumpCtx.fillRect(gx, gy, gs, gs);
   }
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -196,26 +227,45 @@ export function createRingedPlanetTextures(
   pCtx.fillRect(0, 0, w, h);
 
   const rand = createRng(palette === 'amber' ? 7711 : 4455);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 200; i++) {
     const y = rand() * h;
-    const bandH = 1.5 + rand() * 9;
+    const bandH = 1.2 + rand() * 8;
     pCtx.fillStyle =
       palette === 'amber'
         ? rand() > 0.5
-          ? 'rgba(255, 246, 224, 0.18)'
-          : 'rgba(84, 54, 30, 0.18)'
+          ? 'rgba(255, 246, 224, 0.22)'
+          : 'rgba(84, 54, 30, 0.22)'
         : rand() > 0.5
-          ? 'rgba(225, 248, 255, 0.2)'
-          : 'rgba(20, 48, 78, 0.18)';
+          ? 'rgba(225, 248, 255, 0.24)'
+          : 'rgba(20, 48, 78, 0.22)';
     pCtx.fillRect(0, y, w, bandH);
+  }
+
+  // Zonal shear eddies & turbulent atmospheric cells
+  for (let i = 0; i < 120; i++) {
+    const ex = rand() * w;
+    const ey = h * 0.1 + rand() * (h * 0.8);
+    const rx = 12 + rand() * 38;
+    const ry = 2.5 + rand() * 7;
+    pCtx.fillStyle =
+      palette === 'amber'
+        ? rand() > 0.5
+          ? 'rgba(255, 232, 188, 0.22)'
+          : 'rgba(110, 62, 28, 0.2)'
+        : rand() > 0.5
+          ? 'rgba(215, 248, 255, 0.24)'
+          : 'rgba(26, 68, 108, 0.22)';
+    pCtx.beginPath();
+    pCtx.ellipse(ex, ey, rx, ry, (rand() - 0.5) * 0.16, 0, Math.PI * 2);
+    pCtx.fill();
   }
 
   // Subtle Great Storm oval
   const sx = w * 0.62;
   const sy = h * 0.6;
   const stormGrad = pCtx.createRadialGradient(sx, sy, 4, sx, sy, 44);
-  stormGrad.addColorStop(0, palette === 'amber' ? 'rgba(210, 118, 68, 0.55)' : 'rgba(220, 248, 255, 0.55)');
-  stormGrad.addColorStop(0.65, palette === 'amber' ? 'rgba(240, 175, 115, 0.25)' : 'rgba(130, 195, 240, 0.25)');
+  stormGrad.addColorStop(0, palette === 'amber' ? 'rgba(210, 118, 68, 0.62)' : 'rgba(220, 248, 255, 0.62)');
+  stormGrad.addColorStop(0.65, palette === 'amber' ? 'rgba(240, 175, 115, 0.28)' : 'rgba(130, 195, 240, 0.28)');
   stormGrad.addColorStop(1, 'rgba(0,0,0,0)');
   pCtx.fillStyle = stormGrad;
   pCtx.beginPath();
@@ -951,6 +1001,206 @@ export function createCustomPlanetTextures(
       bCtx.fillStyle = rand() > 0.5 ? '#e5e5e5' : '#4a4a4a';
       bCtx.fillRect(x, y, bw, bh);
     }
+  } else if (archetype === 'crimson_basalt') {
+    cCtx.fillStyle = '#2d0b0c';
+    cCtx.fillRect(0, 0, w, h);
+
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 200; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 6 + rand() * 28;
+      cCtx.fillStyle = rand() > 0.45 ? 'rgba(90, 20, 22, 0.72)' : 'rgba(28, 10, 12, 0.8)';
+      cCtx.beginPath();
+      cCtx.arc(x, y, r, 0, Math.PI * 2);
+      cCtx.fill();
+
+      bCtx.fillStyle = rand() > 0.5 ? '#d8d8d8' : '#3a3a3a';
+      bCtx.beginPath();
+      bCtx.arc(x, y, r * 0.85, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+    for (let i = 0; i < 42; i++) {
+      let x = rand() * w;
+      let y = rand() * h;
+      cCtx.strokeStyle = '#fb7185';
+      eCtx.strokeStyle = rand() > 0.4 ? '#f43f5e' : '#fb923c';
+      cCtx.lineWidth = 1.6;
+      eCtx.lineWidth = 2.4;
+      cCtx.beginPath();
+      eCtx.beginPath();
+      cCtx.moveTo(x, y);
+      eCtx.moveTo(x, y);
+      for (let s = 0; s < 5; s++) {
+        x += (rand() - 0.5) * 60;
+        y += (rand() - 0.5) * 36;
+        cCtx.lineTo(x, y);
+        eCtx.lineTo(x, y);
+      }
+      cCtx.stroke();
+      eCtx.stroke();
+    }
+
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  } else if (archetype === 'golden_dune_ring') {
+    const grad = cCtx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, '#92400e');
+    grad.addColorStop(0.3, '#f59e0b');
+    grad.addColorStop(0.55, '#fde68a');
+    grad.addColorStop(0.8, '#d97706');
+    grad.addColorStop(1.0, '#78350f');
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 160; i++) {
+      const y = rand() * h;
+      cCtx.fillStyle = rand() > 0.5 ? 'rgba(254, 243, 199, 0.28)' : 'rgba(146, 64, 14, 0.22)';
+      cCtx.fillRect(0, y, w, 2 + rand() * 9);
+      bCtx.fillStyle = rand() > 0.5 ? '#cfcfcf' : '#555555';
+      bCtx.fillRect(0, y, w, 2 + rand() * 8);
+    }
+  } else if (archetype === 'arctic_glacier') {
+    const grad = cCtx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, '#f0f9ff');
+    grad.addColorStop(0.32, '#bae6fd');
+    grad.addColorStop(0.52, '#38bdf8');
+    grad.addColorStop(0.74, '#e0f2fe');
+    grad.addColorStop(1.0, '#f8fafc');
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 95; i++) {
+      cCtx.strokeStyle = 'rgba(255,255,255,0.75)';
+      cCtx.lineWidth = 1.4 + rand() * 2.4;
+      cCtx.beginPath();
+      const x0 = rand() * w;
+      const y0 = rand() * h;
+      cCtx.moveTo(x0, y0);
+      cCtx.lineTo(x0 + (rand() - 0.5) * 160, y0 + (rand() - 0.5) * 90);
+      cCtx.stroke();
+
+      bCtx.strokeStyle = '#ffffff';
+      bCtx.lineWidth = 2;
+      bCtx.beginPath();
+      bCtx.moveTo(x0, y0);
+      bCtx.lineTo(x0 + (rand() - 0.5) * 140, y0 + (rand() - 0.5) * 80);
+      bCtx.stroke();
+    }
+  } else if (archetype === 'iron_core_world') {
+    cCtx.fillStyle = '#475569';
+    cCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 230; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 4 + rand() * 24;
+      cCtx.fillStyle = rand() > 0.45 ? 'rgba(148, 163, 184, 0.46)' : 'rgba(30, 41, 59, 0.58)';
+      cCtx.beginPath();
+      cCtx.arc(x, y, r, 0, Math.PI * 2);
+      cCtx.fill();
+
+      bCtx.fillStyle = rand() > 0.5 ? '#eaeaea' : '#2f2f2f';
+      bCtx.beginPath();
+      bCtx.arc(x, y, r * 0.88, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+  } else if (archetype === 'emerald_jungle') {
+    cCtx.fillStyle = '#064e3b';
+    cCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 240; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const rx = 10 + rand() * 44;
+      const ry = 8 + rand() * 26;
+      cCtx.fillStyle = rand() > 0.35 ? 'rgba(16, 185, 129, 0.52)' : 'rgba(132, 204, 22, 0.42)';
+      cCtx.beginPath();
+      cCtx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+      cCtx.fill();
+
+      bCtx.fillStyle = 'rgba(215, 215, 215, 0.45)';
+      bCtx.beginPath();
+      bCtx.ellipse(x, y, rx * 0.7, ry * 0.7, 0, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+    for (let i = 0; i < 55; i++) {
+      cCtx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      cCtx.beginPath();
+      cCtx.ellipse(rand() * w, rand() * h, 24 + rand() * 52, 5 + rand() * 10, 0, 0, Math.PI * 2);
+      cCtx.fill();
+    }
+  } else if (archetype === 'amethyst_geode') {
+    cCtx.fillStyle = '#2e1065';
+    cCtx.fillRect(0, 0, w, h);
+
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 210; i++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const r = 7 + rand() * 26;
+      const a = rand() * Math.PI;
+      const shades = ['#6d28d9', '#9333ea', '#c084fc', '#e879f9', '#4c1d95'];
+      cCtx.fillStyle = shades[Math.floor(rand() * shades.length)];
+      cCtx.beginPath();
+      cCtx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      cCtx.lineTo(cx + Math.cos(a + 2.1) * r, cy + Math.sin(a + 2.1) * r);
+      cCtx.lineTo(cx + Math.cos(a + 4.2) * r, cy + Math.sin(a + 4.2) * r);
+      cCtx.closePath();
+      cCtx.fill();
+
+      bCtx.fillStyle = rand() > 0.5 ? '#ececec' : '#3e3e3e';
+      bCtx.fillRect(cx - r * 0.4, cy - r * 0.4, r * 0.8, r * 0.8);
+
+      if (rand() > 0.68) {
+        eCtx.fillStyle = 'rgba(217, 70, 239, 0.72)';
+        eCtx.beginPath();
+        eCtx.arc(cx, cy, r * 0.36, 0, Math.PI * 2);
+        eCtx.fill();
+      }
+    }
+
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  } else if (archetype === 'magenta_nebula_gas' || archetype === 'neon_storm_giant') {
+    const grad = cCtx.createLinearGradient(0, 0, 0, h);
+    if (archetype === 'magenta_nebula_gas') {
+      grad.addColorStop(0.0, '#500724');
+      grad.addColorStop(0.26, '#be185d');
+      grad.addColorStop(0.52, '#f472b6');
+      grad.addColorStop(0.78, '#9d174d');
+      grad.addColorStop(1.0, '#3b0764');
+    } else {
+      grad.addColorStop(0.0, '#042f2e');
+      grad.addColorStop(0.28, '#0d9488');
+      grad.addColorStop(0.52, '#22d3ee');
+      grad.addColorStop(0.76, '#0284c7');
+      grad.addColorStop(1.0, '#0f172a');
+    }
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 140; i++) {
+      const y = rand() * h;
+      cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)';
+      cCtx.fillRect(0, y, w, 2 + rand() * 11);
+    }
   } else {
     // Gas Giant, Violet Storm, or Banded Ice Giant
     const grad = cCtx.createLinearGradient(0, 0, 0, h);
@@ -994,6 +1244,92 @@ export function createCustomPlanetTextures(
       cCtx.beginPath();
       cCtx.ellipse(sx, sy, 48, 24, 0, 0, Math.PI * 2);
       cCtx.fill();
+    }
+  }
+
+  // Universal Ultra-Detailed Geological Micro-Relief & Surface Grain Pass for all 24 Planet Archetypes
+  const isGasArchetype =
+    archetype === 'gas_amber' ||
+    archetype === 'violet_storm' ||
+    archetype === 'magenta_nebula_gas' ||
+    archetype === 'neon_storm_giant' ||
+    archetype === 'ringed_ice';
+
+  if (isGasArchetype) {
+    // High-resolution zonal turbulence eddies & miniature storm ovals
+    for (let i = 0; i < 160; i++) {
+      const gx = rand() * w;
+      const gy = h * 0.08 + rand() * (h * 0.84);
+      const rx = 10 + rand() * 38;
+      const ry = 2 + rand() * 7;
+      cCtx.fillStyle =
+        rand() > 0.48 ? 'rgba(255, 255, 255, 0.19)' : 'rgba(10, 12, 24, 0.20)';
+      cCtx.beginPath();
+      cCtx.ellipse(gx, gy, rx, ry, (rand() - 0.5) * 0.14, 0, Math.PI * 2);
+      cCtx.fill();
+
+      bCtx.fillStyle =
+        rand() > 0.5 ? 'rgba(210, 210, 210, 0.24)' : 'rgba(55, 55, 55, 0.24)';
+      bCtx.beginPath();
+      bCtx.ellipse(gx, gy, rx * 0.9, ry * 0.9, 0, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+  } else {
+    // Multi-scale crisp craters + rim highlights + tectonic fissure lines + fine regolith grain
+    for (let i = 0; i < 240; i++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const cr = 2 + Math.pow(rand(), 1.7) * 20;
+
+      cCtx.strokeStyle =
+        rand() > 0.45 ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.26)';
+      cCtx.lineWidth = 1.0 + rand() * 1.2;
+      cCtx.beginPath();
+      cCtx.arc(cx, cy, cr, 0, Math.PI * 2);
+      cCtx.stroke();
+
+      const bg = bCtx.createRadialGradient(cx, cy, cr * 0.1, cx, cy, cr);
+      bg.addColorStop(0, 'rgba(22, 22, 22, 0.62)');
+      bg.addColorStop(0.76, 'rgba(110, 110, 110, 0.24)');
+      bg.addColorStop(0.92, 'rgba(244, 244, 244, 0.62)');
+      bg.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bCtx.fillStyle = bg;
+      bCtx.beginPath();
+      bCtx.arc(cx, cy, cr, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+
+    // Crisp tectonic ridge fractures
+    for (let i = 0; i < 42; i++) {
+      let fx = rand() * w;
+      let fy = rand() * h;
+      cCtx.strokeStyle = rand() > 0.5 ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.24)';
+      cCtx.lineWidth = 0.9 + rand() * 1.4;
+      bCtx.strokeStyle = rand() > 0.5 ? 'rgba(235, 235, 235, 0.46)' : 'rgba(24, 24, 24, 0.52)';
+      bCtx.lineWidth = cCtx.lineWidth + 0.6;
+      cCtx.beginPath();
+      bCtx.beginPath();
+      cCtx.moveTo(fx, fy);
+      bCtx.moveTo(fx, fy);
+      for (let s = 0; s < 4; s++) {
+        fx += (rand() - 0.5) * 46;
+        fy += (rand() - 0.5) * 28;
+        cCtx.lineTo(fx, fy);
+        bCtx.lineTo(fx, fy);
+      }
+      cCtx.stroke();
+      bCtx.stroke();
+    }
+
+    // Fine surface regolith & mineral stippling
+    for (let i = 0; i < 720; i++) {
+      const gx = rand() * w;
+      const gy = rand() * h;
+      const gs = 1 + rand() * 2.8;
+      cCtx.fillStyle = rand() > 0.5 ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.15)';
+      cCtx.fillRect(gx, gy, gs, gs);
+      bCtx.fillStyle = rand() > 0.5 ? 'rgba(232, 232, 232, 0.30)' : 'rgba(28, 28, 28, 0.30)';
+      bCtx.fillRect(gx, gy, gs, gs);
     }
   }
 
@@ -1045,32 +1381,32 @@ export function createAsteroidTextures(renderer: THREE.WebGLRenderer): {
   rCtx.fillRect(0, 0, size, size);
 
   // Fine mineral grain & iron ore veins
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 640; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 2 + rand() * 14;
+    const r = 1.5 + rand() * 12;
     cCtx.fillStyle =
-      rand() > 0.45 ? 'rgba(65, 58, 52, 0.28)' : 'rgba(185, 176, 168, 0.25)';
+      rand() > 0.45 ? 'rgba(55, 48, 42, 0.34)' : 'rgba(195, 186, 178, 0.3)';
     cCtx.beginPath();
     cCtx.arc(x, y, r, 0, Math.PI * 2);
     cCtx.fill();
 
-    bCtx.fillStyle = rand() > 0.5 ? 'rgba(220, 220, 220, 0.26)' : 'rgba(40, 40, 40, 0.26)';
+    bCtx.fillStyle = rand() > 0.5 ? 'rgba(235, 235, 235, 0.34)' : 'rgba(30, 30, 30, 0.34)';
     bCtx.beginPath();
     bCtx.arc(x, y, r, 0, Math.PI * 2);
     bCtx.fill();
   }
 
   // Sharp micro-craters and metallic specular flecks
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 180; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 3 + rand() * 18;
+    const r = 2.5 + rand() * 18;
 
     const cg = cCtx.createRadialGradient(x, y, 1, x, y, r);
-    cg.addColorStop(0, 'rgba(35, 30, 28, 0.65)');
-    cg.addColorStop(0.75, 'rgba(110, 102, 95, 0.25)');
-    cg.addColorStop(0.9, 'rgba(215, 206, 198, 0.38)');
+    cg.addColorStop(0, 'rgba(30, 25, 22, 0.72)');
+    cg.addColorStop(0.75, 'rgba(110, 102, 95, 0.28)');
+    cg.addColorStop(0.9, 'rgba(225, 216, 208, 0.42)');
     cg.addColorStop(1, 'rgba(0,0,0,0)');
     cCtx.fillStyle = cg;
     cCtx.beginPath();
@@ -1078,16 +1414,16 @@ export function createAsteroidTextures(renderer: THREE.WebGLRenderer): {
     cCtx.fill();
 
     const bg = bCtx.createRadialGradient(x, y, 1, x, y, r);
-    bg.addColorStop(0, 'rgba(20, 20, 20, 0.78)');
-    bg.addColorStop(0.84, 'rgba(235, 235, 235, 0.7)');
+    bg.addColorStop(0, 'rgba(14, 14, 14, 0.86)');
+    bg.addColorStop(0.84, 'rgba(245, 245, 245, 0.8)');
     bg.addColorStop(1, 'rgba(128,128,128,0)');
     bCtx.fillStyle = bg;
     bCtx.beginPath();
     bCtx.arc(x, y, r, 0, Math.PI * 2);
     bCtx.fill();
 
-    if (rand() > 0.65) {
-      rCtx.fillStyle = 'rgba(75, 75, 75, 0.5)';
+    if (rand() > 0.6) {
+      rCtx.fillStyle = 'rgba(65, 65, 65, 0.56)';
       rCtx.beginPath();
       rCtx.arc(x, y, r * 0.4, 0, Math.PI * 2);
       rCtx.fill();
@@ -1181,6 +1517,14 @@ export function createPrebakedArchetypeBank(
     'toxic_sulfur',
     'jade_archipelago',
     'bismuth_prism',
+    'crimson_basalt',
+    'golden_dune_ring',
+    'arctic_glacier',
+    'magenta_nebula_gas',
+    'iron_core_world',
+    'emerald_jungle',
+    'amethyst_geode',
+    'neon_storm_giant',
   ];
 
   const allTextures: THREE.Texture[] = [];
