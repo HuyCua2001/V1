@@ -13,7 +13,7 @@ export interface FighterPBRTextures {
 }
 
 export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): FighterPBRTextures {
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   // 1. Ultra-Crisp Brushed Titanium Armor Atlas (1024x1024 SRGB): Sub-panels, AO seams, micro-rivets, cooling slats & hatches
   const size = 1024;
@@ -130,6 +130,9 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   hullAlbedoMap.colorSpace = THREE.SRGBColorSpace;
   hullAlbedoMap.wrapS = THREE.RepeatWrapping;
   hullAlbedoMap.wrapT = THREE.RepeatWrapping;
+  hullAlbedoMap.generateMipmaps = true;
+  hullAlbedoMap.minFilter = THREE.LinearMipmapLinearFilter;
+  hullAlbedoMap.magFilter = THREE.LinearFilter;
   hullAlbedoMap.anisotropy = maxAniso;
 
   // 2. Linear Roughness & Metalness Maps (high contrast between brushed titanium plates & matte seams)
@@ -175,6 +178,9 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   const hullRoughnessMap = new THREE.CanvasTexture(roughCanvas);
   hullRoughnessMap.wrapS = THREE.RepeatWrapping;
   hullRoughnessMap.wrapT = THREE.RepeatWrapping;
+  hullRoughnessMap.generateMipmaps = true;
+  hullRoughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  hullRoughnessMap.magFilter = THREE.LinearFilter;
   hullRoughnessMap.anisotropy = maxAniso;
 
   const metalCanvas = document.createElement('canvas');
@@ -210,6 +216,9 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   const hullMetalnessMap = new THREE.CanvasTexture(metalCanvas);
   hullMetalnessMap.wrapS = THREE.RepeatWrapping;
   hullMetalnessMap.wrapT = THREE.RepeatWrapping;
+  hullMetalnessMap.generateMipmaps = true;
+  hullMetalnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  hullMetalnessMap.magFilter = THREE.LinearFilter;
   hullMetalnessMap.anisotropy = maxAniso;
 
   // 3. Linear Tangent-Space Normal Map for sharp beveled armor grooves, hatches, rivets + radiator louvers
@@ -270,6 +279,9 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   const hullNormalMap = new THREE.CanvasTexture(normCanvas);
   hullNormalMap.wrapS = THREE.RepeatWrapping;
   hullNormalMap.wrapT = THREE.RepeatWrapping;
+  hullNormalMap.generateMipmaps = true;
+  hullNormalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  hullNormalMap.magFilter = THREE.LinearFilter;
   hullNormalMap.anisotropy = maxAniso;
 
   // 4. High-Density Woven Carbon Composite Texture (512x512 Albedo + Roughness)
@@ -295,6 +307,9 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   carbonAlbedoMap.wrapS = THREE.RepeatWrapping;
   carbonAlbedoMap.wrapT = THREE.RepeatWrapping;
   carbonAlbedoMap.repeat.set(5, 5);
+  carbonAlbedoMap.generateMipmaps = true;
+  carbonAlbedoMap.minFilter = THREE.LinearMipmapLinearFilter;
+  carbonAlbedoMap.magFilter = THREE.LinearFilter;
   carbonAlbedoMap.anisotropy = maxAniso;
 
   const carbonRoughCanvas = document.createElement('canvas');
@@ -314,6 +329,10 @@ export function createFighterPBRTextures(renderer: THREE.WebGLRenderer): Fighter
   carbonRoughnessMap.wrapS = THREE.RepeatWrapping;
   carbonRoughnessMap.wrapT = THREE.RepeatWrapping;
   carbonRoughnessMap.repeat.set(5, 5);
+  carbonRoughnessMap.generateMipmaps = true;
+  carbonRoughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  carbonRoughnessMap.magFilter = THREE.LinearFilter;
+  carbonRoughnessMap.anisotropy = maxAniso;
 
   // 5. Procedural Ultra-Smooth Optical Corona + Feathered Anamorphic Flare Textures
   const fSize = 256;

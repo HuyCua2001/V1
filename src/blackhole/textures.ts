@@ -9,6 +9,167 @@ function createRng(seedInit: number): () => number {
   };
 }
 
+function hash3Fast(ix: number, iy: number, iz: number, seed: number): number {
+  let h = (ix * 374761393 + iy * 668265263 + iz * 2147483647 + seed * 1274126177) | 0;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+}
+
+function noise3Fast(x: number, y: number, z: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const n000 = hash3Fast(ix, iy, iz, seed);
+  const n100 = hash3Fast(ix + 1, iy, iz, seed);
+  const n010 = hash3Fast(ix, iy + 1, iz, seed);
+  const n110 = hash3Fast(ix + 1, iy + 1, iz, seed);
+  const n001 = hash3Fast(ix, iy, iz + 1, seed);
+  const n101 = hash3Fast(ix + 1, iy, iz + 1, seed);
+  const n011 = hash3Fast(ix, iy + 1, iz + 1, seed);
+  const n111 = hash3Fast(ix + 1, iy + 1, iz + 1, seed);
+
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+function fbm3Fast(x: number, y: number, z: number, seed: number, octaves = 3): number {
+  let sum = 0;
+  let amp = 0.54;
+  let freq = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise3Fast(x * freq, y * freq, z * freq, seed + i * 97);
+    norm += amp;
+    freq *= 2.12;
+    amp *= 0.48;
+  }
+  return sum / norm;
+}
+
+function ridged3Fast(x: number, y: number, z: number, seed: number): number {
+  const n1 = 1.0 - Math.abs(noise3Fast(x, y, z, seed) * 2.0 - 1.0);
+  const n2 = 1.0 - Math.abs(noise3Fast(x * 2.2, y * 2.2, z * 2.2, seed + 53) * 2.0 - 1.0);
+  return Math.pow(n1 * 0.65 + n2 * 0.35, 2.2);
+}
+
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+}
+
+/**
+ * Renders seamless 3D spherical FBM terrain/cloud/roughness fields onto 320x160 buffers
+ * and blits bilinearly onto 1024x512 target canvases without seams or polar distortion.
+ */
+function paintSeamlessSphereFbm(
+  cCtx: CanvasRenderingContext2D,
+  bCtx: CanvasRenderingContext2D,
+  rCtx: CanvasRenderingContext2D | null,
+  w: number,
+  h: number,
+  seed: number,
+  sampler: (
+    nx: number,
+    ny: number,
+    nz: number,
+    lat: number,
+    fbm: number,
+    ridge: number,
+    detail: number,
+    outRgbaBumpRough: [number, number, number, number, number, number],
+  ) => void,
+) {
+  const sw = 320;
+  const sh = 160;
+  const tmpC = document.createElement('canvas');
+  tmpC.width = sw;
+  tmpC.height = sh;
+  const tcCtx = tmpC.getContext('2d')!;
+  const cImg = tcCtx.createImageData(sw, sh);
+
+  const tmpB = document.createElement('canvas');
+  tmpB.width = sw;
+  tmpB.height = sh;
+  const tbCtx = tmpB.getContext('2d')!;
+  const bImg = tbCtx.createImageData(sw, sh);
+
+  let tmpR: HTMLCanvasElement | null = null;
+  let trCtx: CanvasRenderingContext2D | null = null;
+  let rImg: ImageData | null = null;
+  if (rCtx) {
+    tmpR = document.createElement('canvas');
+    tmpR.width = sw;
+    tmpR.height = sh;
+    trCtx = tmpR.getContext('2d')!;
+    rImg = trCtx.createImageData(sw, sh);
+  }
+
+  const out: [number, number, number, number, number, number] = [0, 0, 0, 255, 128, 180];
+  const cData = cImg.data;
+  const bData = bImg.data;
+  const rData = rImg?.data ?? null;
+
+  for (let py = 0; py < sh; py++) {
+    const v = (py + 0.5) / sh;
+    const phi = v * Math.PI;
+    const sinPhi = Math.sin(phi);
+    const cosPhi = Math.cos(phi);
+    const lat = Math.abs(cosPhi);
+    for (let px = 0; px < sw; px++) {
+      const u = (px + 0.5) / sw;
+      const theta = u * Math.PI * 2;
+      const nx = sinPhi * Math.cos(theta);
+      const ny = cosPhi;
+      const nz = sinPhi * Math.sin(theta);
+
+      const fbm = fbm3Fast(nx * 2.8, ny * 2.8, nz * 2.8, seed, 3);
+      const ridge = ridged3Fast(nx * 4.4, ny * 4.4, nz * 4.4, seed + 211);
+      const detail = fbm3Fast(nx * 9.5 + 3.1, ny * 9.5 - 1.7, nz * 9.5 + 2.4, seed + 409, 2);
+
+      sampler(nx, ny, nz, lat, fbm, ridge, detail, out);
+      const idx = (py * sw + px) * 4;
+      cData[idx] = clampByte(out[0]);
+      cData[idx + 1] = clampByte(out[1]);
+      cData[idx + 2] = clampByte(out[2]);
+      cData[idx + 3] = clampByte(out[3]);
+
+      const bv = clampByte(out[4]);
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+
+      if (rData) {
+        const rv = clampByte(out[5]);
+        rData[idx] = rv;
+        rData[idx + 1] = rv;
+        rData[idx + 2] = rv;
+        rData[idx + 3] = 255;
+      }
+    }
+  }
+
+  tcCtx.putImageData(cImg, 0, 0);
+  tbCtx.putImageData(bImg, 0, 0);
+  cCtx.drawImage(tmpC, 0, 0, w, h);
+  bCtx.drawImage(tmpB, 0, 0, w, h);
+  if (rCtx && trCtx && rImg && tmpR) {
+    trCtx.putImageData(rImg, 0, 0);
+    rCtx.drawImage(tmpR, 0, 0, w, h);
+  }
+}
+
 /**
  * Generates a sharp luminous particle sprite texture for accretion disk sparks and stars.
  */
@@ -75,20 +236,26 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
   roughCanvas.height = height;
   const roughCtx = roughCanvas.getContext('2d')!;
 
-  const bgGrad = colorCtx.createLinearGradient(0, 0, 0, height);
-  bgGrad.addColorStop(0, '#5a160c');
-  bgGrad.addColorStop(0.28, '#8f2916');
-  bgGrad.addColorStop(0.5, '#ad361d');
-  bgGrad.addColorStop(0.72, '#7d2011');
-  bgGrad.addColorStop(1, '#4c1108');
-  colorCtx.fillStyle = bgGrad;
-  colorCtx.fillRect(0, 0, width, height);
-
-  bumpCtx.fillStyle = '#808080';
-  bumpCtx.fillRect(0, 0, width, height);
-
-  roughCtx.fillStyle = '#c8c8c8';
-  roughCtx.fillRect(0, 0, width, height);
+  paintSeamlessSphereFbm(colorCtx, bumpCtx, roughCtx, width, height, 4219, (_nx, _ny, _nz, lat, fbm, ridge, detail, out) => {
+    const highland = Math.max(0, (fbm - 0.35) * 1.45);
+    const frost = Math.max(0, (lat - 0.78) * 3.8 + (detail - 0.55) * 0.45);
+    const rust = 0.55 + 0.45 * detail;
+    let r = 82 + highland * 92 + ridge * 38 + rust * 24;
+    let g = 24 + highland * 36 + ridge * 18;
+    let b = 12 + highland * 22 + ridge * 10;
+    if (frost > 0.22) {
+      const f = Math.min(0.65, (frost - 0.22) * 0.85);
+      r = r * (1 - f) + 215 * f;
+      g = g * (1 - f) + 172 * f;
+      b = b * (1 - f) + 158 * f;
+    }
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    out[3] = 255;
+    out[4] = 88 + highland * 95 + ridge * 68;
+    out[5] = 232 - ridge * 65 - Math.min(45, frost * 30);
+  });
 
   const rand = createRng(4219);
 
@@ -96,22 +263,22 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
   for (let i = 0; i < 85; i++) {
     const y = rand() * height;
     const h = 3 + rand() * 18;
-    colorCtx.fillStyle = rand() > 0.5 ? 'rgba(198, 76, 38, 0.16)' : 'rgba(38, 7, 3, 0.22)';
+    colorCtx.fillStyle = rand() > 0.5 ? 'rgba(218, 88, 44, 0.14)' : 'rgba(32, 6, 3, 0.18)';
     colorCtx.fillRect(0, y, width, h);
-    bumpCtx.fillStyle = rand() > 0.5 ? 'rgba(210,210,210,0.12)' : 'rgba(40,40,40,0.12)';
+    bumpCtx.fillStyle = rand() > 0.5 ? 'rgba(210,210,210,0.1)' : 'rgba(40,40,40,0.1)';
     bumpCtx.fillRect(0, y, width, h);
   }
 
   // Crisp multi-scale impact craters + ejecta rays & micro-pits
-  for (let i = 0; i < 380; i++) {
+  for (let i = 0; i < 420; i++) {
     const x = rand() * width;
     const y = rand() * height;
-    const r = 2 + Math.pow(rand(), 1.8) * 34;
+    const r = 2 + Math.pow(rand(), 1.8) * 32;
 
     const craterGrad = colorCtx.createRadialGradient(x, y, r * 0.1, x, y, r);
-    craterGrad.addColorStop(0, 'rgba(36, 7, 4, 0.56)');
-    craterGrad.addColorStop(0.68, 'rgba(118, 34, 19, 0.24)');
-    craterGrad.addColorStop(0.88, 'rgba(225, 106, 62, 0.38)');
+    craterGrad.addColorStop(0, 'rgba(30, 6, 3, 0.52)');
+    craterGrad.addColorStop(0.68, 'rgba(118, 34, 19, 0.22)');
+    craterGrad.addColorStop(0.88, 'rgba(235, 118, 72, 0.38)');
     craterGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     colorCtx.fillStyle = craterGrad;
     colorCtx.beginPath();
@@ -119,28 +286,28 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
     colorCtx.fill();
 
     const bumpGrad = bumpCtx.createRadialGradient(x, y, r * 0.1, x, y, r);
-    bumpGrad.addColorStop(0, 'rgba(16, 16, 16, 0.82)');
-    bumpGrad.addColorStop(0.74, 'rgba(95, 95, 95, 0.34)');
-    bumpGrad.addColorStop(0.9, 'rgba(250, 250, 250, 0.78)');
+    bumpGrad.addColorStop(0, 'rgba(16, 16, 16, 0.78)');
+    bumpGrad.addColorStop(0.74, 'rgba(95, 95, 95, 0.3)');
+    bumpGrad.addColorStop(0.9, 'rgba(250, 250, 250, 0.76)');
     bumpGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
     bumpCtx.fillStyle = bumpGrad;
     bumpCtx.beginPath();
     bumpCtx.arc(x, y, r, 0, Math.PI * 2);
     bumpCtx.fill();
 
-    roughCtx.fillStyle = rand() > 0.5 ? 'rgba(240,240,240,0.3)' : 'rgba(115,115,115,0.28)';
+    roughCtx.fillStyle = rand() > 0.5 ? 'rgba(240,240,240,0.28)' : 'rgba(110,110,110,0.26)';
     roughCtx.beginPath();
     roughCtx.arc(x, y, r * 0.85, 0, Math.PI * 2);
     roughCtx.fill();
   }
 
   // Deep canyon rifts & fine mineral grain stippling
-  for (let i = 0; i < 65; i++) {
+  for (let i = 0; i < 80; i++) {
     let fx = rand() * width;
     let fy = rand() * height;
-    colorCtx.strokeStyle = rand() > 0.5 ? 'rgba(32, 6, 3, 0.45)' : 'rgba(218, 112, 68, 0.25)';
+    colorCtx.strokeStyle = rand() > 0.5 ? 'rgba(28, 5, 2, 0.45)' : 'rgba(235, 128, 78, 0.28)';
     colorCtx.lineWidth = 1.0 + rand() * 1.8;
-    bumpCtx.strokeStyle = rand() > 0.5 ? 'rgba(20, 20, 20, 0.65)' : 'rgba(225, 225, 225, 0.48)';
+    bumpCtx.strokeStyle = rand() > 0.5 ? 'rgba(18, 18, 18, 0.65)' : 'rgba(230, 230, 230, 0.48)';
     bumpCtx.lineWidth = colorCtx.lineWidth + 0.5;
     colorCtx.beginPath();
     bumpCtx.beginPath();
@@ -155,11 +322,11 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
     colorCtx.stroke();
     bumpCtx.stroke();
   }
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 1100; i++) {
     const gx = rand() * width;
     const gy = rand() * height;
-    const gs = 1 + rand() * 3.5;
-    colorCtx.fillStyle = rand() > 0.5 ? 'rgba(255, 165, 110, 0.16)' : 'rgba(25, 6, 2, 0.18)';
+    const gs = 1 + rand() * 3.2;
+    colorCtx.fillStyle = rand() > 0.5 ? 'rgba(255, 175, 120, 0.16)' : 'rgba(25, 6, 2, 0.18)';
     colorCtx.fillRect(gx, gy, gs, gs);
     bumpCtx.fillStyle = rand() > 0.5 ? 'rgba(235, 235, 235, 0.28)' : 'rgba(30, 30, 30, 0.28)';
     bumpCtx.fillRect(gx, gy, gs, gs);
@@ -186,13 +353,14 @@ export function createPlanetTextures(renderer: THREE.WebGLRenderer): {
 }
 
 /**
- * High-resolution 1024x512 banded gas giant texture + 1024x1024 multi-groove concentric ring texture.
+ * High-resolution 1024x512 banded gas giant texture + bump + 1024x1024 multi-groove concentric ring texture.
  */
 export function createRingedPlanetTextures(
   renderer: THREE.WebGLRenderer,
   palette: 'amber' | 'ice' = 'amber',
 ): {
   planetMap: THREE.CanvasTexture;
+  planetBumpMap: THREE.CanvasTexture;
   ringMap: THREE.CanvasTexture;
 } {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -204,45 +372,46 @@ export function createRingedPlanetTextures(
   pCanvas.height = h;
   const pCtx = pCanvas.getContext('2d')!;
 
-  const grad = pCtx.createLinearGradient(0, 0, 0, h);
-  if (palette === 'amber') {
-    grad.addColorStop(0.0, '#6e5842');
-    grad.addColorStop(0.16, '#c7a474');
-    grad.addColorStop(0.32, '#edd5a6');
-    grad.addColorStop(0.45, '#b68c58');
-    grad.addColorStop(0.55, '#f2dfb8');
-    grad.addColorStop(0.7, '#c69b64');
-    grad.addColorStop(0.84, '#9b774f');
-    grad.addColorStop(1.0, '#5a4734');
-  } else {
-    grad.addColorStop(0.0, '#2a4d6e');
-    grad.addColorStop(0.2, '#5a94c2');
-    grad.addColorStop(0.38, '#9ad1f5');
-    grad.addColorStop(0.52, '#bce6ff');
-    grad.addColorStop(0.68, '#66a8d9');
-    grad.addColorStop(0.85, '#3b6c94');
-    grad.addColorStop(1.0, '#203b54');
-  }
-  pCtx.fillStyle = grad;
-  pCtx.fillRect(0, 0, w, h);
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = w;
+  bCanvas.height = h;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  paintSeamlessSphereFbm(pCtx, bCtx, null, w, h, palette === 'amber' ? 7711 : 4455, (_nx, ny, _nz, _lat, fbm, ridge, detail, out) => {
+    const bandCoord = ny * 7.5 + (fbm - 0.5) * 1.45 + (detail - 0.5) * 0.45;
+    const band = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+    const fineBand = 0.5 + 0.5 * Math.cos(ny * 18.0 + detail * 2.5);
+    const mixT = band * 0.72 + fineBand * 0.28;
+    if (palette === 'amber') {
+      out[0] = 112 + mixT * 132 + ridge * 18;
+      out[1] = 74 + mixT * 132 + ridge * 14;
+      out[2] = 44 + mixT * 110 + ridge * 10;
+    } else {
+      out[0] = 42 + mixT * 148 + ridge * 24;
+      out[1] = 88 + mixT * 138 + ridge * 22;
+      out[2] = 132 + mixT * 116 + ridge * 18;
+    }
+    out[3] = 255;
+    out[4] = 95 + mixT * 90 + ridge * 40;
+  });
 
   const rand = createRng(palette === 'amber' ? 7711 : 4455);
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 180; i++) {
     const y = rand() * h;
-    const bandH = 1.2 + rand() * 8;
+    const bandH = 1.2 + rand() * 7;
     pCtx.fillStyle =
       palette === 'amber'
         ? rand() > 0.5
-          ? 'rgba(255, 246, 224, 0.22)'
-          : 'rgba(84, 54, 30, 0.22)'
+          ? 'rgba(255, 246, 224, 0.18)'
+          : 'rgba(84, 54, 30, 0.18)'
         : rand() > 0.5
-          ? 'rgba(225, 248, 255, 0.24)'
-          : 'rgba(20, 48, 78, 0.22)';
+          ? 'rgba(225, 248, 255, 0.2)'
+          : 'rgba(20, 48, 78, 0.18)';
     pCtx.fillRect(0, y, w, bandH);
   }
 
   // Zonal shear eddies & turbulent atmospheric cells
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 140; i++) {
     const ex = rand() * w;
     const ey = h * 0.1 + rand() * (h * 0.8);
     const rx = 12 + rand() * 38;
@@ -260,22 +429,27 @@ export function createRingedPlanetTextures(
     pCtx.fill();
   }
 
-  // Subtle Great Storm oval
+  // Great Storm oval with concentric swirl ring
   const sx = w * 0.62;
   const sy = h * 0.6;
-  const stormGrad = pCtx.createRadialGradient(sx, sy, 4, sx, sy, 44);
-  stormGrad.addColorStop(0, palette === 'amber' ? 'rgba(210, 118, 68, 0.62)' : 'rgba(220, 248, 255, 0.62)');
-  stormGrad.addColorStop(0.65, palette === 'amber' ? 'rgba(240, 175, 115, 0.28)' : 'rgba(130, 195, 240, 0.28)');
+  const stormGrad = pCtx.createRadialGradient(sx, sy, 4, sx, sy, 46);
+  stormGrad.addColorStop(0, palette === 'amber' ? 'rgba(218, 108, 52, 0.78)' : 'rgba(232, 250, 255, 0.78)');
+  stormGrad.addColorStop(0.55, palette === 'amber' ? 'rgba(244, 178, 114, 0.42)' : 'rgba(130, 205, 248, 0.38)');
   stormGrad.addColorStop(1, 'rgba(0,0,0,0)');
   pCtx.fillStyle = stormGrad;
   pCtx.beginPath();
-  pCtx.ellipse(sx, sy, 44, 22, 0, 0, Math.PI * 2);
+  pCtx.ellipse(sx, sy, 46, 24, 0, 0, Math.PI * 2);
   pCtx.fill();
 
   const planetMap = new THREE.CanvasTexture(pCanvas);
   planetMap.colorSpace = THREE.SRGBColorSpace;
   planetMap.anisotropy = maxAniso;
   planetMap.wrapS = THREE.RepeatWrapping;
+
+  const planetBumpMap = new THREE.CanvasTexture(bCanvas);
+  planetBumpMap.colorSpace = THREE.NoColorSpace;
+  planetBumpMap.anisotropy = maxAniso;
+  planetBumpMap.wrapS = THREE.RepeatWrapping;
 
   // 1024x1024 Crisp concentric rings with fine grooves & Cassini + Encke divisions
   const rSize = 1024;
@@ -331,7 +505,7 @@ export function createRingedPlanetTextures(
   ringMap.colorSpace = THREE.SRGBColorSpace;
   ringMap.anisotropy = maxAniso;
 
-  return { planetMap, ringMap };
+  return { planetMap, planetBumpMap, ringMap };
 }
 
 /**
@@ -426,6 +600,7 @@ export function createCustomPlanetTextures(
 ): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
   emissiveMap?: THREE.CanvasTexture;
 } {
   const w = 1024;
@@ -443,8 +618,15 @@ export function createCustomPlanetTextures(
   bCanvas.height = h;
   const bCtx = bCanvas.getContext('2d')!;
 
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = w;
+  rCanvas.height = h;
+  const rCtx = rCanvas.getContext('2d')!;
+
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, w, h);
+  rCtx.fillStyle = '#b4b4b4';
+  rCtx.fillRect(0, 0, w, h);
 
   let emissiveMap: THREE.CanvasTexture | undefined;
 
@@ -1247,13 +1429,290 @@ export function createCustomPlanetTextures(
     }
   }
 
-  // Universal Ultra-Detailed Geological Micro-Relief & Surface Grain Pass for all 24 Planet Archetypes
+  // Seamless 3D FBM surface enhancement for key spherical terrestrial/ocean/new skins + 6 new archetypes
+  if (archetype === 'earth_prime' || archetype === 'terrestrial' || archetype === 'oceanic' || archetype === 'jade_archipelago') {
+    const isEarth = archetype === 'earth_prime';
+    const isOceanOnly = archetype === 'oceanic';
+    const isJade = archetype === 'jade_archipelago';
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 19, (_nx, _ny, _nz, lat, fbm, ridge, detail, out) => {
+      const iceThreshold = isOceanOnly ? 0.68 : 0.82;
+      const polar = Math.max(0, (lat - iceThreshold) * 5.2 + (fbm - 0.5) * 0.65);
+      const seaLevel = isOceanOnly ? 0.68 : isJade ? 0.58 : 0.49;
+      const elev = fbm * 0.72 + ridge * 0.28;
+      if (polar > 0.35) {
+        out[0] = 228 + detail * 24;
+        out[1] = 242 + detail * 12;
+        out[2] = 252;
+        out[4] = 158 + ridge * 38;
+        out[5] = 105;
+      } else if (elev < seaLevel) {
+        const depth = Math.max(0, Math.min(1, (seaLevel - elev) / 0.32));
+        const coastal = Math.max(0, 1.0 - depth * 2.8);
+        if (isJade) {
+          out[0] = 10 + coastal * 38;
+          out[1] = 88 + coastal * 112 - depth * 36;
+          out[2] = 94 + coastal * 98 - depth * 26;
+        } else {
+          out[0] = (isEarth ? 14 : 18) + coastal * 38;
+          out[1] = (isEarth ? 62 : 76) + coastal * 96 - depth * 28;
+          out[2] = (isEarth ? 132 : 148) + coastal * 76 - depth * 36;
+        }
+        out[4] = 74;
+        out[5] = 44 + coastal * 22; // Glossy reflective ocean water!
+      } else {
+        const landH = Math.min(1, (elev - seaLevel) / 0.42);
+        const arid = Math.max(0, Math.min(1, detail * 1.4 - 0.35 - lat * 0.45));
+        if (isOceanOnly) {
+          // Icy island ridges
+          out[0] = 165 + landH * 75;
+          out[1] = 212 + landH * 38;
+          out[2] = 242 + landH * 12;
+        } else {
+          // Lush forest -> ochre savannah -> alpine rock -> snow peaks
+          let r = 34 + arid * 124 + landH * 56;
+          let g = 106 + arid * 42 + landH * 38 - arid * 20;
+          let b = 46 + arid * 18 + landH * 32;
+          if (landH > 0.72) {
+            const snow = (landH - 0.72) / 0.28;
+            r = r * (1 - snow) + 235 * snow;
+            g = g * (1 - snow) + 240 * snow;
+            b = b * (1 - snow) + 246 * snow;
+          }
+          out[0] = r;
+          out[1] = g;
+          out[2] = b;
+        }
+        out[4] = 132 + landH * 88 + ridge * 34;
+        out[5] = 205 + landH * 30;
+      }
+      out[3] = 255;
+    });
+
+    // Coastal reef & river highlights + micro terrain crispness
+    if (archetype === 'earth_prime' || archetype === 'terrestrial') {
+      for (let i = 0; i < 42; i++) {
+        cCtx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        cCtx.beginPath();
+        cCtx.ellipse(rand() * w, rand() * h, 28 + rand() * 90, 5 + rand() * 14, (rand() - 0.5) * 0.25, 0, Math.PI * 2);
+        cCtx.fill();
+      }
+    }
+  } else if (archetype === 'ecumenopolis') {
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 37, (_nx, _ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const basin = fbm < 0.44 ? 1 : 0;
+      out[0] = basin ? 14 : 26 + ridge * 34 + detail * 16;
+      out[1] = basin ? 20 : 32 + ridge * 38 + detail * 18;
+      out[2] = basin ? 34 : 48 + ridge * 46 + detail * 22;
+      out[3] = 255;
+      out[4] = basin ? 88 : 138 + ridge * 85;
+      out[5] = basin ? 68 : 132 - ridge * 40;
+    });
+
+    // Glowing orbital grid blocks, arterial highways, and megacity hub nodes
+    for (let i = 0; i < 160; i++) {
+      const cx = rand() * w;
+      const cy = h * 0.1 + rand() * (h * 0.8);
+      const gw = 16 + rand() * 64;
+      const gh = 8 + rand() * 26;
+      const isCyan = rand() > 0.62;
+      cCtx.fillStyle = isCyan ? 'rgba(56, 189, 248, 0.22)' : 'rgba(251, 191, 36, 0.24)';
+      cCtx.fillRect(cx, cy, gw, gh);
+      eCtx.fillStyle = isCyan ? 'rgba(56, 189, 248, 0.78)' : 'rgba(251, 191, 36, 0.85)';
+      for (let gx = cx + 2; gx < cx + gw - 2; gx += 5) {
+        for (let gy = cy + 2; gy < cy + gh - 2; gy += 4) {
+          if (rand() > 0.32) {
+            eCtx.fillRect(gx, gy, 2.5, 2.0);
+          }
+        }
+      }
+      bCtx.fillStyle = 'rgba(235, 235, 235, 0.52)';
+      bCtx.fillRect(cx, cy, gw, gh);
+    }
+    for (let i = 0; i < 48; i++) {
+      let lx = rand() * w;
+      let ly = h * 0.12 + rand() * (h * 0.76);
+      eCtx.strokeStyle = rand() > 0.35 ? 'rgba(253, 224, 71, 0.85)' : 'rgba(34, 211, 238, 0.85)';
+      eCtx.lineWidth = 1.4;
+      eCtx.beginPath();
+      eCtx.moveTo(lx, ly);
+      for (let s = 0; s < 5; s++) {
+        if (s % 2 === 0) lx += (rand() - 0.5) * 95;
+        else ly += (rand() - 0.5) * 42;
+        eCtx.lineTo(lx, ly);
+      }
+      eCtx.stroke();
+    }
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  } else if (archetype === 'bioluminescent_abyss') {
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 61, (_nx, _ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const shelf = Math.max(0, ridge - 0.42) * 1.8;
+      const bloom = Math.max(0, Math.sin(fbm * 11.0 + detail * 6.0));
+      out[0] = 8 + shelf * 55 + bloom * 28;
+      out[1] = 28 + shelf * 145 + bloom * 96;
+      out[2] = 68 + shelf * 155 + bloom * 110;
+      out[3] = 255;
+      out[4] = 92 + shelf * 98;
+      out[5] = shelf > 0.25 ? 165 : 46;
+    });
+
+    for (let i = 0; i < 150; i++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const rx = 14 + rand() * 48;
+      const ry = 6 + rand() * 20;
+      const isPink = rand() > 0.65;
+      const g = eCtx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+      g.addColorStop(0, isPink ? 'rgba(232, 121, 249, 0.86)' : 'rgba(34, 211, 238, 0.88)');
+      g.addColorStop(0.55, isPink ? 'rgba(192, 38, 211, 0.35)' : 'rgba(16, 185, 129, 0.35)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      eCtx.fillStyle = g;
+      eCtx.beginPath();
+      eCtx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+      eCtx.fill();
+    }
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  } else if (archetype === 'molten_slag') {
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 89, (_nx, _ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const rift = Math.max(0, 1.0 - Math.abs(fbm - 0.5) * 6.5);
+      const slag = Math.min(1, ridge * 0.9 + detail * 0.4);
+      out[0] = 28 + slag * 58 + rift * 225;
+      out[1] = 22 + slag * 42 + rift * 155;
+      out[2] = 20 + slag * 32 + rift * 38;
+      out[3] = 255;
+      out[4] = 148 + slag * 90 - rift * 85;
+      out[5] = rift > 0.25 ? 42 : 110 + slag * 75;
+    });
+
+    for (let i = 0; i < 65; i++) {
+      let fx = rand() * w;
+      let fy = rand() * h;
+      const hotCol = rand() > 0.4 ? '#fde047' : '#fb923c';
+      cCtx.strokeStyle = hotCol;
+      eCtx.strokeStyle = hotCol;
+      cCtx.lineWidth = 1.6 + rand() * 2.4;
+      eCtx.lineWidth = cCtx.lineWidth + 1.0;
+      cCtx.beginPath();
+      eCtx.beginPath();
+      cCtx.moveTo(fx, fy);
+      eCtx.moveTo(fx, fy);
+      for (let s = 0; s < 6; s++) {
+        fx += (rand() - 0.5) * 62;
+        fy += (rand() - 0.5) * 38;
+        cCtx.lineTo(fx, fy);
+        eCtx.lineTo(fx, fy);
+      }
+      cCtx.stroke();
+      eCtx.stroke();
+    }
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  } else if (archetype === 'storm_super_jupiter') {
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 113, (_nx, ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const warp = (fbm - 0.5) * 1.65 + (detail - 0.5) * 0.55;
+      const b1 = 0.5 + 0.5 * Math.sin((ny * 10.5 + warp) * Math.PI);
+      const b2 = 0.5 + 0.5 * Math.cos((ny * 22.0 - warp * 0.6) * Math.PI);
+      const t = b1 * 0.68 + b2 * 0.32;
+      out[0] = 128 + t * 118 + ridge * 16;
+      out[1] = 56 + t * 144 + ridge * 14;
+      out[2] = 32 + t * 124 + ridge * 10;
+      out[3] = 255;
+      out[4] = 96 + t * 88;
+      out[5] = 175 - t * 35;
+    });
+    const sx = w * 0.55;
+    const sy = h * 0.58;
+    const sg = cCtx.createRadialGradient(sx, sy, 5, sx, sy, 62);
+    sg.addColorStop(0, 'rgba(220, 48, 28, 0.92)');
+    sg.addColorStop(0.45, 'rgba(249, 115, 22, 0.78)');
+    sg.addColorStop(0.78, 'rgba(254, 215, 170, 0.45)');
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = sg;
+    cCtx.beginPath();
+    cCtx.ellipse(sx, sy, 62, 32, -0.08, 0, Math.PI * 2);
+    cCtx.fill();
+  } else if (archetype === 'shattered_tectonic') {
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = w;
+    eCanvas.height = h;
+    const eCtx = eCanvas.getContext('2d')!;
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    paintSeamlessSphereFbm(cCtx, bCtx, rCtx, w, h, seedNum + 137, (_nx, _ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const seam = Math.max(0, 1.0 - Math.abs(fbm - 0.52) * 7.5);
+      const plate = ridge * 0.65 + detail * 0.35;
+      out[0] = 68 + plate * 115 + seam * 140;
+      out[1] = 64 + plate * 105 + seam * 62;
+      out[2] = 76 + plate * 112 + seam * 185;
+      out[3] = 255;
+      out[4] = 128 + plate * 105 - seam * 96;
+      out[5] = 195 - plate * 55;
+    });
+
+    for (let i = 0; i < 55; i++) {
+      let fx = rand() * w;
+      let fy = rand() * h;
+      const riftCol = rand() > 0.45 ? '#c084fc' : '#f97316';
+      cCtx.strokeStyle = riftCol;
+      eCtx.strokeStyle = riftCol;
+      cCtx.lineWidth = 1.6 + rand() * 2.2;
+      eCtx.lineWidth = cCtx.lineWidth + 1.1;
+      cCtx.beginPath();
+      eCtx.beginPath();
+      cCtx.moveTo(fx, fy);
+      eCtx.moveTo(fx, fy);
+      for (let s = 0; s < 5; s++) {
+        fx += (rand() - 0.5) * 68;
+        fy += (rand() - 0.5) * 42;
+        cCtx.lineTo(fx, fy);
+        eCtx.lineTo(fx, fy);
+      }
+      cCtx.stroke();
+      eCtx.stroke();
+    }
+    emissiveMap = new THREE.CanvasTexture(eCanvas);
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = maxAniso;
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+  }
+
+  // Universal Ultra-Detailed Geological Micro-Relief & Surface Grain Pass for all Planet Archetypes
   const isGasArchetype =
     archetype === 'gas_amber' ||
     archetype === 'violet_storm' ||
     archetype === 'magenta_nebula_gas' ||
     archetype === 'neon_storm_giant' ||
-    archetype === 'ringed_ice';
+    archetype === 'ringed_ice' ||
+    archetype === 'storm_super_jupiter';
 
   if (isGasArchetype) {
     // High-resolution zonal turbulence eddies & miniature storm ovals
@@ -1343,7 +1802,12 @@ export function createCustomPlanetTextures(
   bumpMap.anisotropy = maxAniso;
   bumpMap.wrapS = THREE.RepeatWrapping;
 
-  return { map, bumpMap, emissiveMap };
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.anisotropy = maxAniso;
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+
+  return { map, bumpMap, roughnessMap, emissiveMap };
 }
 
 /**
@@ -1483,18 +1947,66 @@ export function createNebulaCloudTexture(renderer: THREE.WebGLRenderer): THREE.C
   return tex;
 }
 
+/**
+ * Generates seamless swirling 3D cloud-shell textures with alpha transparency.
+ */
+export function createPlanetCloudTextures(renderer: THREE.WebGLRenderer): {
+  white: THREE.CanvasTexture;
+  toxic: THREE.CanvasTexture;
+  biolum: THREE.CanvasTexture;
+} {
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const makeCloud = (seed: number, rCol: number, gCol: number, bCol: number): THREE.CanvasTexture => {
+    const w = 1024;
+    const h = 512;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    const dummyB = document.createElement('canvas');
+    dummyB.width = 4;
+    dummyB.height = 4;
+    const bCtx = dummyB.getContext('2d')!;
+    paintSeamlessSphereFbm(ctx, bCtx, null, w, h, seed, (_nx, ny, _nz, _lat, fbm, ridge, detail, out) => {
+      const swirl = fbm * 0.65 + detail * 0.35 + Math.sin(ny * 8.0 + fbm * 5.0) * 0.12;
+      const density = Math.max(0, Math.min(1, (swirl - 0.48) * 3.1 + (ridge - 0.5) * 0.35));
+      out[0] = rCol;
+      out[1] = gCol;
+      out[2] = bCol;
+      out[3] = density * 215;
+      out[4] = 128;
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.wrapS = THREE.RepeatWrapping;
+    return tex;
+  };
+  return {
+    white: makeCloud(9101, 248, 252, 255),
+    toxic: makeCloud(9203, 212, 245, 118),
+    biolum: makeCloud(9307, 178, 248, 255),
+  };
+}
+
 export interface PrebakedPlanetTextureBank {
   archetypes: Record<
     RandomPlanetArchetype,
-    { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture; emissiveMap?: THREE.CanvasTexture }
+    {
+      map: THREE.CanvasTexture;
+      bumpMap: THREE.CanvasTexture;
+      roughnessMap: THREE.CanvasTexture;
+      emissiveMap?: THREE.CanvasTexture;
+    }
   >;
-  ringAmber: { planetMap: THREE.CanvasTexture; ringMap: THREE.CanvasTexture };
-  ringIce: { planetMap: THREE.CanvasTexture; ringMap: THREE.CanvasTexture };
+  ringAmber: { planetMap: THREE.CanvasTexture; planetBumpMap: THREE.CanvasTexture; ringMap: THREE.CanvasTexture };
+  ringIce: { planetMap: THREE.CanvasTexture; planetBumpMap: THREE.CanvasTexture; ringMap: THREE.CanvasTexture };
+  clouds: { white: THREE.CanvasTexture; toxic: THREE.CanvasTexture; biolum: THREE.CanvasTexture };
   allTextures: THREE.Texture[];
 }
 
 /**
- * Pre-generates all 10 archetype textures & ring textures once at startup so
+ * Pre-generates all archetype textures, ring textures & cloud shells once at startup so
  * runtime planet spawning and collision evolution never hitch the main thread.
  */
 export function createPrebakedArchetypeBank(
@@ -1525,6 +2037,12 @@ export function createPrebakedArchetypeBank(
     'emerald_jungle',
     'amethyst_geode',
     'neon_storm_giant',
+    'earth_prime',
+    'ecumenopolis',
+    'bioluminescent_abyss',
+    'molten_slag',
+    'storm_super_jupiter',
+    'shattered_tectonic',
   ];
 
   const allTextures: THREE.Texture[] = [];
@@ -1533,18 +2051,30 @@ export function createPrebakedArchetypeBank(
   allArchetypes.forEach((arch, idx) => {
     const texSet = createCustomPlanetTextures(renderer, arch, 14000 + idx * 313);
     archetypes[arch] = texSet;
-    allTextures.push(texSet.map, texSet.bumpMap);
+    allTextures.push(texSet.map, texSet.bumpMap, texSet.roughnessMap);
     if (texSet.emissiveMap) allTextures.push(texSet.emissiveMap);
   });
 
   const ringAmber = createRingedPlanetTextures(renderer, 'amber');
   const ringIce = createRingedPlanetTextures(renderer, 'ice');
-  allTextures.push(ringAmber.planetMap, ringAmber.ringMap, ringIce.planetMap, ringIce.ringMap);
+  const clouds = createPlanetCloudTextures(renderer);
+  allTextures.push(
+    ringAmber.planetMap,
+    ringAmber.planetBumpMap,
+    ringAmber.ringMap,
+    ringIce.planetMap,
+    ringIce.planetBumpMap,
+    ringIce.ringMap,
+    clouds.white,
+    clouds.toxic,
+    clouds.biolum,
+  );
 
   return {
     archetypes,
     ringAmber,
     ringIce,
+    clouds,
     allTextures,
   };
 }

@@ -101,7 +101,7 @@ export function createAccretionDiskMaterial(
 
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
         float radialWave = sin(angle * 3.0 + aPhase + uTime * 0.4) * 0.08 * mix(1.0, glowScale, 0.4);
-        float r = 2.30 + (aRadius - 2.30) * glowScale + radialWave;
+        float r = 2.62 + (aRadius - 2.62) * glowScale + radialWave;
 
         vec3 orbitPos = vec3(
           cos(angle) * r,
@@ -238,7 +238,7 @@ export function createAccretionDiskMaterial(
         float beaming = 1.0 + doppler * uDopplerStrength;
 
         // Balanced disk brightness across edge-on and top-down views while keeping discrete particles crisp
-        float rNorm = clamp((r - 2.30) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.62) / (22.0 * glowScale), 0.0, 1.0);
         float diskInt = clamp(uDiskIntensity, 0.1, 3.5);
         float glowInt = clamp(uGlowIntensity, 0.1, 3.5);
         float angleBalance = mix(1.22, 0.72, smoothstep(0.24, 0.90, viewTopDown) * clamp((uBrightness - 0.65) * 0.38, 0.0, 1.0));
@@ -280,7 +280,7 @@ export function createAccretionDiskMaterial(
         float compScale = 1.0 / (1.0 + maxChan * 0.56);
         vColor = heatedCol * compScale;
 
-        // Primary Black Hole Light-Absorption Mask (scaled dynamically with uHorizonRadius)
+        // Primary Black Hole Light-Absorption Mask (perspective-projected silhouette of 3D horizon sphere)
         vec3 camToBh = bhCenterWorld - cameraPosition;
         vec3 camToPart = worldPos.xyz - cameraPosition;
         float camBhDist = length(camToBh);
@@ -291,12 +291,15 @@ export function createAccretionDiskMaterial(
 
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         float outerFadeEnd = 25.5 * mix(1.0, max(uGlowExtent, 0.35), 0.80);
         float outerFadeStart = 15.2 * glowScale;
-        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.26, 2.52, r);
+        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.58, 2.86, r);
         float brightAlphaAtten =
           clamp(1.0 / (1.0 + max(uBrightness - 1.0, 0.0) * mix(0.12, 0.34, smoothstep(0.24, 0.90, viewTopDown))), 0.36, 1.04) *
           mix(1.0, 1.16, rNorm * clamp((uBrightness - 1.0) * 0.35, 0.0, 1.0));
@@ -385,7 +388,7 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
 
         float rBase = length(position.xz);
         vec2 dirXZ = rBase > 0.0001 ? position.xz / rBase : vec2(1.0, 0.0);
-        float rScaled = 2.24 + max(rBase - 2.24, 0.0) * glowScale;
+        float rScaled = 2.58 + max(rBase - 2.58, 0.0) * glowScale;
         vec3 scaledLocal = vec3(dirXZ.x * rScaled, position.y * yScale, dirXZ.y * rScaled);
 
         vLocalPos = scaledLocal;
@@ -483,14 +486,14 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
         if (limbRamp <= 0.002) discard;
         float volumetricLimb = pow(max(limbRamp, 1e-4), 1.1);
 
-        // Smooth radial falloff matching the particle disk span (2.26 .. 25.5 * glowExt)
-        float innerMask = smoothstep(2.24, 2.75, r);
+        // Smooth radial falloff matching the particle disk span
+        float innerMask = smoothstep(2.56, 3.10, r);
         float outerMask = smoothstep(outerEnd, 3.6 * mix(1.0, glowScale, 0.38), r);
         float radialEnvelope = innerMask * outerMask;
         if (radialEnvelope <= 0.002) discard;
 
         // Exact 5-stop incandescent color progression matching the particle accretion disk
-        float tNorm = clamp((r - 2.30) / (21.5 * glowScale), 0.0, 1.0);
+        float tNorm = clamp((r - 2.62) / (21.5 * glowScale), 0.0, 1.0);
         vec3 cWhiteHot = vec3(1.0, 0.976, 0.902);
         vec3 cGold = vec3(1.0, 0.80, 0.20);
         vec3 cOrange = vec3(1.0, 0.282, 0.0);
@@ -572,7 +575,7 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
           }
         }
 
-        // Primary Black Hole Light-Absorption Shadow Mask
+        // Primary Black Hole Light-Absorption Shadow Mask (perspective-projected)
         vec3 camToBh = vHostCenter - cameraPosition;
         vec3 camToPart = vWorldPos - cameraPosition;
         float camBhDist = length(camToBh);
@@ -581,7 +584,10 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         // Balanced plasma brightness synchronized across top-down and edge-on views
@@ -589,7 +595,7 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float topDownView = abs(dot(diskUpWorld, toCamera));
         float angleComp = mix(1.28, 0.42, smoothstep(0.22, 0.88, topDownView));
 
-        float rNorm = clamp((r - 2.30) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.62) / (22.0 * glowScale), 0.0, 1.0);
         float diskInt = clamp(uDiskIntensity, 0.1, 3.5);
         float glowInt = clamp(uGlowIntensity, 0.1, 3.5);
         float coreGain = pow(max(uBrightness, 0.05), 0.34) * angleComp;
@@ -614,7 +620,7 @@ export function createInnerPlasmaDiskMaterial(): THREE.ShaderMaterial {
           max(tintedColor, mix(defaultLift, customLift, max(bodyTintAmt, glowTintAmt))),
           rNorm * clamp((uBrightness - 0.85) * 0.28, 0.0, 0.58)
         );
-        float coreWhite = smoothstep(4.2 * mix(1.0, glowScale, 0.35), 2.42, r);
+        float coreWhite = smoothstep(4.6 * mix(1.0, glowScale, 0.35), 2.74, r);
         vec3 litCol = liftedColor * (1.0 + coreWhite * 0.14) * evenGain * beaming;
         vec3 wakeCol = mix(vec3(1.15, 0.75, 0.36), uGlowTint * 1.25, glowTintAmt);
         vec3 bridgeCol = mix(vec3(1.38, 0.85, 0.34), uGlowTint * 1.38, glowTintAmt);
@@ -698,7 +704,7 @@ export function createVolumetricDiskCloudMaterial(): THREE.ShaderMaterial {
         float angle = aAngle + uTime * aAngularSpeed;
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
         float yScale = mix(1.0, glowScale, 0.44);
-        float r = 2.30 + (aRadius - 2.30) * glowScale + sin(angle * 2.0 + aPhase + uTime * 0.3) * 0.12;
+        float r = 2.62 + (aRadius - 2.62) * glowScale + sin(angle * 2.0 + aPhase + uTime * 0.3) * 0.12;
 
         vec3 orbitPos = vec3(
           cos(angle) * r,
@@ -786,7 +792,10 @@ export function createVolumetricDiskCloudMaterial(): THREE.ShaderMaterial {
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         // Relativistic Doppler beaming
@@ -795,7 +804,7 @@ export function createVolumetricDiskCloudMaterial(): THREE.ShaderMaterial {
         float beaming = 1.0 + doppler * uDopplerStrength;
 
         // Evenly distributed volumetric radiance matching particle disk
-        float rNorm = clamp((r - 2.30) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.62) / (22.0 * glowScale), 0.0, 1.0);
         float coreGain = pow(max(uBrightness, 0.05), 0.36);
         float outerSpread = pow(max(uBrightness, 0.05), 0.82) * (1.0 + rNorm * max(uBrightness - 1.0, 0.0) * 0.50);
         float evenGain = mix(coreGain, outerSpread, smoothstep(0.04, 0.70, rNorm));
@@ -813,7 +822,7 @@ export function createVolumetricDiskCloudMaterial(): THREE.ShaderMaterial {
 
         float outerFadeEnd = 25.8 * mix(1.0, max(uGlowExtent, 0.35), 0.80);
         float outerFadeStart = 15.0 * glowScale;
-        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.26, 2.75, r);
+        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.58, 3.08, r);
         float brightAtten =
           mix(1.0, 0.72, clamp((uBrightness - 1.0) * 0.25, 0.0, 1.0)) *
           mix(1.0, 1.20, rNorm * clamp((uBrightness - 1.0) * 0.42, 0.0, 1.0));
@@ -868,7 +877,7 @@ export function createVolumetricDiskCloudMaterial(): THREE.ShaderMaterial {
  * View-aligned Continuous Gravitational Lensing Halo & Einstein Photon Ring shader
  * (Silky-smooth radial falloff without segmented concentric zones).
  */
-export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMaterial {
+export function createLensingHaloMaterial(horizonUv = 0.335): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -888,8 +897,14 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying float vPerspBoost;
       void main() {
         vUv = uv * 2.0 - 1.0;
+        vec3 centerWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float modelScale = max(length((modelMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz), 0.001);
+        float camDistLocal = length(cameraPosition - centerWorld) / modelScale;
+        float ratio = clamp(2.48 / max(camDistLocal, 2.68), 0.0, 0.90);
+        vPerspBoost = 1.0 / sqrt(max(1.0 - ratio * ratio, 0.18));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -909,6 +924,7 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
       uniform vec2 uDiskUp2D;
       uniform float uDiskTiltCos;
       varying vec2 vUv;
+      varying float vPerspBoost;
 
       float hash2(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -941,10 +957,10 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
         float r = length(vUv);
         float gExt = max(uGlowExtent, 0.45);
         float qScale = max(uQuadScale, 0.65);
-        float horOut = uHorizonUv / qScale;
-        float horIn = horOut * 0.945;
+        float horOut = (uHorizonUv * vPerspBoost) / qScale;
+        float horIn = horOut * 0.96;
 
-        // Smooth edge absorption pinned accurately to the Event Horizon silhouette
+        // Smooth edge absorption pinned accurately to the perspective-projected Event Horizon silhouette
         float horizonEdge = smoothstep(horIn, horOut, r);
         if (horizonEdge <= 0.001) discard;
 
@@ -1005,9 +1021,11 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
         float softShimmer = swirlStreams * (0.90 + 0.10 * sin(diskAng * 4.0 * spinSign - uTime * 1.25 + logR * 4.8));
 
         float polarCurve = 0.92 + 0.12 * swirlStreams;
+        float dopplerSide = 1.0 + (diskCoord.x / max(r, 0.001)) * spinSign * 0.16 * edgeOn;
+        float photonDoppler = mix(1.0, dopplerSide, 0.18);
 
-        // Continuous Einstein photon ring pinned accurately to the physical horizon
-        float ringCenter = (uHorizonUv * 1.049) / qScale;
+        // Continuous Einstein photon ring pinned accurately to the perspective-corrected horizon
+        float ringCenter = (uHorizonUv * vPerspBoost * 1.045) / qScale;
         float ringWidth = (0.025 / normScale) / qScale * mix(0.88, 1.25, clamp((bend - 1.0) * 0.4, 0.0, 1.0));
         float ringDist = (r - ringCenter) / max(ringWidth, 1e-4);
         float photonRing = exp(-ringDist * ringDist) * mix(1.08, 0.92, smallExtRatio * 0.45);
@@ -1052,8 +1070,8 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
         vec3 tempShiftCol = uTemperatureNorm <= tDef
           ? mix(coolK, vec3(1.0), clamp(uTemperatureNorm / tDef, 0.0, 1.0))
           : mix(vec3(1.0), hotK, clamp((uTemperatureNorm - tDef) / (1.0 - tDef), 0.0, 1.0));
-        photonCol *= tempShiftCol;
-        auraCol *= tempShiftCol;
+        photonCol *= tempShiftCol * photonDoppler;
+        auraCol *= tempShiftCol * dopplerSide;
 
         float outerFade = smoothstep(0.98, 0.22, r);
         if (outerFade <= 0.001) discard;
@@ -1086,7 +1104,8 @@ export function createLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMateri
 }
 
 /**
- * Volumetric animated procedural fireball shader for smooth planetary collision & thermal destruction blasts.
+ * Volumetric animated procedural fireball shader with multi-octave plasma turbulence
+ * and soft feathered outer edges that dissolve cleanly into dark space.
  */
 export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -1095,7 +1114,7 @@ export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
       uSeed: { value: 1.0 },
       uCoreColor: { value: new THREE.Color('#fff5d6') },
       uMidColor: { value: new THREE.Color('#ff6b1a') },
-      uEdgeColor: { value: new THREE.Color('#7a1206') },
+      uEdgeColor: { value: new THREE.Color('#5a1004') },
     },
     vertexShader: /* glsl */ `
       uniform float uProgress;
@@ -1106,12 +1125,15 @@ export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vLocalPos = position;
-        // Organic turbulent billowing expansion
-        float wave =
-          sin(position.x * 5.0 + uSeed + uProgress * 6.0) *
-          cos(position.y * 4.5 - uSeed * 1.3 + uProgress * 4.0) *
-          sin(position.z * 5.2 + uSeed * 0.7);
-        float disp = 1.0 + wave * (0.12 + uProgress * 0.16);
+        // Multi-frequency organic billowing expansion instead of a simple uniform sphere
+        float billow1 =
+          sin(position.x * 4.4 + uSeed + uProgress * 6.2) *
+          cos(position.y * 4.1 - uSeed * 1.3 + uProgress * 4.8) *
+          sin(position.z * 4.6 + uSeed * 0.7);
+        float billow2 =
+          cos((position.x + position.z) * 6.8 - uSeed * 0.8 + uProgress * 8.1) *
+          sin((position.y - position.x) * 6.2 + uSeed * 1.1);
+        float disp = 1.0 + (billow1 * 0.65 + billow2 * 0.35) * (0.10 + uProgress * 0.22);
         vec3 displaced = position * disp;
 
         vNormal = normalize(normalMatrix * normal);
@@ -1140,7 +1162,7 @@ export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
       float noise3(vec3 x) {
         vec3 i = floor(x);
         vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         return mix(
           mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
               mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
@@ -1150,25 +1172,48 @@ export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
         );
       }
 
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise3(p);
+          p = p * 2.06 + vec3(5.7, -3.9, 7.3);
+          a *= 0.48;
+        }
+        return v;
+      }
+
       void main() {
         float ndotv = clamp(dot(normalize(vViewDir), normalize(vNormal)), 0.0, 1.0);
-        float turb = noise3(vLocalPos * 3.6 + vec3(uSeed, uProgress * 2.5, -uSeed * 0.7));
-        float turb2 = noise3(vLocalPos * 7.2 - vec3(uProgress * 3.8, uSeed, 0.0));
-        float fbm = turb * 0.68 + turb2 * 0.32;
+        vec3 p = vLocalPos * 2.9 + vec3(uSeed, uProgress * 2.2, -uSeed * 0.65);
+        float warp = fbm3(p);
+        float fbm = fbm3(p * 1.45 + vec3(warp * 1.25 - 0.5, -uProgress * 3.1, warp * 0.8));
 
-        // Core heat cools smoothly as fireball expands
-        float heat = clamp((1.0 - uProgress * 0.92) * (0.62 + ndotv * 0.55) + (fbm - 0.5) * 0.38, 0.0, 1.25);
+        // Eroding plasma filaments carve organic wisps toward the outer silhouette
+        float wispMask = smoothstep(0.18 + uProgress * 0.24, 0.78, fbm + ndotv * 0.36);
 
-        vec3 col = mix(uEdgeColor, uMidColor, smoothstep(0.12, 0.62, heat));
-        col = mix(col, uCoreColor, smoothstep(0.62, 1.05, heat));
+        // Rich multi-temperature gradient: deep smoldering ember -> fiery plasma -> incandescent white core
+        float heat = clamp((1.0 - uProgress * 0.86) * (0.48 + ndotv * 0.68) + (fbm - 0.48) * 0.62, 0.0, 1.35);
+        vec3 ember = uEdgeColor * 0.85;
+        vec3 midGlow = mix(uEdgeColor, uMidColor, smoothstep(0.08, 0.52, heat));
+        vec3 col = mix(ember, midGlow, smoothstep(0.02, 0.32, heat));
+        col = mix(col, mix(uMidColor, uCoreColor, 0.55), smoothstep(0.46, 0.78, heat));
+        col = mix(col, uCoreColor, smoothstep(0.76, 1.08, heat));
 
-        // Soft volumetric limb fade + temporal dissipation
-        float softSphere = pow(ndotv, 1.35);
-        float fadeOut = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.45);
-        float alpha = clamp(softSphere * fadeOut * (0.65 + fbm * 0.65), 0.0, 0.92);
-        if (alpha < 0.01) discard;
+        // Bright glowing plasma veins peeking through darker outer turbulence
+        float veins = pow(clamp(fbm, 0.0, 1.0), 2.4) * smoothstep(0.15, 0.85, ndotv) * (1.0 - uProgress * 0.65);
+        col += uCoreColor * veins * 0.75;
+        col = col * (0.9 + (1.0 - uProgress) * 0.55);
+        col = col / (1.0 + col * 0.32);
 
-        gl_FragColor = vec4(col * (1.0 + (1.0 - uProgress) * 0.55), alpha);
+        // Ultra-soft feathered limb fade so zero sharp circular ball edge ever appears against black space
+        float softSphere = pow(ndotv, 1.95);
+        float edgeFeather = smoothstep(0.0, 0.38, ndotv);
+        float fadeOut = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.48);
+        float alpha = clamp(softSphere * edgeFeather * fadeOut * (0.35 + wispMask * 0.92), 0.0, 0.92);
+        if (alpha < 0.008) discard;
+
+        gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
@@ -1179,7 +1224,207 @@ export function createExplosionFireballMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Supersonic radial plasma shockwave shader with double crest & turbulent decay.
+ * Fluid directional atmospheric ablation & burning plasma shell shader for planets
+ * colliding with or eroded by accretion disk particles.
+ */
+export function createAtmosphericAblationMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 0 },
+      uHitRatio: { value: 0 },
+      uFlowDir: { value: new THREE.Vector3(1, 0, 0) },
+      uIsCyan: { value: 0.0 },
+      uColorHot: { value: new THREE.Color(0xfff2c6) },
+      uColorFire: { value: new THREE.Color(0xff5e14) },
+      uColorIon: { value: new THREE.Color(0x38bdf8) },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uFlowDir;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vec3 nWorld = normalize(mat3(modelMatrix) * normal);
+        vWorldNormal = nWorld;
+        vViewNormal = normalize(normalMatrix * normal);
+        float windDot = dot(nWorld, -normalize(uFlowDir));
+        // Subtle aerodynamic bow compression windward + billowing plasma wake leeward
+        float wakePush = smoothstep(-0.15, -0.95, windDot) * 0.14 * clamp(uIntensity, 0.0, 1.4);
+        float flutter = sin(dot(nWorld, uFlowDir) * 7.0 - uTime * 7.5 + position.y * 5.0) * 0.018 * clamp(uIntensity, 0.0, 1.2);
+        vec3 displaced = position * (1.0 + wakePush + flutter);
+        vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uHitRatio;
+      uniform vec3 uFlowDir;
+      uniform float uIsCyan;
+      uniform vec3 uColorHot;
+      uniform vec3 uColorFire;
+      uniform vec3 uColorIon;
+
+      varying vec3 vWorldNormal;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise3(p);
+          p = p * 2.08 + vec3(1.7, 3.1, 2.3);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main() {
+        float intensity = max(0.0, uIntensity);
+        if (intensity < 0.005) discard;
+
+        vec3 n = normalize(vWorldNormal);
+        vec3 flow = normalize(uFlowDir);
+        float fresnel = pow(clamp(1.0 - abs(dot(normalize(vViewDir), normalize(vViewNormal))), 0.0, 1.0), 2.1);
+        float windward = dot(n, -flow);
+
+        // Advected silky atmospheric flame ribbons streaming windward -> leeward
+        vec3 advectP = n * 3.8 - flow * (uTime * 2.35);
+        float flameA = fbm3(advectP);
+        float flameB = fbm3(advectP * 1.9 + vec3(0.0, uTime * 0.7, 0.0));
+        float streaks = smoothstep(0.28, 0.86, flameA * 0.65 + flameB * 0.45);
+
+        // Compressed bow-shock stagnation arc + glowing terminator + wispy wake
+        float bowArc = pow(smoothstep(-0.35, 0.92, windward), 1.45);
+        float wakeVeil = smoothstep(0.25, -0.85, windward) * (0.35 + 0.65 * streaks);
+        float shell = clamp(bowArc * (0.62 + 0.52 * streaks) + wakeVeil * (0.45 + uHitRatio * 0.55) + 0.16 * fresnel, 0.0, 1.45);
+
+        vec3 fireBase = mix(uColorFire, uColorIon, clamp(uIsCyan * 0.85, 0.0, 1.0));
+        vec3 crestHot = mix(uColorHot, vec3(0.84, 0.97, 1.0), clamp(uIsCyan * 0.6, 0.0, 1.0));
+        vec3 emberDeep = mix(vec3(0.75, 0.12, 0.03), vec3(0.25, 0.28, 0.92), clamp(uIsCyan * 0.75, 0.0, 1.0));
+
+        vec3 col = mix(emberDeep, fireBase, smoothstep(0.12, 0.62, streaks + bowArc * 0.35));
+        col = mix(col, crestHot, smoothstep(0.58, 1.12, bowArc * (0.7 + 0.45 * streaks) + uHitRatio * 0.25));
+
+        float alpha = clamp(shell * intensity * (0.68 + uHitRatio * 0.45), 0.0, 0.95);
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(col * shell * intensity * 1.18, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+}
+
+/**
+ * Curved spacetime-bent tidal gas siphon funnel shader for gas giants stripped by a black hole.
+ */
+export function createGasTidalSiphonMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uLength: { value: 1.0 },
+      uBendDir: { value: new THREE.Vector3(1, 0, 0) },
+      uBendAmount: { value: 0.35 },
+      uGasColor: { value: new THREE.Color(0xf59e0b) },
+      uHotColor: { value: new THREE.Color(0xfff3cf) },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uBendDir;
+      uniform float uBendAmount;
+      varying vec2 vUv;
+      varying float vAlong;
+      varying vec3 vViewNorm;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        // Cylinder local Y goes from 0 (planet L1 lobe) to +1 (toward BH)
+        float t = clamp(position.y, 0.0, 1.0);
+        vAlong = t;
+
+        // Smooth relativistic geodesic curve bending into the accretion spiral
+        float pinch = mix(1.0, 0.16, pow(t, 0.62));
+        float wave = sin(t * 9.0 - uTime * 4.8) * 0.06 * t;
+        vec3 p = position;
+        p.x = p.x * pinch + uBendDir.x * (t * t * uBendAmount + wave);
+        p.z = p.z * pinch + uBendDir.z * (t * t * uBendAmount + wave);
+        p.y = position.y + uBendDir.y * (t * t * uBendAmount);
+
+        vViewNorm = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uGasColor;
+      uniform vec3 uHotColor;
+      varying vec2 vUv;
+      varying float vAlong;
+      varying vec3 vViewNorm;
+      varying vec3 vViewDir;
+
+      void main() {
+        float op = clamp(uOpacity, 0.0, 1.0);
+        if (op < 0.008) discard;
+
+        float theta = vUv.x * 6.2831853;
+        float flow1 = 0.5 + 0.5 * sin(theta * 3.0 + vAlong * 12.0 - uTime * 5.6);
+        float flow2 = 0.5 + 0.5 * cos(theta * 5.0 - vAlong * 18.0 - uTime * 7.8);
+        float wisps = smoothstep(0.2, 0.9, flow1 * 0.6 + flow2 * 0.45);
+
+        float fresnel = clamp(abs(dot(normalize(vViewDir), normalize(vViewNorm))), 0.0, 1.0);
+        float softVol = pow(fresnel, 0.85);
+        float endFade = smoothstep(0.0, 0.14, vAlong) * smoothstep(1.0, 0.64, vAlong);
+
+        vec3 col = mix(uGasColor, uHotColor, smoothstep(0.25, 0.95, vAlong) * 0.72 + wisps * 0.2);
+        float alpha = op * endFade * softVol * (0.28 + 0.72 * wisps);
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(col * (1.1 + vAlong * 0.8), alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+/**
+ * Supersonic radial plasma shockwave shader with organic turbulent wisps & seamless radial feathering.
  */
 export function createShockwaveShaderMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -1199,22 +1444,50 @@ export function createShockwaveShaderMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColor;
       varying vec2 vLocal;
 
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
       void main() {
         float r = length(vLocal);
-        float ang = atan(vLocal.y, vLocal.x);
-        float ripple = 0.85 + 0.15 * sin(ang * 14.0 + uProgress * 9.0) * cos(ang * 7.0 - uProgress * 6.0);
+        if (r > 0.99 || r < 0.16) discard;
+        vec2 dir = vLocal / max(r, 0.0001);
 
-        // Outer supersonic Mach ring + trailing inner plasma ripple
-        float outerRing = exp(-pow((r - 0.78) / 0.11, 2.0));
-        float innerRing = exp(-pow((r - 0.46) / 0.14, 2.0)) * 0.48;
-        float envelope = smoothstep(0.18, 0.42, r) * smoothstep(1.0, 0.84, r);
+        // Seamless polar FBM noise (sample using Cartesian dir to avoid atan seam)
+        float n1 = noise2(dir * 3.8 + vec2(uProgress * 2.4, -uProgress * 1.8));
+        float n2 = noise2(dir * 8.4 - vec2(uProgress * 3.6, uProgress * 2.2) + n1 * 1.2);
+        float turb = n1 * 0.62 + n2 * 0.38;
 
-        float fade = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.65);
-        float intensity = (outerRing + innerRing) * ripple * envelope * fade;
-        if (intensity < 0.01) discard;
+        // Warped organic Mach front + trailing diffuse ionization haze
+        float rWarp = r + (turb - 0.5) * 0.09;
+        float leadCrest = exp(-pow((rWarp - 0.72) / 0.105, 2.0));
+        float trailHaze = exp(-pow((rWarp - 0.52) / 0.19, 2.0)) * 0.42;
+        float softEnvelope = smoothstep(0.16, 0.46, r) * smoothstep(0.99, 0.66, r);
 
-        vec3 hotCol = mix(uColor, vec3(1.0, 0.96, 0.88), outerRing * (1.0 - uProgress) * 0.75);
-        gl_FragColor = vec4(hotCol, clamp(intensity * 0.92, 0.0, 0.95));
+        float wisp = 0.55 + 0.65 * turb;
+        float fade = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.62);
+        float intensity = (leadCrest * 0.92 + trailHaze) * wisp * softEnvelope * fade;
+        if (intensity < 0.008) discard;
+
+        vec3 deepTone = uColor * 0.58;
+        vec3 col = mix(deepTone, uColor, smoothstep(0.28, 0.74, r));
+        col = mix(col, vec3(1.0, 0.96, 0.9), leadCrest * (1.0 - uProgress * 0.75) * 0.68);
+        col = col / (1.0 + col * 0.34);
+
+        gl_FragColor = vec4(col, clamp(intensity * 0.84, 0.0, 0.9));
       }
     `,
     transparent: true,
@@ -1356,8 +1629,14 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
     },
     vertexShader: /* glsl */ `
       varying vec2 vLocalXY;
+      varying float vSilR;
       void main() {
         vLocalXY = position.xy;
+        vec3 centerWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float modelScale = max(length((modelMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz), 0.001);
+        float camDistLocal = length(cameraPosition - centerWorld) / modelScale;
+        float ratio = clamp(2.56 / max(camDistLocal, 2.75), 0.0, 0.92);
+        vSilR = 2.56 / sqrt(max(1.0 - ratio * ratio, 0.15));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -1381,6 +1660,7 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
       uniform vec2 uDiskUp2D;
       uniform float uDiskTiltCos;
       varying vec2 vLocalXY;
+      varying float vSilR;
 
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -1415,8 +1695,9 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         vec2 p = vec2(dot(vLocalXY, eqR), dot(vLocalXY, eqU));
         float r = length(p);
 
-        // Keep central shadow strictly dark inside the event horizon (r < 2.13)
-        float horMask = smoothstep(2.08, 2.18, r);
+        // Keep central shadow strictly locked to the perspective-projected 3D Event Horizon sphere
+        float horR = max(vSilR, 2.56);
+        float horMask = smoothstep(horR - 0.04, horR + 0.06, r);
         if (horMask <= 0.002) discard;
 
         float soft = clamp(uBlurSoftness, 0.1, 2.5);
@@ -1427,7 +1708,6 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         float edgeOn = 1.0 - smoothstep(0.24, 0.86, abs(uDiskTiltCos));
 
         // Continuous Gargantua bell-curve dome on far side + clean circular Einstein arc on near side (zero sign flip!)
-        float horR = 2.20;
         float dx_n = p.x / horR;
         float dyRaw = p.y / horR;
         float dyPos = dyRaw;
@@ -1447,7 +1727,7 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         float posSpread = 1.0 + wingFlare * posBellWing;
         float negSpread = 1.0 + wingFlare * negBellWing;
 
-        float hemiBias = 0.05 * (topDom - botDom);
+        float hemiBias = 0.02 * (topDom - botDom);
         float hemiFade = smoothstep(-0.28, 0.28, dyRaw + hemiBias);
         float posMask = mix(1.0, hemiFade, edgeOn);
         float negMask = mix(0.0, 1.0 - hemiFade, edgeOn);
@@ -1458,62 +1738,82 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         float archDist = mix(negArchDist, posArchDist, posWeight);
         float bWarp = horR + archDist;
 
-        // 1. Razor-sharp Einstein Photon Sphere Ring hugging Event Horizon shadow (r ≈ 2.23)
-        float photonWidth = mix(0.048, 0.13, clamp(soft * 0.48, 0.0, 1.0));
-        float photonRing = exp(-pow((r - 2.23) / max(photonWidth, 0.02), 2.0)) * 1.18;
+        // 1. Razor-sharp Einstein Photon Sphere Ring pinned to the perspective Event Horizon silhouette
+        float photonWidth = mix(0.055, 0.145, clamp(soft * 0.48, 0.0, 1.0));
+        float photonRing = exp(-pow((r - (horR + 0.04)) / max(photonWidth, 0.02), 2.0)) * 1.14;
 
-        // 2. Continuous Far-Side Bell-Curve Dome + Clean Near-Side Circular Einstein Arc
+        // 2. Continuous Far-Side Bell-Curve Dome + Clean Near-Side Circular Einstein Arc (zero wave banding)
         float upperScale = mix(3.4, 7.2, clamp(bend * 0.42, 0.0, 1.0)) * mix(1.0, glowExt, 0.46);
         float lowerScale = mix(2.7, 5.1, clamp(bend * 0.34, 0.0, 1.0)) * mix(1.0, glowExt, 0.40);
         float posScale = mix(upperScale, mix(lowerScale, upperScale, topDom), edgeOn);
         float negScale = mix(upperScale, mix(lowerScale, upperScale, botDom), edgeOn);
-        float posStr = mix(0.86, 1.0, topDom) * posMask;
-        float negStr = mix(0.86, 1.0, botDom) * negMask;
+        float posStr = mix(0.88, 1.0, topDom) * posMask;
+        float negStr = mix(0.88, 1.0, botDom) * negMask;
 
-        float posEnv = smoothstep(2.14, 2.38, r) * exp(-pow(posArchDist / max(posScale * 0.58, 0.70), 1.48)) * posStr;
-        float negEnv = smoothstep(2.14, 2.38, r) * exp(-pow(negArchDist / max(negScale * 0.58, 0.65), 1.48)) * negStr;
+        float posNormD = posArchDist / max(posScale * 0.58, 0.72);
+        float negNormD = negArchDist / max(negScale * 0.58, 0.66);
+        float posEnv =
+          smoothstep(horR - 0.02, horR + 0.22, r) *
+          (0.68 * exp(-pow(posNormD, 1.32)) + 0.32 * exp(-posNormD * 0.82)) *
+          posStr;
+        float negEnv =
+          smoothstep(horR - 0.02, horR + 0.22, r) *
+          (0.68 * exp(-pow(negNormD, 1.32)) + 0.32 * exp(-negNormD * 0.82)) *
+          negStr;
         float archEnv = posEnv + negEnv;
         float archOuterScale = mix(negScale, posScale, posWeight);
 
-        // Secondary outer gravitationally bent caustic arch
-        float posCausticTarget = mix(2.42 + 0.72 * bend, 2.48 + 1.05 * bend, topDom);
-        float negCausticTarget = mix(2.42 + 0.72 * bend, 2.48 + 1.05 * bend, botDom);
-        float posCaustic = exp(-pow((horR + posArchDist - posCausticTarget) / max(0.32 + 0.32 * soft, 0.18), 2.0)) * mix(0.34, 0.44, topDom) * posMask;
-        float negCaustic = exp(-pow((horR + negArchDist - negCausticTarget) / max(0.32 + 0.32 * soft, 0.18), 2.0)) * mix(0.34, 0.44, botDom) * negMask;
-        float causticRing = posCaustic + negCaustic;
+        // Smooth secondary relativistic lensing skirt anchored to the photon sphere (no detached stripe rings)
+        float softSpread = 1.0 + 0.28 * clamp(soft, 0.1, 2.5);
+        float posCaustic =
+          smoothstep(horR, horR + 0.26, r) *
+          exp(-pow(posArchDist / max((0.95 + 0.48 * bend) * softSpread, 0.45), 1.45)) *
+          mix(0.24, 0.32, topDom) *
+          posMask;
+        float negCaustic =
+          smoothstep(horR, horR + 0.26, r) *
+          exp(-pow(negArchDist / max((0.95 + 0.48 * bend) * softSpread, 0.45), 1.45)) *
+          mix(0.24, 0.32, botDom) *
+          negMask;
+        float causticGlow = posCaustic + negCaustic;
 
-        // Concentric plasma striations rotating smoothly with the accretion disk's spin
+        // Silky-smooth Keplerian plasma shimmer (zero concentric wave rings or harsh spiral veins)
         float ang = atan(p.y, p.x);
-        float logWarp = log(max(bWarp / 2.15, 1.0));
-        float spiralAng = ang * spinSign - uTime * (0.52 / (1.0 + logWarp * 1.15)) + logWarp * (3.4 + 1.1 * swirl) * spinSign;
-        float arcCoords = archDist * (1.85 + 0.9 * swirl) - uTime * 0.24;
-        float bands = 0.68 + 0.32 * sin(arcCoords * 3.8 + sin(ang * 3.0 * spinSign - uTime * 0.95) * 0.65);
-        float microStreaks = fbm(vec2(cos(spiralAng) * 2.2 + logWarp * 2.8, sin(spiralAng) * 2.2 - uTime * 0.18));
-        float upperLowerBias = mix(mix(0.88, 1.06, botDom), mix(0.88, 1.06, topDom), posWeight);
-        // Smooth far-side disk-edge wing sheath flowing gradually onto left/right disk edges
+        float logWarp = log(max(bWarp / horR, 1.0));
+        float flowAng = ang * spinSign - uTime * (0.32 / (1.0 + logWarp * 1.25)) + logWarp * (1.10 + 0.32 * swirl) * spinSign;
+        vec2 softCoordA = vec2(cos(flowAng), sin(flowAng)) * (0.82 + logWarp * 0.58);
+        vec2 softCoordB = vec2(cos(flowAng * 2.0 + 1.3), sin(flowAng * 2.0 + 1.3)) * (0.52 + logWarp * 0.38) - vec2(uTime * 0.07, -uTime * 0.05);
+        float softFlow = fbm(softCoordA + vec2(uTime * 0.04, 0.0)) * 0.62 + fbm(softCoordB) * 0.38;
+        float shimmerAmt = mix(0.12, 0.035, clamp(soft * 0.45, 0.0, 1.0));
+        float silkyGlowMod = mix(1.0 - shimmerAmt, 1.0 + shimmerAmt, smoothstep(0.18, 0.86, softFlow));
+        float upperLowerBias = mix(mix(0.90, 1.05, botDom), mix(0.90, 1.05, topDom), posWeight);
+
+        // Smooth far-side disk-edge wing sheath flowing seamlessly onto left/right disk edges
         float wingSheathBase =
-          xSmooth *
-          smoothstep(0.66, 1.38, abs(dx_n)) *
-          exp(-max(abs(dx_n) - 1.10, 0.0) / max(1.75 * glowExt * mix(0.85, 1.38, clamp(bend * 0.42, 0.0, 1.0)), 0.55)) *
+          smoothstep(0.50, 1.60, abs(dx_n)) *
+          exp(-pow(abs(dx_n) / max(2.25 * glowExt * mix(0.88, 1.32, clamp(bend * 0.42, 0.0, 1.0)), 0.70), 1.45)) *
           edgeOn;
-        float posWingS = smoothstep(-0.36, 0.06, dyPos) * exp(-(dyPos * dyPos) / max(skirtHeight * skirtHeight * 0.86, 1e-4)) * topDom;
-        float negWingS = smoothstep(-0.36, 0.06, dyNeg) * exp(-(dyNeg * dyNeg) / max(skirtHeight * skirtHeight * 0.86, 1e-4)) * botDom;
+        float posWingS = smoothstep(-0.40, 0.08, dyPos) * exp(-(dyPos * dyPos) / max(skirtHeight * skirtHeight * 0.92, 1e-4)) * topDom;
+        float negWingS = smoothstep(-0.40, 0.08, dyNeg) * exp(-(dyNeg * dyNeg) / max(skirtHeight * skirtHeight * 0.92, 1e-4)) * botDom;
         float eqBridge =
-          exp(-(dyRaw * dyRaw) / max(skirtHeight * skirtHeight * 0.36, 1e-4)) *
-          exp(-archDist / max(1.35 * mix(1.0, glowExt, 0.45), 0.50)) *
-          smoothstep(0.45, 1.05, abs(dx_n)) *
+          exp(-(dyRaw * dyRaw) / max(skirtHeight * skirtHeight * 0.42, 1e-4)) *
+          exp(-archDist / max(1.45 * mix(1.0, glowExt, 0.45), 0.50)) *
+          smoothstep(0.42, 1.12, abs(dx_n)) *
           edgeOn *
-          0.24;
+          0.22;
         float wingSheath = wingSheathBase * (posWingS + negWingS) + eqBridge;
-        float archDensity = ((archEnv * (0.72 + 0.42 * microStreaks) * bands + causticRing) * upperLowerBias * mix(0.55, 1.0, edgeOn)) + wingSheath * (0.48 + 0.30 * microStreaks) * bands;
+        float archDensity =
+          ((archEnv + causticGlow) * upperLowerBias * mix(0.58, 1.0, edgeOn) + wingSheath * 0.52) * silkyGlowMod;
 
-        // 3. Disk-Aligned Horizon Corona & Outer Einstein Caustic Rays (never flat/angular, never bridges across sides)
-        float sideSepMask = posMask * mix(0.84, 1.0, topDom) + negMask * mix(0.84, 1.0, botDom);
-        float corona = exp(-archDist / max(1.85 * mix(1.0, glowExt, 0.55) * mix(0.8, 1.35, soft * 0.4), 0.4)) * (0.40 + 0.14 * microStreaks) * sideSepMask;
-        float outerCaustic = exp(-pow((bWarp - (4.6 + 1.4 * bend)) / max(1.5 + 0.9 * soft, 0.5), 2.0)) * (0.14 + 0.10 * microStreaks) * sideSepMask;
+        // 3. Smooth Disk-Aligned Horizon Corona & Broad Outer Atmospheric Scatter (zero stepped rings)
+        float sideSepMask = posMask * mix(0.88, 1.0, topDom) + negMask * mix(0.88, 1.0, botDom);
+        float corona = exp(-archDist / max(1.95 * mix(1.0, glowExt, 0.55) * mix(0.85, 1.35, soft * 0.4), 0.45)) * 0.44 * silkyGlowMod * sideSepMask;
+        float outerScatter = exp(-archDist / max((3.2 + 1.25 * bend) * mix(1.0, glowExt, 0.5) * softSpread, 0.9)) * 0.16 * silkyGlowMod * sideSepMask;
 
-        // 4. Relativistic Doppler asymmetry along equatorial x axis
-        float dopplerSide = 1.0 - (p.x / max(r, 1.0)) * uDopplerStrength * spinSign * 0.72;
+        // 4. Relativistic Doppler asymmetry synchronized with accretion disk rotation while keeping both core rims balanced
+        float dopplerSide = 1.0 + (p.x / max(r, 1.0)) * uDopplerStrength * spinSign * 0.42;
+        float photonDoppler = mix(1.0, dopplerSide, 0.18);
+        float coronaDoppler = mix(1.0, dopplerSide, 0.26);
 
         // 5. Reference Palette: Ice Blue-White Inner Photon/Arch -> Warm Champagne-Gold -> Deep Amber-Orange Outer Wings
         float specT = clamp(archDist / max(archOuterScale * 0.78, 1.0), 0.0, 1.0);
@@ -1535,7 +1835,7 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         archCol *= tempShift;
 
         vec3 photonCol = mix(cIceWhite, cChampagne, 0.22) * tempShift * photonRing;
-        vec3 coronaCol = mix(cChampagne, vec3(0.68, 0.80, 1.0), 0.35) * tempShift * (corona + outerCaustic);
+        vec3 coronaCol = mix(cChampagne, vec3(0.68, 0.80, 1.0), 0.35) * tempShift * (corona + outerScatter);
 
         // Apply user tint channels smoothly
         float lensTintAmt = clamp(length(vec3(1.0) - uLensingTint) * 1.45, 0.0, 1.0);
@@ -1547,15 +1847,19 @@ export function createCinematicLensingArchMaterial(): THREE.ShaderMaterial {
         float lensGain = clamp(uLensingIntensity, 0.15, 4.5);
         float glowGain = clamp(uGlowIntensity, 0.1, 3.5);
         float diskGain = pow(max(uDiskBrightness, 0.08), 0.42);
-        vec3 rawRgb = (tintedPhoton * lensGain + tintedArch * archDensity * lensGain * diskGain + tintedCorona * glowGain) * dopplerSide;
+        vec3 rawRgb =
+          tintedPhoton * lensGain * photonDoppler +
+          tintedArch * archDensity * lensGain * diskGain * dopplerSide +
+          tintedCorona * glowGain * coronaDoppler;
 
-        // Cinematic contrast & highlight roll-off
+        // Cinematic contrast & highlight roll-off + anti-banding dither
         rawRgb = pow(max(rawRgb, vec3(1e-4)), vec3(clamp(uContrast * 0.86, 0.55, 1.65)));
-        vec3 finalRgb = rawRgb / (1.0 + rawRgb * 0.42);
+        float dither = (hash(vLocalXY * 412.0) - 0.5) * 0.005;
+        vec3 finalRgb = max(rawRgb / (1.0 + rawRgb * 0.42) + dither, vec3(0.0));
 
         float quadEdge = smoothstep(23.5, 11.5, r);
         float alpha = clamp(
-          (photonRing * 0.82 * lensGain + archDensity * 0.72 * lensGain + (corona + outerCaustic) * 0.65 * glowGain) *
+          (photonRing * 0.82 * lensGain + archDensity * 0.72 * lensGain + (corona + outerScatter) * 0.65 * glowGain) *
             horMask *
             quadEdge,
           0.0,
@@ -1615,7 +1919,7 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
 
         float rBase = length(position.xz);
         vec2 dirXZ = rBase > 0.0001 ? position.xz / rBase : vec2(1.0, 0.0);
-        float rScaled = 2.20 + max(rBase - 2.20, 0.0) * glowScale;
+        float rScaled = 2.62 + max(rBase - 2.62, 0.0) * glowScale;
         vec3 scaledLocal = vec3(dirXZ.x * rScaled, position.y * yScale, dirXZ.y * rScaled);
 
         vLocalPos = scaledLocal;
@@ -1714,13 +2018,13 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
         if (limbRamp <= 0.002) discard;
         float volumetricLimb = pow(max(limbRamp, 1e-4), 1.06);
 
-        float innerMask = smoothstep(2.18, 2.55, r);
+        float innerMask = smoothstep(2.58, 3.04, r);
         float outerMask = smoothstep(outerEnd, 3.6 * mix(1.0, glowScale, 0.38), r);
         float radialEnvelope = innerMask * outerMask;
         if (radialEnvelope <= 0.002) discard;
 
         // Reference Multi-Stop Palette: Blue-White Core -> Champagne Gold -> Fiery Orange -> Deep Red Outer Turbulence
-        float tNorm = clamp((r - 2.22) / (21.5 * glowScale), 0.0, 1.0);
+        float tNorm = clamp((r - 2.68) / (21.5 * glowScale), 0.0, 1.0);
         vec3 cBlueWhite = vec3(0.92, 0.97, 1.0);
         vec3 cChampagneGold = vec3(1.0, 0.85, 0.56);
         vec3 cFieryOrange = vec3(1.0, 0.42, 0.10);
@@ -1744,7 +2048,7 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float doppler = dot(normalize(vTangentDir) * spinSign, toCamera);
         float beaming = 1.0 + doppler * uDopplerStrength;
 
-        // Primary BH3 self-occlusion mask for particles/plasma behind the event horizon sphere
+        // Primary BH3 self-occlusion mask (perspective-projected silhouette of 3D horizon sphere)
         vec3 camToBh = vHostCenter - cameraPosition;
         vec3 camToPart = vWorldPos - cameraPosition;
         float camBhDist = length(camToBh);
@@ -1753,7 +2057,10 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.10) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         // Companion BH occlusion/cutout if interactionEnabled
@@ -1779,7 +2086,7 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float topDownView = abs(dot(diskUpWorld, toCamera));
         float angleComp = mix(1.34, 0.44, smoothstep(0.22, 0.88, topDownView));
 
-        float rNorm = clamp((r - 2.24) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.68) / (22.0 * glowScale), 0.0, 1.0);
         float briGain = pow(max(uBrightness, 0.05), 0.38) * clamp(uDiskIntensity, 0.1, 3.5) * angleComp;
 
         float bodyTintAmt = clamp(length(vec3(1.0) - uDiskTint) * 1.45, 0.0, 1.0);
@@ -1789,7 +2096,7 @@ export function createCinematicPlasmaDiskMaterial(): THREE.ShaderMaterial {
         vec3 tintedGlow = mix(tintedBody * uGlowTint, uGlowTint * (0.40 + colLum * 1.40), glowTintAmt);
         vec3 tintedColor = mix(tintedBody, tintedGlow, smoothstep(0.10, 0.65, rNorm) * glowTintAmt * 0.82);
 
-        float coreBridge = smoothstep(5.4 * mix(1.0, glowScale, 0.35), 2.30, r);
+        float coreBridge = smoothstep(5.8 * mix(1.0, glowScale, 0.35), 2.72, r);
         vec3 litCol = tintedColor * (1.0 + coreBridge * 0.28) * briGain * beaming;
         litCol = pow(max(litCol, vec3(1e-4)), vec3(clamp(uContrast * 0.86, 0.55, 1.65)));
         litCol = litCol / (1.0 + litCol * 0.56);
@@ -1878,7 +2185,7 @@ export function createCinematicAccretionDiskMaterial(
         float spinSign = uSpinDir < 0.0 ? -1.0 : 1.0;
         float swirl = clamp(uSwirlIntensity, 0.1, 3.5);
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
-        float r = 2.24 + (aRadius - 2.24) * glowScale + sin(aAngle * 3.0 + aPhase + uTime * 0.45) * 0.08 * swirl;
+        float r = 2.66 + (aRadius - 2.66) * glowScale + sin(aAngle * 3.0 + aPhase + uTime * 0.45) * 0.08 * swirl;
         float spiralWrap = (14.0 / max(r, 2.4)) * (swirl - 1.0) * 0.18;
         float angle = aAngle + (uTime * aAngularSpeed + spiralWrap) * spinSign;
 
@@ -1917,7 +2224,7 @@ export function createCinematicAccretionDiskMaterial(
         float doppler = dot(tangentDir, toCamera);
         float beaming = 1.0 + doppler * uDopplerStrength;
 
-        float rNorm = clamp((r - 2.24) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.66) / (22.0 * glowScale), 0.0, 1.0);
         float angleBalance = mix(1.24, 0.72, smoothstep(0.24, 0.90, viewTopDown) * clamp((uBrightness - 0.65) * 0.38, 0.0, 1.0));
         float gain = pow(max(uBrightness, 0.05), 0.40) * clamp(uDiskIntensity, 0.1, 3.5) * angleBalance;
 
@@ -1933,7 +2240,7 @@ export function createCinematicAccretionDiskMaterial(
         float maxChan = max(heatedCol.r, max(heatedCol.g, heatedCol.b));
         vColor = heatedCol / (1.0 + maxChan * 0.56);
 
-        // Primary BH3 self-occlusion mask
+        // Primary BH3 self-occlusion mask (perspective-projected silhouette of 3D horizon sphere)
         vec3 camToBh = bhCenterWorld - cameraPosition;
         vec3 camToPart = worldPos.xyz - cameraPosition;
         float camBhDist = length(camToBh);
@@ -1942,11 +2249,14 @@ export function createCinematicAccretionDiskMaterial(
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.10) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         float outerFadeEnd = 26.5 * mix(1.0, max(uGlowExtent, 0.35), 0.80);
-        float radialFade = smoothstep(outerFadeEnd, 15.0 * glowScale, r) * smoothstep(2.20, 2.48, r);
+        float radialFade = smoothstep(outerFadeEnd, 15.0 * glowScale, r) * smoothstep(2.60, 2.92, r);
         float brightAlphaAtten = clamp(1.0 / (1.0 + max(uBrightness - 1.0, 0.0) * mix(0.12, 0.34, smoothstep(0.24, 0.90, viewTopDown))), 0.36, 1.05);
         vAlpha = clamp(
           radialFade *
@@ -2037,7 +2347,7 @@ export function createCinematicDustShroudMaterial(
         float spinSign = uSpinDir < 0.0 ? -1.0 : 1.0;
         float swirl = clamp(uSwirlIntensity, 0.1, 3.5);
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
-        float r = 2.6 + (aRadius - 2.6) * glowScale;
+        float r = 2.95 + (aRadius - 2.95) * glowScale;
         float angle = aAngle + (uTime * aAngularSpeed * swirl) * spinSign;
 
         vec3 localPos = vec3(
@@ -2056,7 +2366,10 @@ export function createCinematicDustShroudMaterial(
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.08, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         float modelScale = clamp(length((modelMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz), 0.35, 6.0);
@@ -3305,6 +3618,8 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
       uTier: { value: 1.0 },
       uRainbowMix: { value: 0.0 },
       uThrustPulse: { value: 0.6 },
+      uBrightness: { value: 1.0 },
+      uStyle: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -3318,12 +3633,12 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vUv = uv;
-        float along = clamp(1.0 - uv.y, 0.0, 1.0);
-        // Subtle live organic thermal expansion & helical breathing along the jet stream (zero displacement at nozzle root)
-        float pulseAmp = (0.045 + uTier * 0.012 + uRainbowMix * 0.03) * along * along * clamp(uIntensity, 0.35, 1.45);
-        float breathe = sin(along * 9.5 - uTime * (12.0 + uTier * 3.0)) * cos(uv.x * 6.2831853 * 2.0 + along * 5.0 - uTime * 8.0);
-        float flareBell = 1.0 + along * (0.08 + uRainbowMix * 0.14) + breathe * pulseAmp;
-        vec3 pos = vec3(position.x * flareBell, position.y * flareBell, position.z);
+        float along = clamp(uv.y, 0.0, 1.0);
+        // Tight circular nozzle anchor (radius matches engine bell lip cleanly) with sleek inward aerodynamic taper
+        float pulseAmp = (0.032 + uTier * 0.008 + uRainbowMix * 0.02) * along * clamp(uIntensity, 0.35, 1.45);
+        float breathe = sin(along * 11.5 - uTime * (15.0 + uTier * 3.0)) * cos(uv.x * 6.2831853 * 2.0 + along * 5.0 - uTime * 9.0);
+        float nozzleTaper = mix(1.0, 0.56, pow(max(along, 0.0), 0.92)) + breathe * pulseAmp;
+        vec3 pos = vec3(position.x * nozzleTaper, position.y * nozzleTaper, position.z);
 
         vNormal = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
@@ -3339,6 +3654,8 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
       uniform float uTier;
       uniform float uRainbowMix;
       uniform float uThrustPulse;
+      uniform float uBrightness;
+      uniform float uStyle;
 
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -3367,8 +3684,8 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        // Open-cone UV: vUv.y = 1 near nozzle base, 0 at exhaust tip
-        float along = clamp(1.0 - vUv.y, 0.0, 1.0);
+        // Open-cone UV after rotateX(-PI/2): vUv.y = 0 at nozzle exit, 1 at exhaust tip
+        float along = clamp(vUv.y, 0.0, 1.0);
         float ndotv = clamp(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.0, 1.0);
 
         // Ultra-smooth radial sheath & hot incandescent plasma heart
@@ -3415,21 +3732,80 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
           1.0
         ) * smoothstep(0.92, 0.02, along);
 
-        vec3 col = mix(activeOuter, activeCore, coreMix);
-        float radianceBoost = (0.94 + jetFlow * 0.30 + machDiamond * 0.44 + nozzleThroat * 0.34 + pulseBoost) * (0.86 + uIntensity * 0.34);
-        col *= radianceBoost;
+        // Space-Station-grade crisp sharp Mach shock rings + helical lightning energy arcs
+        float bdStation = (fract(along * 5.2 - uTime * (3.1 + uTier * 0.45)) - 0.35) / 0.105;
+        float sharpShockRing = exp(-(bdStation * bdStation)) * smoothstep(0.95, 0.04, along);
+        float helixA = 1.0 - smoothstep(0.06, 0.25, abs(sin(ang * 2.0 + along * 14.0 - uTime * 20.0)));
+        float helixB = 1.0 - smoothstep(0.05, 0.22, abs(sin(ang * 3.0 - along * 18.0 - uTime * 26.0)));
+        float energyArcs = max(helixA, helixB * 0.78) * smoothstep(0.9, 0.05, along);
+        float hotThroat = exp(-along * 4.4) * radialCore;
 
-        // Soft shoulder compression keeps colors luminous & vibrant without blinding glare
-        col = col / (1.0 + col * 0.30);
-        col = min(col, vec3(1.16));
+        // Distinct pattern modulation per exhaust style (0: Station-Grade Classic, 1: Crimson LED Slit, 2: Ion Ribbon, 3: Solar Plasma, 4: Void Quantum, 5: Emerald Grid)
+        float styleMask = 1.0;
+        vec3 styleOuter = activeOuter;
+        vec3 styleCore = activeCore;
+        float styleTailExp = 1.18;
+
+        if (uStyle > 0.5 && uStyle < 1.5) {
+          // Style 1: Crisp narrow red LED-neon slit (zero muddy color bleed, progressive tail fadeout)
+          float sharpEdge = smoothstep(0.24, 0.90, ndotv);
+          float scan = 0.78 + 0.22 * sin(along * 26.0 - uTime * 24.0);
+          styleOuter = vec3(1.0, 0.08, 0.22) * 1.24;
+          styleCore = vec3(1.0, 0.64, 0.72) * 1.38;
+          styleMask = sharpEdge * scan;
+          styleTailExp = 1.72;
+        } else if (uStyle >= 1.5 && uStyle < 2.5) {
+          // Style 2: Ultra-clean elongated laser ion ribbon + razor rings
+          float ionPulse = 0.68 + 0.32 * sharpShockRing + 0.28 * pow(max(0.5 + 0.5 * sin(along * 20.0 - uTime * 28.0), 1e-4), 2.5);
+          styleOuter = vec3(0.06, 0.86, 1.0) * 1.26;
+          styleCore = vec3(0.95, 1.0, 1.0) * 1.42;
+          styleMask = smoothstep(0.16, 0.86, ndotv) * ionPulse;
+          styleTailExp = 1.45;
+        } else if (uStyle >= 2.5 && uStyle < 3.5) {
+          // Style 3: Molten solar amber-gold roaring fusion flame
+          float solarFlicker = 0.76 + 0.24 * streakB + 0.24 * sharpShockRing;
+          styleOuter = vec3(1.0, 0.36, 0.03) * 1.28;
+          styleCore = vec3(1.0, 0.95, 0.64) * 1.42;
+          styleMask = solarFlicker;
+          styleTailExp = 1.12;
+        } else if (uStyle >= 3.5 && uStyle < 4.5) {
+          // Style 4: Electric violet plasma jet with helical lightning arcs
+          styleOuter = vec3(0.58, 0.16, 1.0) * 1.28;
+          styleCore = vec3(0.96, 0.86, 1.0) * 1.42;
+          styleMask = (0.58 + energyArcs * 0.78 + sharpShockRing * 0.42);
+          styleTailExp = 1.32;
+        } else if (uStyle >= 4.5) {
+          // Style 5: Crystalline emerald-teal segmented cyber photon jet
+          float seg = smoothstep(0.20, 0.78, sin(along * 34.0 - uTime * 26.0) * 0.5 + 0.5);
+          float lance = pow(max(abs(cos(ang * 4.0 + uTime * 7.0)), 0.0), 2.5);
+          styleOuter = vec3(0.04, 0.92, 0.58) * 1.26;
+          styleCore = vec3(0.88, 1.0, 0.95) * 1.40;
+          styleMask = (0.58 + seg * 0.34 + lance * 0.34 + sharpShockRing * 0.28) * smoothstep(0.12, 0.84, ndotv);
+          styleTailExp = 1.4;
+        } else {
+          // Classic (Station-Grade Upgraded): bright repeating shock diamonds + crisp helical accents + white-hot throat
+          styleMask = 0.74 + sharpShockRing * 0.55 + energyArcs * 0.22;
+        }
+
+        float styleAxialEnv = smoothstep(0.0, 0.035, along) * pow(max(tailCurve, 1e-4), styleTailExp);
+        float bri = clamp(uBrightness, 0.25, 2.2);
+        float coreBlend = clamp(coreMix + sharpShockRing * 0.46 + hotThroat * 0.54 + energyArcs * 0.18, 0.0, 1.0);
+        vec3 col = mix(styleOuter, styleCore, coreBlend);
+        // True Space-Station-grade HDR luminous output with controlled shoulder so it burns bright without washing out the screen
+        float stationGlow = (1.32 + jetFlow * 0.34 + sharpShockRing * 0.68 + hotThroat * 0.82 + energyArcs * 0.24 + pulseBoost * 0.5) * (0.88 + uIntensity * 0.32);
+        col *= stationGlow * (0.48 + bri * 0.86);
+        col = col / (1.0 + col * 0.12);
+        col = min(col, vec3(1.64));
 
         float alpha = clamp(
-          axialEnv * (radialSmooth * 0.56 + radialCore * 0.44) * jetFlow * (0.58 + uIntensity * 0.38)
-          + machDiamond * 0.28 * uIntensity
-          + nozzleThroat * 0.24
-          + pulseBoost * 0.18 * radialSmooth,
+          (
+            styleAxialEnv * (radialSmooth * 0.60 + radialCore * 0.40) * jetFlow * (0.76 + uIntensity * 0.42) * styleMask
+            + sharpShockRing * 0.48 * uIntensity * radialSmooth
+            + hotThroat * 0.68
+            + pulseBoost * 0.24 * radialSmooth
+          ) * clamp(0.5 + bri * 0.68, 0.32, 1.72),
           0.0,
-          0.95
+          0.98
         );
         if (alpha < 0.008) discard;
         gl_FragColor = vec4(col, alpha);
@@ -3438,7 +3814,7 @@ export function createThrusterPlumeShaderMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.NormalBlending,
+    blending: THREE.AdditiveBlending,
   });
 }
 
@@ -3454,6 +3830,8 @@ export function createThrusterHaloShaderMaterial(): THREE.ShaderMaterial {
       uIntensity: { value: 0.7 },
       uTier: { value: 1.0 },
       uRainbowMix: { value: 0.0 },
+      uBrightness: { value: 1.0 },
+      uStyle: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -3466,8 +3844,9 @@ export function createThrusterHaloShaderMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vUv = uv;
-        float along = clamp(1.0 - uv.y, 0.0, 1.0);
-        float expand = 1.0 + along * (0.28 + uRainbowMix * 0.22) + sin(along * 8.0 - uTime * (11.0 + uTier * 2.5)) * 0.045 * along;
+        float along = clamp(uv.y, 0.0, 1.0);
+        // Tight sleek halo sheath hugging the engine cone cleanly without spilling outside the bell
+        float expand = mix(1.0, 0.62, pow(max(along, 0.0), 0.9)) + sin(along * 9.0 - uTime * (12.0 + uTier * 2.5)) * 0.03 * along;
         vec3 pos = vec3(position.x * expand, position.y * expand, position.z);
         vNormal = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
@@ -3481,6 +3860,8 @@ export function createThrusterHaloShaderMaterial(): THREE.ShaderMaterial {
       uniform float uIntensity;
       uniform float uTier;
       uniform float uRainbowMix;
+      uniform float uBrightness;
+      uniform float uStyle;
 
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -3491,18 +3872,27 @@ export function createThrusterHaloShaderMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        float along = clamp(1.0 - vUv.y, 0.0, 1.0);
+        float bri = clamp(uBrightness, 0.25, 2.2);
+        float along = clamp(vUv.y, 0.0, 1.0);
         float ndotv = clamp(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.0, 1.0);
-        float softLimb = pow(max(smoothstep(0.04, 0.88, ndotv), 1e-4), 1.6);
-        float tailFade = smoothstep(0.0, 0.14, along) * pow(max(smoothstep(1.0, 0.06, along), 1e-4), 1.45);
+        float softLimb = pow(max(smoothstep(0.04, 0.88, ndotv), 1e-4), mix(1.35, 2.0, step(0.5, uStyle)));
+        float tailFade = smoothstep(0.0, 0.08, along) * pow(max(smoothstep(1.0, 0.02, along), 1e-4), mix(1.25, 1.75, step(0.5, uStyle)));
         float ang = vUv.x * 6.2831853;
-        float wisp = 0.72 + 0.28 * sin(along * 12.0 - uTime * (13.0 + uTier * 2.6) + sin(ang * 2.0 - uTime * 4.0));
+        float wisp = 0.78 + 0.22 * sin(along * 12.0 - uTime * (13.0 + uTier * 2.6) + sin(ang * 2.0 - uTime * 4.0));
 
         float huePhase = fract(along * 1.25 - uTime * 2.15 + 0.18 + sin(ang + along * 3.0) * 0.07);
-        vec3 col = mix(uColorOuter, prismaticSpectrum(huePhase), uRainbowMix);
-        float alpha = clamp(softLimb * tailFade * wisp * (0.14 + uIntensity * 0.12 + uRainbowMix * 0.1), 0.0, 0.34);
+        vec3 baseCol = uColorOuter;
+        if (uStyle > 0.5 && uStyle < 1.5) baseCol = vec3(1.0, 0.12, 0.26);
+        else if (uStyle >= 1.5 && uStyle < 2.5) baseCol = vec3(0.12, 0.88, 1.0);
+        else if (uStyle >= 2.5 && uStyle < 3.5) baseCol = vec3(1.0, 0.56, 0.10);
+        else if (uStyle >= 3.5 && uStyle < 4.5) baseCol = vec3(0.72, 0.28, 1.0);
+        else if (uStyle >= 4.5) baseCol = vec3(0.10, 0.94, 0.62);
+
+        vec3 col = mix(baseCol, prismaticSpectrum(huePhase), uRainbowMix * (1.0 - step(0.5, uStyle) * 0.7));
+        float haloScale = uStyle > 0.5 && uStyle < 1.5 ? 0.62 : 1.0;
+        float alpha = clamp(softLimb * tailFade * wisp * (0.24 + uIntensity * 0.18 + uRainbowMix * 0.10) * clamp(bri, 0.25, 1.8) * haloScale, 0.0, 0.48);
         if (alpha < 0.006) discard;
-        gl_FragColor = vec4(col * 0.92, alpha);
+        gl_FragColor = vec4(col * 1.28, alpha);
       }
     `,
     transparent: true,
@@ -3785,7 +4175,8 @@ export function createIonBeamShaderMaterial(
 }
 
 /**
- * Multi-octave volumetric 3D FBM supernova blast core shader for upgraded Nova detonations.
+ * Multi-octave domain-warped volumetric 3D FBM supernova blast core shader for Nova detonations.
+ * Carefully feathered outer silhouette dissolves seamlessly into pure black space.
  */
 export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -3794,7 +4185,7 @@ export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
       uSeed: { value: 1.0 },
       uCoreColor: { value: new THREE.Color('#f5feff') },
       uMidColor: { value: new THREE.Color('#c084fc') },
-      uEdgeColor: { value: new THREE.Color('#3b0764') },
+      uEdgeColor: { value: new THREE.Color('#230847') },
     },
     vertexShader: /* glsl */ `
       uniform float uProgress;
@@ -3805,9 +4196,9 @@ export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vLocalPos = position;
-        float billowA = sin(position.x * 5.2 + uSeed + uProgress * 7.5) * cos(position.y * 4.8 - uSeed * 1.4 + uProgress * 5.2);
-        float billowB = cos(position.z * 6.4 - uSeed * 0.9 + uProgress * 8.4) * sin((position.x + position.y) * 4.2);
-        float disp = 1.0 + (billowA * 0.65 + billowB * 0.35) * (0.08 + uProgress * 0.18);
+        float billowA = sin(position.x * 4.8 + uSeed + uProgress * 6.5) * cos(position.y * 4.4 - uSeed * 1.4 + uProgress * 4.8);
+        float billowB = cos(position.z * 6.1 - uSeed * 0.9 + uProgress * 7.8) * sin((position.x + position.y) * 4.0);
+        float disp = 1.0 + (billowA * 0.62 + billowB * 0.38) * (0.09 + uProgress * 0.22);
         vec3 displaced = position * disp;
 
         vNormal = normalize(normalMatrix * normal);
@@ -3848,10 +4239,10 @@ export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
 
       float fbm3(vec3 p) {
         float v = 0.0;
-        float a = 0.54;
+        float a = 0.52;
         for (int i = 0; i < 4; i++) {
           v += a * noise3(p);
-          p = p * 2.04 + vec3(6.3, -4.9, 8.1);
+          p = p * 2.05 + vec3(6.3, -4.9, 8.1);
           a *= 0.48;
         }
         return v;
@@ -3860,26 +4251,33 @@ export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
       void main() {
         float ndotv = clamp(dot(normalize(vViewDir), normalize(vNormal)), 0.0, 1.0);
         float t = uProgress;
-        float turb = fbm3(vLocalPos * 3.1 + vec3(uSeed, t * 2.6, -uSeed * 0.7));
-        float fine = noise3(vLocalPos * 7.8 - vec3(t * 4.4, uSeed * 1.2, t * 1.9));
-        float plasma = turb * 0.72 + fine * 0.28;
+        vec3 baseP = vLocalPos * 2.7 + vec3(uSeed, t * 2.2, -uSeed * 0.7);
+        float warp = fbm3(baseP);
+        float plasma = fbm3(baseP * 1.48 + vec3(warp * 1.4 - 0.6, -t * 2.9, warp * 0.9));
+        float micro = noise3(vLocalPos * 9.5 - vec3(t * 4.2, uSeed * 1.1, t * 2.0));
+        float tex = plasma * 0.78 + micro * 0.22;
 
-        // Intense early ignition -> rich violet/cyan plasma veins -> cooling dark nebula embers
-        float heat = clamp((1.0 - t * 0.88) * (0.58 + ndotv * 0.56) + (plasma - 0.48) * 0.55, 0.0, 1.35);
-        vec3 col = mix(uEdgeColor, uMidColor, smoothstep(0.10, 0.58, heat));
-        col = mix(col, vec3(0.42, 0.92, 1.0), smoothstep(0.45, 0.78, plasma) * (1.0 - t * 0.65) * 0.45);
-        col = mix(col, uCoreColor, smoothstep(0.68, 1.08, heat));
+        // Multi-stop chromatic temperature ramp: deep cosmic nebula -> luminous cyan/violet plasma -> white-hot heart
+        float heat = clamp((1.0 - t * 0.84) * (0.38 + ndotv * 0.78) + (tex - 0.48) * 0.68, 0.0, 1.38);
+        vec3 deepNebula = uEdgeColor * 0.55;
+        vec3 col = mix(deepNebula, uEdgeColor, smoothstep(0.04, 0.28, heat));
+        col = mix(col, uMidColor, smoothstep(0.24, 0.58, heat));
+        col = mix(col, vec3(0.36, 0.88, 1.0), smoothstep(0.42, 0.82, plasma) * (0.38 + (1.0 - t) * 0.28));
+        col = mix(col, uCoreColor, smoothstep(0.68, 1.06, heat));
 
-        // Glowing plasma cracks + soft spherical volumetric limb
-        float rimArc = pow(1.0 - ndotv, 2.2) * smoothstep(0.42, 0.86, plasma) * (1.0 - t);
-        col += mix(uMidColor, vec3(0.6, 0.96, 1.0), 0.5) * rimArc * 0.95;
-        col *= 0.95 + (1.0 - t) * 0.55;
-        col = col / (1.0 + col * 0.34);
+        // Subtle internal incandescent filaments (never bright along the extreme outer boundary)
+        float filaments = pow(clamp(tex, 0.0, 1.0), 2.3) * smoothstep(0.18, 0.85, ndotv) * (1.0 - t * 0.55);
+        col += mix(vec3(0.58, 0.94, 1.0), uCoreColor, 0.45) * filaments * 0.68;
+        col *= 0.85 + (1.0 - t) * 0.62;
+        col = col / (1.0 + col * 0.36);
 
-        float softLimb = pow(ndotv, 1.15);
-        float fadeOut = pow(clamp(1.0 - t, 0.0, 1.0), 1.38);
-        float alpha = clamp((softLimb * (0.52 + plasma * 0.68) + rimArc * 0.45) * fadeOut, 0.0, 0.94);
-        if (alpha < 0.008) discard;
+        // Seamless dissolving outer edge: fades completely to zero alpha well before silhouette boundary
+        float softLimb = pow(ndotv, 2.25);
+        float edgeDissolve = smoothstep(0.0, 0.42, ndotv);
+        float wispCarve = smoothstep(0.16 + t * 0.24, 0.84, tex + ndotv * 0.34);
+        float fadeOut = pow(clamp(1.0 - t, 0.0, 1.0), 1.42);
+        float alpha = clamp(softLimb * edgeDissolve * (0.28 + wispCarve * 0.92) * fadeOut, 0.0, 0.9);
+        if (alpha < 0.006) discard;
 
         gl_FragColor = vec4(col, alpha);
       }
@@ -3892,7 +4290,8 @@ export function createNovaBlastCoreMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Expanding translucent Nova outer plasma corona shell with relativistic ionization wisps.
+ * Expanding translucent Nova outer plasma nebula veil with delicate ionization wisps
+ * and zero hard bubble silhouette edge.
  */
 export function createNovaShockDomeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -3943,23 +4342,40 @@ export function createNovaShockDomeMaterial(): THREE.ShaderMaterial {
         );
       }
 
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise3(p);
+          p = p * 2.1 + vec3(3.1, -2.7, 4.9);
+          a *= 0.48;
+        }
+        return v;
+      }
+
       void main() {
-        float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-        float wispA = noise3(vLocalDir * 5.5 + vec3(uSeed, uProgress * 4.5, -uProgress * 2.2));
-        float wispB = noise3(vLocalDir * 10.5 - vec3(uProgress * 6.2, uSeed, 0.0));
-        float wisps = wispA * 0.62 + wispB * 0.38;
+        float ndotv = clamp(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.0, 1.0);
+        vec3 q = vLocalDir * 4.2 + vec3(uSeed, uProgress * 3.4, -uProgress * 1.8);
+        float w1 = fbm3(q);
+        float w2 = noise3(vLocalDir * 9.8 - vec3(uProgress * 5.2, uSeed, 0.0) + w1 * 1.1);
+        float wisps = w1 * 0.65 + w2 * 0.35;
 
-        // Luminous holographic shockwave bubble edge
-        float fresnel = pow(1.0 - ndotv, 2.4);
-        float shellBand = smoothstep(0.0, 0.65, fresnel) * (0.45 + 0.55 * wisps);
-        float env = smoothstep(0.0, 0.12, uProgress) * pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.45);
+        // Soft glowing mid-limb shell that explicitly fades to EXACT ZERO at the outer silhouette (ndotv -> 0)
+        float outerFeather = smoothstep(0.0, 0.34, ndotv);
+        float midShell = exp(-pow((ndotv - 0.38) / 0.24, 2.0));
+        float innerHaze = pow(ndotv, 1.9) * 0.24;
+        float wispMask = smoothstep(0.24, 0.82, wisps);
 
-        vec3 col = mix(uColorA, uColorB, clamp(wisps * 0.85 + uProgress * 0.35, 0.0, 1.0));
-        col = mix(col, vec3(0.95, 0.99, 1.0), fresnel * (1.0 - uProgress) * 0.52);
-        col = col / (1.0 + col * 0.36);
+        float env = smoothstep(0.0, 0.14, uProgress) * pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.55);
 
-        float alpha = clamp((shellBand * 0.72 + wisps * 0.12) * env, 0.0, 0.78);
-        if (alpha < 0.008) discard;
+        vec3 deepTone = mix(uColorB, vec3(0.08, 0.04, 0.22), 0.62);
+        vec3 col = mix(deepTone, uColorA, smoothstep(0.22, 0.72, wisps));
+        col = mix(col, uColorB, smoothstep(0.45, 0.85, w2) * 0.72);
+        col = mix(col, vec3(0.92, 0.98, 1.0), midShell * wispMask * (1.0 - uProgress) * 0.45);
+        col = col / (1.0 + col * 0.38);
+
+        float alpha = clamp((midShell * (0.28 + wispMask * 0.72) + innerHaze * wispMask) * outerFeather * env * 0.78, 0.0, 0.64);
+        if (alpha < 0.006) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -3971,7 +4387,8 @@ export function createNovaShockDomeMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Multi-wave swirling supernova accretion shockwave ring shader (smooth feathered edges, zero hard polygons).
+ * Turbulent FBM-warped supernova accretion shockwave ring shader with ultra-soft feathered
+ * inner/outer gradients that blend imperceptibly into pure black space.
  */
 export function createNovaEquatorialRingMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -3995,30 +4412,57 @@ export function createNovaEquatorialRingMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColorOuter;
       varying vec2 vLocal;
 
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
       void main() {
         float r = length(vLocal);
-        if (r > 0.995 || r < 0.16) discard;
-        float ang = atan(vLocal.y, vLocal.x);
+        if (r > 0.99 || r < 0.16) discard;
+        vec2 dir = vLocal / max(r, 0.0001);
 
-        float swirl1 = 0.78 + 0.22 * sin(ang * 12.0 - uProgress * 12.0 + uSeed);
-        float swirl2 = 0.84 + 0.16 * cos(ang * 7.0 + uProgress * 8.0 - r * 9.0);
-        float streak = swirl1 * swirl2;
+        // Gently rotate sampling frame for swirling cosmic plasma motion without polar seam
+        float swirlAng = uProgress * 2.4 + r * 3.8 + uSeed * 0.25;
+        float cs = cos(swirlAng);
+        float sn = sin(swirlAng);
+        vec2 rDir = vec2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
 
-        // Sharp supersonic leading Mach ring + sweeping trailing ionization band
-        float leadWave = exp(-pow((r - 0.82) / 0.075, 2.0));
-        float midWave = exp(-pow((r - 0.60) / 0.12, 2.0)) * 0.58;
-        float innerWave = exp(-pow((r - 0.38) / 0.10, 2.0)) * 0.28;
-        float envelope = smoothstep(0.16, 0.34, r) * smoothstep(1.0, 0.86, r);
-        float timeFade = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.42);
+        float n1 = noise2(rDir * 3.4 + vec2(r * 4.2, uSeed));
+        float n2 = noise2(rDir * 7.6 - vec2(uProgress * 2.8, r * 6.5) + n1 * 1.4);
+        float turb = n1 * 0.62 + n2 * 0.38;
 
-        float intensity = (leadWave + midWave + innerWave) * streak * envelope * timeFade;
-        if (intensity < 0.008) discard;
+        // Warped diffuse shock bands dissolving smoothly toward zero at both inner and outer edges
+        float rW = r + (turb - 0.5) * 0.11;
+        float mainBand = exp(-pow((rW - 0.62) / 0.15, 2.0));
+        float innerMist = exp(-pow((rW - 0.42) / 0.14, 2.0)) * 0.46;
+        float fineArc = exp(-pow((rW - 0.72) / 0.065, 2.0)) * smoothstep(0.42, 0.88, turb) * 0.72;
 
-        vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.35, 0.86, r));
-        col = mix(col, vec3(1.0, 0.98, 1.0), leadWave * (1.0 - uProgress) * 0.68);
-        col = col / (1.0 + col * 0.34);
+        float radialEnvelope = smoothstep(0.16, 0.44, r) * smoothstep(0.99, 0.56, r);
+        float timeFade = pow(clamp(1.0 - uProgress, 0.0, 1.0), 1.52);
 
-        gl_FragColor = vec4(col, clamp(intensity * 0.9, 0.0, 0.92));
+        float intensity = (mainBand + innerMist + fineArc) * (0.36 + turb * 0.88) * radialEnvelope * timeFade;
+        if (intensity < 0.006) discard;
+
+        vec3 deepOuter = uColorOuter * 0.38;
+        vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.32, 0.72, r));
+        col = mix(col, deepOuter, smoothstep(0.68, 0.96, r));
+        col = mix(col, vec3(0.95, 0.99, 1.0), fineArc * (1.0 - uProgress * 0.7) * 0.72);
+        col = col / (1.0 + col * 0.36);
+
+        gl_FragColor = vec4(col, clamp(intensity * 0.82, 0.0, 0.84));
       }
     `,
     transparent: true,
@@ -4194,17 +4638,17 @@ export function createQuasarAccretionDiskMaterial(
       void main() {
         float spinSign = uSpinDir < 0.0 ? -1.0 : 1.0;
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
-        float baseR = 2.34 + (aRadius - 2.34) * glowScale;
+        float baseR = 2.62 + (aRadius - 2.62) * glowScale;
 
         // Smooth inward logarithmic spiral pull proportional to uSuctionSpeed
         float infallCycle = fract(aPhase * 0.15915494 + uTime * (0.04 + uSuctionSpeed * 0.14));
-        float suctionPull = uSuctionSpeed > 0.01 ? (infallCycle * 1.45 * min(uSuctionSpeed, 3.0) * smoothstep(2.4, 14.0, baseR)) : 0.0;
-        float r = max(2.26, baseR - suctionPull + sin(aAngle * 3.0 + aPhase + uTime * 0.45) * 0.09 * mix(1.0, glowScale, 0.4));
+        float suctionPull = uSuctionSpeed > 0.01 ? (infallCycle * 1.45 * min(uSuctionSpeed, 3.0) * smoothstep(2.7, 14.0, baseR)) : 0.0;
+        float r = max(2.58, baseR - suctionPull + sin(aAngle * 3.0 + aPhase + uTime * 0.45) * 0.09 * mix(1.0, glowScale, 0.4));
 
         float spiralLag = (22.0 / max(r, 2.4)) * min(uSuctionSpeed, 2.5) * 0.24;
         float angle = aAngle + (uTime * aAngularSpeed + spiralLag) * spinSign;
 
-        float throatPinch = mix(0.45, 1.0, smoothstep(2.3, 6.2, r));
+        float throatPinch = mix(0.45, 1.0, smoothstep(2.60, 6.5, r));
         float yThick = (aHeightOffset * max(uDiskThickness, 0.25) * throatPinch) + sin(angle * 2.0 + uTime * 0.9 + aPhase) * 0.055 * uDiskThickness;
 
         vec3 orbitPos = vec3(cos(angle) * r, yThick, sin(angle) * r);
@@ -4307,7 +4751,7 @@ export function createQuasarAccretionDiskMaterial(
         float doppler = dot(tangentDir, toCamera);
         float beaming = 1.0 + doppler * uDopplerStrength;
 
-        float rNorm = clamp((r - 2.34) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.62) / (22.0 * glowScale), 0.0, 1.0);
         float diskInt = clamp(uDiskIntensity, 0.1, 3.5);
         float glowInt = clamp(uGlowIntensity, 0.1, 3.5);
         float angleBalance = mix(1.22, 0.72, smoothstep(0.24, 0.90, viewTopDown) * clamp((uBrightness - 0.65) * 0.38, 0.0, 1.0));
@@ -4345,7 +4789,7 @@ export function createQuasarAccretionDiskMaterial(
         float maxChan = max(heatedCol.r, max(heatedCol.g, heatedCol.b));
         vColor = heatedCol / (1.0 + maxChan * 0.56);
 
-        // BH2 self-absorption mask
+        // BH2 self-absorption mask (perspective-projected silhouette of 3D horizon sphere)
         vec3 camToBh = bhCenterWorld - cameraPosition;
         vec3 camToPart = worldPos.xyz - cameraPosition;
         float camBhDist = length(camToBh);
@@ -4354,12 +4798,15 @@ export function createQuasarAccretionDiskMaterial(
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         float outerFadeEnd = 25.5 * mix(1.0, max(uGlowExtent, 0.35), 0.80);
         float outerFadeStart = 15.2 * glowScale;
-        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.26, 2.52, r);
+        float radialFade = smoothstep(outerFadeEnd, outerFadeStart, r) * smoothstep(2.58, 2.86, r);
         float brightAlphaAtten =
           clamp(1.0 / (1.0 + max(uBrightness - 1.0, 0.0) * mix(0.12, 0.34, smoothstep(0.24, 0.90, viewTopDown))), 0.36, 1.04) *
           mix(1.0, 1.16, rNorm * clamp((uBrightness - 1.0) * 0.35, 0.0, 1.0));
@@ -4456,7 +4903,7 @@ export function createQuasarPlasmaDiskMaterial(): THREE.ShaderMaterial {
 
         float rBase = length(position.xz);
         vec2 dirXZ = rBase > 0.0001 ? position.xz / rBase : vec2(1.0, 0.0);
-        float rScaled = 2.26 + max(rBase - 2.24, 0.0) * glowScale;
+        float rScaled = 2.58 + max(rBase - 2.58, 0.0) * glowScale;
         vec3 scaledLocal = vec3(dirXZ.x * rScaled, position.y * yScale, dirXZ.y * rScaled);
 
         vLocalPos = scaledLocal;
@@ -4568,13 +5015,13 @@ export function createQuasarPlasmaDiskMaterial(): THREE.ShaderMaterial {
         if (limbRamp <= 0.002) discard;
         float volumetricLimb = pow(max(limbRamp, 1e-4), 1.08);
 
-        float innerMask = smoothstep(2.26, 2.74, r);
+        float innerMask = smoothstep(2.56, 3.10, r);
         float outerMask = smoothstep(outerEnd, 3.6 * mix(1.0, glowScale, 0.38), r);
         float radialEnvelope = innerMask * outerMask;
         if (radialEnvelope <= 0.002) discard;
 
         // 5-stop High-Contrast Blue-Violet Quasar spectrum with crisp ISCO hot plasma ring
-        float tNorm = clamp((r - 2.34) / (21.5 * glowScale), 0.0, 1.0);
+        float tNorm = clamp((r - 2.62) / (21.5 * glowScale), 0.0, 1.0);
         vec3 cWhiteCyan = vec3(0.95, 0.99, 1.0);
         vec3 cCyan = vec3(0.20, 0.80, 1.0);
         vec3 cIndigo = vec3(0.36, 0.42, 0.98);
@@ -4657,14 +5104,17 @@ export function createQuasarPlasmaDiskMaterial(): THREE.ShaderMaterial {
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.06, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         vec3 diskUpWorld = normalize(vDiskUpWorld);
         float topDownView = abs(dot(diskUpWorld, toCamera));
         float angleComp = mix(1.28, 0.42, smoothstep(0.22, 0.88, topDownView));
 
-        float rNorm = clamp((r - 2.34) / (22.0 * glowScale), 0.0, 1.0);
+        float rNorm = clamp((r - 2.62) / (22.0 * glowScale), 0.0, 1.0);
         float diskInt = clamp(uDiskIntensity, 0.1, 3.5);
         float glowInt = clamp(uGlowIntensity, 0.1, 3.5);
         float coreGain = pow(max(uBrightness, 0.05), 0.34) * angleComp;
@@ -4689,7 +5139,7 @@ export function createQuasarPlasmaDiskMaterial(): THREE.ShaderMaterial {
           max(tintedColor, mix(defaultLift, customLift, max(bodyTintAmt, glowTintAmt))),
           rNorm * clamp((uBrightness - 0.85) * 0.28, 0.0, 0.58)
         );
-        float coreWhite = smoothstep(4.2 * mix(1.0, glowScale, 0.35), 2.45, r);
+        float coreWhite = smoothstep(4.6 * mix(1.0, glowScale, 0.35), 2.78, r);
         vec3 litCol = liftedColor * (1.0 + coreWhite * 0.22) * evenGain * beaming;
         vec3 wakeCol = mix(vec3(0.55, 0.88, 1.35), uGlowTint * 1.25, glowTintAmt);
         vec3 bridgeCol = mix(vec3(0.72, 0.56, 1.45), uGlowTint * 1.38, glowTintAmt);
@@ -4723,7 +5173,7 @@ export function createQuasarPlasmaDiskMaterial(): THREE.ShaderMaterial {
 /**
  * Quasar Gravitational Lensing & Blue-Violet Einstein Photon Ring Halo shader.
  */
-export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.ShaderMaterial {
+export function createQuasarLensingHaloMaterial(horizonUv = 0.322): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -4743,8 +5193,14 @@ export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.Shader
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying float vPerspBoost;
       void main() {
         vUv = uv * 2.0 - 1.0;
+        vec3 centerWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float modelScale = max(length((modelMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz), 0.001);
+        float camDistLocal = length(cameraPosition - centerWorld) / modelScale;
+        float ratio = clamp(2.48 / max(camDistLocal, 2.68), 0.0, 0.90);
+        vPerspBoost = 1.0 / sqrt(max(1.0 - ratio * ratio, 0.18));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -4764,6 +5220,7 @@ export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.Shader
       uniform vec2 uDiskUp2D;
       uniform float uDiskTiltCos;
       varying vec2 vUv;
+      varying float vPerspBoost;
 
       float hash2(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -4796,8 +5253,8 @@ export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.Shader
         float r = length(vUv);
         float gExt = max(uGlowExtent, 0.45);
         float qScale = max(uQuadScale, 0.65);
-        float horOut = uHorizonUv / qScale;
-        float horIn = horOut * 0.945;
+        float horOut = (uHorizonUv * vPerspBoost) / qScale;
+        float horIn = horOut * 0.96;
 
         float horizonEdge = smoothstep(horIn, horOut, r);
         if (horizonEdge <= 0.001) discard;
@@ -4863,14 +5320,15 @@ export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.Shader
 
         float polarCurve = 0.94 + 0.12 * swirlStreams;
         float dopplerSide = 1.0 + (diskCoord.x / max(r, 0.001)) * spinSign * 0.20 * edgeOn;
+        float photonDoppler = mix(1.0, dopplerSide, 0.18);
 
-        // Triple-resolved Einstein photon rings pinned cleanly to the physical horizon
-        float ringCenter = (uHorizonUv * 1.044) / qScale;
+        // Triple-resolved Einstein photon rings pinned cleanly to the perspective-corrected horizon
+        float ringCenter = (uHorizonUv * vPerspBoost * 1.044) / qScale;
         float ringWidth = (0.019 / normScale) / qScale * mix(0.86, 1.22, clamp((bend - 1.0) * 0.4, 0.0, 1.0));
         float ringDist = (r - ringCenter) / max(ringWidth, 1e-4);
         float photonRing = exp(-ringDist * ringDist) * mix(1.24, 0.95, smallExtRatio * 0.45);
 
-        float arcCenter = (uHorizonUv * 1.14) / qScale;
+        float arcCenter = (uHorizonUv * vPerspBoost * 1.13) / qScale;
         float arcDist = (r - arcCenter) / max(ringWidth * 1.95, 1e-4);
         float einsteinArc = exp(-arcDist * arcDist) * (0.42 + 0.26 * cos(diskAng * 2.0 * spinSign - uTime * 0.95)) * mix(1.0, 0.45, smallExtRatio);
 
@@ -4913,7 +5371,7 @@ export function createQuasarLensingHaloMaterial(horizonUv = 0.326): THREE.Shader
         vec3 tempShiftCol = uTemperatureNorm < 0.5
           ? mix(vec3(1.16, 0.65, 0.95), vec3(1.0), uTemperatureNorm * 2.0)
           : mix(vec3(1.0), vec3(0.80, 0.96, 1.24), (uTemperatureNorm - 0.5) * 2.0);
-        photonCol *= tempShiftCol * dopplerSide;
+        photonCol *= tempShiftCol * photonDoppler;
         auraCol *= tempShiftCol * dopplerSide;
 
         float outerFade = smoothstep(0.98, 0.22, r);
@@ -5185,8 +5643,8 @@ export function createQuasarDustShroudMaterial(
         float spinSign = uSpinDir < 0.0 ? -1.0 : 1.0;
         float glowScale = mix(1.0, max(uGlowExtent, 0.35), 0.72);
         float infall = fract(aPhase * 0.15915494 + uTime * (0.045 + uSuctionSpeed * 0.13));
-        float rOuter = 2.6 + (aRadius - 2.6) * glowScale;
-        float r = mix(rOuter, 2.35, infall * clamp(0.18 + uSuctionSpeed * 0.45, 0.0, 0.85));
+        float rOuter = 2.95 + (aRadius - 2.95) * glowScale;
+        float r = mix(rOuter, 2.68, infall * clamp(0.18 + uSuctionSpeed * 0.45, 0.0, 0.85));
 
         float angle = aAngle + (uTime * aAngularSpeed + infall * (2.5 + uSuctionSpeed * 4.5)) * spinSign;
         float yFunnel = aHeight * max(uDiskThickness, 0.35) * (1.0 - infall * 0.55) + sin(angle * 2.0 + aPhase) * 0.18;
@@ -5195,7 +5653,7 @@ export function createQuasarDustShroudMaterial(
         vec4 worldPos = modelMatrix * vec4(localPos, 1.0);
         vec3 bhCenterWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 
-        // Horizon shadow mask
+        // Horizon shadow mask (perspective-projected silhouette)
         vec3 camToBh = bhCenterWorld - cameraPosition;
         vec3 camToPart = worldPos.xyz - cameraPosition;
         float camBhDist = length(camToBh);
@@ -5204,7 +5662,10 @@ export function createQuasarDustShroudMaterial(
         float perpDist = length(camToPart - rayDir * projAlong);
         float shadowMask = 1.0;
         if (projAlong > camBhDist - uHorizonRadius * 0.12) {
-          shadowMask = smoothstep(uHorizonRadius * 0.90, uHorizonRadius * 1.08, perpDist);
+          float hRatio = clamp(uHorizonRadius / max(camBhDist, uHorizonRadius + 0.15), 0.0, 0.92);
+          float silFactor = 1.0 / sqrt(max(1.0 - hRatio * hRatio, 0.15));
+          float perspPerp = perpDist * (camBhDist / max(projAlong, 0.1));
+          shadowMask = smoothstep(uHorizonRadius * silFactor * 0.94, uHorizonRadius * silFactor * 1.06, perspPerp);
         }
 
         float tintAmt = clamp(length(vec3(1.0) - uDustTint) * 1.45, 0.0, 1.0);
@@ -5327,6 +5788,227 @@ export function createQuasarSpacetimeWarpMaterial(): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
   });
 }
+
+/**
+ * Flat high-tech multi-tile hexagonal deflector shield shader for AI fleet ships.
+ * Expects geometry attributes `aHexLocal` (vec2 in [-1, 1] per tile) and `aHexIndex` (float 0..5).
+ */
+export function createFleetHexShieldMaterial(colorHex = 0x38bdf8): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uHitFlash: { value: 0.0 },
+      uChargeFrac: { value: 1.0 },
+      uDeploy: { value: 1.0 },
+      uTier: { value: 0.0 },
+      uOpacity: { value: 0.92 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec2 aHexLocal;
+      attribute float aHexIndex;
+
+      varying vec2 vHexLocal;
+      varying float vHexIndex;
+      varying vec2 vPanelPos;
+
+      void main() {
+        vHexLocal = aHexLocal;
+        vHexIndex = aHexIndex;
+        vPanelPos = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uHitFlash;
+      uniform float uChargeFrac;
+      uniform float uDeploy;
+      uniform float uTier;
+      uniform float uOpacity;
+
+      varying vec2 vHexLocal;
+      varying float vHexIndex;
+      varying vec2 vPanelPos;
+
+      // Exact pointy-top hexagon signed distance in local unit hex space (circumradius ~1.0, apothem sqrt(3)/2 ~0.866)
+      float sdHexPointy(vec2 p) {
+        vec2 q = abs(p);
+        return max(q.x * 1.1547005, q.x * 0.57735027 + q.y);
+      }
+
+      void main() {
+        float hexR = sdHexPointy(vHexLocal);
+        if (hexR > 1.0) discard;
+
+        float tierBoost = 1.0 + clamp(uTier, 0.0, 4.0) * 0.16;
+        float distFromEdge = 1.0 - hexR;
+
+        // Crisp glowing outer frame & secondary inner tech circuit border per hex tile
+        float outerRim = smoothstep(0.16, 0.015, distFromEdge);
+        float innerBevel = smoothstep(0.055, 0.0, abs(hexR - 0.76)) * 0.65;
+        float coreNode = smoothstep(0.28, 0.0, hexR) * 0.28;
+
+        // Animated holographic scan wave & sequential tile pulse
+        float wave = 0.5 + 0.5 * sin(vPanelPos.y * 9.5 - uTime * 5.2 + vHexIndex * 1.05);
+        float tilePulse = 0.84 + 0.16 * sin(uTime * 3.8 + vHexIndex * 1.35);
+        float sweepBar = exp(-pow(fract(vPanelPos.x * 0.75 - uTime * 0.85) - 0.5, 2.0) * 42.0) * 0.45;
+
+        // Progressive tile stress feedback as shield blocks are depleted
+        float tileThreshold = (vHexIndex + 0.35) / 6.0;
+        float tileHealth = smoothstep(tileThreshold - 0.18, tileThreshold + 0.12, clamp(uChargeFrac, 0.0, 1.0));
+        float tileStrength = mix(0.32, 1.0, tileHealth);
+
+        // Impact flash ripple expanding across the flat shield
+        float ripple = uHitFlash * (0.65 + 0.35 * sin(length(vPanelPos) * 18.0 - uTime * 28.0));
+
+        float energyFill = (0.14 + wave * 0.10 + sweepBar * 0.25 + coreNode) * tileStrength;
+        float edgeGlow = (outerRim * 0.96 + innerBevel * 0.68) * (0.72 + 0.28 * tileStrength) * tilePulse;
+
+        vec3 hotWhite = vec3(0.95, 0.99, 1.0);
+        vec3 baseCol = uColor * tierBoost;
+        vec3 col = mix(baseCol, hotWhite, clamp(outerRim * 0.36 + ripple * 0.72 + innerBevel * 0.22, 0.0, 0.92));
+        col *= 1.0 + ripple * 1.15;
+
+        float deployFade = smoothstep(0.02, 0.32, uDeploy);
+        float alpha = (energyFill + edgeGlow + ripple * 0.48) * uOpacity * deployFade;
+        alpha = clamp(alpha, 0.0, 0.94);
+        if (alpha < 0.01) discard;
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+/**
+ * High-density flat honeycomb hexagonal deflector shield shader for the player warship.
+ * Expects geometry attributes `aHexLocal` (vec2 in [-1, 1] per tile), `aHexIndex` (0..36), and `aHexRing` (0..3).
+ * Visually evolves every 5 ship levels (`uTier` 0..7) and distinguishes orbital shield layers (`uLayer` 0..2).
+ */
+export function createPlayerHexShieldMaterial(
+  colorHex = 0x38bdf8,
+  accentHex = 0x818cf8,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uAccent: { value: new THREE.Color(accentHex) },
+      uHitFlash: { value: 0.0 },
+      uChargeFrac: { value: 1.0 },
+      uDeploy: { value: 1.0 },
+      uTier: { value: 0.0 },
+      uLayer: { value: 0.0 },
+      uOpacity: { value: 0.94 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec2 aHexLocal;
+      attribute float aHexIndex;
+      attribute float aHexRing;
+
+      varying vec2 vHexLocal;
+      varying float vHexIndex;
+      varying float vHexRing;
+      varying vec2 vPanelPos;
+
+      void main() {
+        vHexLocal = aHexLocal;
+        vHexIndex = aHexIndex;
+        vHexRing = aHexRing;
+        vPanelPos = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccent;
+      uniform float uHitFlash;
+      uniform float uChargeFrac;
+      uniform float uDeploy;
+      uniform float uTier;
+      uniform float uLayer;
+      uniform float uOpacity;
+
+      varying vec2 vHexLocal;
+      varying float vHexIndex;
+      varying float vHexRing;
+      varying vec2 vPanelPos;
+
+      float sdHexPointy(vec2 p) {
+        vec2 q = abs(p);
+        return max(q.x * 1.1547005, q.x * 0.57735027 + q.y);
+      }
+
+      void main() {
+        float hexR = sdHexPointy(vHexLocal);
+        if (hexR > 1.0) discard;
+
+        // Tier 0 (Lv 1-4) shows 37 inner cells (rings 0..3); Tier 1+ (Lv 5+) unlocks full 61-cell micro-honeycomb!
+        float ringUnlock = 3.0 + smoothstep(0.4, 1.0, uTier);
+        if (vHexRing > ringUnlock + 0.15) discard;
+
+        float distFromEdge = 1.0 - hexR;
+        float tierNorm = clamp(uTier / 6.0, 0.0, 1.0);
+        float tierBoost = 1.0 + uTier * 0.12;
+
+        // Ultra-crisp primary hexagonal bezel + tier-evolved inner circuit traces & center energy nodes
+        float outerRim = smoothstep(0.16, 0.014, distFromEdge);
+        float innerBevel = smoothstep(0.052, 0.0, abs(hexR - 0.72)) * (0.48 + 0.32 * clamp(uTier, 0.0, 2.0) * 0.5);
+        float microLattice = smoothstep(0.04, 0.0, abs(hexR - 0.44)) * smoothstep(0.8, 2.2, uTier) * 0.45;
+        float coreNode = smoothstep(0.24, 0.0, hexR) * (0.2 + 0.25 * tierNorm);
+
+        // High-tech harmonic scan waves & spiral phase shimmer across the 61 mini-hex cells
+        float radialD = length(vPanelPos);
+        float angleP = atan(vPanelPos.y, vPanelPos.x);
+        float wave = 0.5 + 0.5 * sin(radialD * 18.0 - uTime * (4.4 + uTier * 0.45) + vHexRing * 0.75);
+        float sweepArc = 0.5 + 0.5 * sin(angleP * (3.0 + floor(uTier * 0.5)) - uTime * (2.6 + uLayer * 0.7));
+        float tilePulse = 0.84 + 0.16 * sin(uTime * 3.9 + vHexIndex * 0.73 + uLayer * 1.9);
+        float sweepBar = exp(-pow(fract(vPanelPos.x * 1.35 - uTime * 0.72 + uLayer * 0.33) - 0.5, 2.0) * 48.0) * 0.42;
+
+        // Progressive cell health feedback based on remaining layer charge
+        float tileThreshold = (vHexIndex + 0.5) / 61.0;
+        float tileHealth = smoothstep(tileThreshold - 0.16, tileThreshold + 0.10, clamp(uChargeFrac, 0.0, 1.0));
+        float tileStrength = mix(0.28, 1.0, tileHealth);
+
+        // Impact shock ripple radiating outward across all hex facets
+        float ripple = uHitFlash * (0.62 + 0.38 * sin(radialD * 26.0 - uTime * 32.0));
+
+        float energyFill = (0.11 + wave * 0.09 + sweepArc * 0.07 * tierNorm + sweepBar * 0.26 + coreNode) * tileStrength;
+        float edgeGlow = (outerRim * 0.98 + innerBevel * 0.72 + microLattice) * (0.68 + 0.32 * tileStrength) * tilePulse;
+
+        // Tier-evolved spectrum blending (Tier 0-1 cyan, 2-3 sapphire-violet, 4-5 gold-violet prism, 6+ cosmic iridescent)
+        vec3 prismTint = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + uTime * 1.4 + vHexRing * 0.65 + uLayer * 1.3);
+        vec3 baseCol = mix(uColor, uAccent, clamp(0.22 + sweepArc * 0.35 + uLayer * 0.18, 0.0, 0.82)) * tierBoost;
+        baseCol = mix(baseCol, prismTint * 1.25, smoothstep(3.5, 6.0, uTier) * 0.42);
+        vec3 hotWhite = vec3(0.96, 0.99, 1.0);
+        vec3 col = mix(baseCol, hotWhite, clamp(outerRim * 0.34 + ripple * 0.76 + innerBevel * 0.24, 0.0, 0.94));
+        col *= 1.0 + ripple * 1.25;
+
+        // Slight radial edge feather on the outer ring border
+        float ringFeather = 1.0 - smoothstep(2.6, 3.15, vHexRing) * 0.22;
+        float deployFade = smoothstep(0.02, 0.30, uDeploy);
+        float alpha = (energyFill + edgeGlow + ripple * 0.52) * uOpacity * deployFade * ringFeather;
+        alpha = clamp(alpha, 0.0, 0.95);
+        if (alpha < 0.01) discard;
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+
 
 
 

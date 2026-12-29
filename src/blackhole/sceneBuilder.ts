@@ -6,23 +6,55 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
-  createSpaceFighterSystem,
-  type FighterBlackHoleHazard,
-  type FighterBodyCollider,
-  type FighterFleetRef,
-  type MobileFighterInput,
-} from '../spacefighter/fighterController';
-import { BoostMotionBlurShader } from '../spacefighter/fighterShaders';
-import { createFighterPBRTextures } from '../spacefighter/fighterTextures';
+  areBh3ConfigsEqual,
+  areShipDesignsEqual,
+  clampBodyToOrbitLimit,
+  disposePostFxPasses,
+  MAX_ZOOM_AND_ORBIT_DISTANCE,
+  shallowEqualStringArray,
+  setFlashLightIntensity,
+} from './sceneHelpers';
+import { buildFighterSkin2, type FighterSkin2Handle } from '../spacefighter/fighterSkin2';
+import {
+  buildFighterGunmetalSpecial,
+  type FighterGunmetalSpecialHandle,
+} from '../spacefighter/fighterGunmetalSpecial';
+import {
+  applyGyroRingRotation,
+  BoostMotionBlurShader,
+  buildLightsaberRingGroup,
+  createLightsaberRingAuraMaterial,
+  createLightsaberRingCoreMaterial,
+} from '../spacefighter/fighterShaders';
+import { createFighterPBRTextures, type FighterPBRTextures } from '../spacefighter/fighterTextures';
 import {
   createWarshipPBRPalette,
+  getLEEvolutionTierForLevel,
   getVisualTierForLevel,
   TierAssemblyAnimator,
 } from '../spacefighter/shipVisualTiers';
+import { createCosmicBackgroundSystem } from './cosmicBackgroundSystem';
+import {
+  buildBranchEvolutionModel,
+  disposeEvolutionBranchPbrCache,
+  type BranchPaletteTheme,
+} from './planetEvolutionModels';
+import {
+  createIonAfterglowPool,
+  createIonDistortionSheathMaterial,
+  createPilotIonMuzzleRig,
+  DEFAULT_ION_CANNON_GRAPHICS_TIER,
+  ION_CANNON_PRESETS,
+  IonCannonPerfGovernor,
+  updateBeamArcGeometry,
+  updateImpactArcGeometry,
+  updateMuzzleArcGeometry,
+} from './ionCannonSystem';
 import {
   MAX_COMPANION_BHS,
   MAX_DISK_COLLIDERS,
   createAccretionDiskMaterial,
+  createAtmosphericAblationMaterial,
   createAuroraCurtainShaderMaterial,
   createCinematicAccretionDiskMaterial,
   createCinematicDustShroudMaterial,
@@ -37,11 +69,12 @@ import {
   createEvolvedAccretionDiscMaterial,
   createEvolvedVortexParticleMaterial,
   createExplosionFireballMaterial,
+  createFleetHexShieldMaterial,
+  createPlayerHexShieldMaterial,
   createHighDefStarMaterial,
   createInnerPlasmaDiskMaterial,
   createIonBeamShaderMaterial,
   createLensingHaloMaterial,
-  createMiniBlackHoleDiskMaterial,
   createNovaBlastCoreMaterial,
   createNovaEquatorialRingMaterial,
   createNovaShockDomeMaterial,
@@ -59,7 +92,6 @@ import {
   createQuasarSpacetimeWarpMaterial,
   createShockwaveShaderMaterial,
   createSparkShaderMaterial,
-  createStarShaderMaterial,
   createThrusterHaloShaderMaterial,
   createThrusterPlumeShaderMaterial,
   createThrusterShockRingMaterial,
@@ -70,7 +102,6 @@ import {
 import {
   createAsteroidTextures,
   createDwarfTexture,
-  createNebulaCloudTexture,
   createParticleSpriteTexture,
   createPlanetTextures,
   createPrebakedArchetypeBank,
@@ -78,7 +109,9 @@ import {
   createSolarTexture,
 } from './textures';
 import {
+  DEFAULT_BH2_CONFIG,
   DEFAULT_BH3_CONFIG,
+  type BinaryGravityRuntimeStatus,
   type BlackHole3Config,
   type CameraNudgeDirection,
   type CameraPresetId,
@@ -86,19 +119,123 @@ import {
   type CelestialInfo,
   type CentralBlackHoleType,
   type CinematicBlackHoleSummary,
+  type CinematicCameraShotId,
+  type ClickSpawnMode,
   type CustomBlackHoleSettings,
   type EvolutionBranch,
-  type FighterTelemetry,
   type FleetSummaryItem,
   type GraphicsQualityTier,
   type InspectTargetId,
+  type MultiBhResetScope,
+  type MultiBlackHoleItem,
+  type PendingPlacementState,
+  type PilotEscortFormation,
   type PilotShipClass,
   type PilotWeaponMode,
+  type PlanetExplosionRuntimeStatus,
+  type PlayerShipDesignConfig,
   type RandomPlanetArchetype,
+  type ShipArchitectureStyle,
   type ShipVisualUpgradeNotice,
   type SimulationConfig,
   type SingularityForm,
 } from './types';
+import {
+  getFactionArchitecture,
+  isClassicDesign,
+  isFighterSpecialDesign,
+  isGunmetalSpecialDesign,
+} from './shipDesignCatalog';
+import {
+  buildDiverseFleetShipLod,
+  buildPlayerCustomShip,
+  disposeShipDesignGeoCache,
+  getStructuralDesignKey,
+  type PlayerCustomShipHandle,
+} from './shipDesignEngine';
+import { disposeShipDesignTextureCache, getShipTexturePack } from './shipDesignTextures';
+import {
+  createFortressFireRig,
+  disposeFortressFireGeoCache,
+  type FortressDamageVentSpec,
+  type FortressFireRig,
+  type FortressNozzleSpec,
+  type FortressShockStreamSpec,
+} from './fortressFireVfx';
+import { buildModernFortressBaseHull } from './fortressHullUpgrade';
+import { createFortressEngineDetailKit } from './fortressEngineDetails';
+import { createFortressWingDetailBuilder } from './fortressWingDetails';
+import { createFiveLaserTearRig } from '../spacestation/fiveLaserTearRift';
+import { createCruiserTierDetailBuilder } from './cruiserTierDetails';
+import { buildModernCruiserBaseHull } from './cruiserHullUpgrade';
+import {
+  buildCruiserUpperSilverAccents,
+  buildDetailedCruiserBowCannons,
+  buildDetailedCruiserExhaustCluster,
+  buildDetailedCruiserTailFins,
+  buildDetailedCruiserWings,
+} from './cruiserClassicUpgrade';
+import {
+  createRearNeonSlitRig,
+  getPlayerExhaustStyleOption,
+} from './playerExhaustSlitVfx';
+import {
+  createBrightEscortMaterialBundle,
+  createEscortSharedAccentGeos,
+  enhanceEscortShipMesh,
+} from './escortShipUpgrade';
+import {
+  createPlanetExplosionSystem,
+  type ExplosionTargetRef,
+  type ExtraBlackHoleGravityRef,
+} from './planetExplosionSystem';
+import { createBinaryWaveSystem, type SpacetimeWellInput } from './binaryWaveSystem';
+import {
+  buildMultiBhCatalogItems,
+  evaluateMultiBhLod,
+  evaluatePlacementSafety,
+  getLodParticleFraction,
+  resolveMultiBhMode,
+  resolveMultiBhModes,
+  selectActiveInteractionPair,
+  stepMultiBhNBody,
+  type MultiBhBodyNode,
+} from './multiBlackHoleEngine';
+import {
+  CinematicDofShader,
+  applyCinematicCameraShake,
+  computeCinematicCameraGoal,
+  projectWorldToUv,
+} from './cinematicPostFx';
+import {
+  createHeatDistortionEffect,
+  type HeatDistortionController,
+} from './heatDistortionEffect';
+import {
+  createSpaceStationSystem,
+  type SpaceStationSystemHandle,
+  type StationAsteroidRef,
+  type StationPlanetRef,
+  type StationFleetShipRef,
+  type StationMissileRef,
+} from '../spacestation/stationSystem';
+import {
+  createDefaultStationConfig,
+  type JumpDestinationSpec,
+  type JumpTargetOption,
+  type MagneticCannonPhase,
+  type PersonalStationConfig,
+  type StationCommand,
+  type StationJumpPhase,
+  type StationPlayerRelation,
+  type StationTelemetry,
+} from '../spacestation/stationTypes';
+import {
+  createHexJumpMarkerMaterial,
+  createHexRiftPortalMaterial,
+} from '../spacestation/stationShaders';
+import { createMagneticSphereCannon } from './magneticSphereWeapon';
+import { createPilotCockpits } from './pilotCockpits';
 
 // Pre-allocated math helpers (Zero GC in the render loop)
 const _camGoalPos = new THREE.Vector3();
@@ -141,6 +278,10 @@ const _fleetAvoid = new THREE.Vector3();
 const _fleetGrav = new THREE.Vector3();
 const _fleetCenter = new THREE.Vector3();
 const _fleetTargetPos = new THREE.Vector3();
+const _fleetFwd = new THREE.Vector3();
+const _fleetRight = new THREE.Vector3();
+const _fleetUp = new THREE.Vector3();
+const _fleetSlotPos = new THREE.Vector3();
 const _shipForward = new THREE.Vector3(0, 0, 1);
 const _shipQuat = new THREE.Quaternion();
 const _playerVecA = new THREE.Vector3();
@@ -159,11 +300,21 @@ const _escortGoalPos = new THREE.Vector3();
 const _escortDir = new THREE.Vector3();
 const _warpDestPos = new THREE.Vector3();
 const _missAimPos = new THREE.Vector3();
+const _missPrevPos = new THREE.Vector3();
+const _missSegVec = new THREE.Vector3();
 const _thrusterColorOuter = new THREE.Color(0x38bdf8);
 const _thrusterColorCore = new THREE.Color(0xe0f2fe);
 const _thrusterTargetOuter = new THREE.Color(0x38bdf8);
 const _thrusterTargetCore = new THREE.Color(0xe0f2fe);
 const _thrusterSparkColor = new THREE.Color();
+const _shieldColorTmp = new THREE.Color();
+const _shieldDirTmp = new THREE.Vector3();
+const _shieldRightTmp = new THREE.Vector3();
+const _shieldUpTmp = new THREE.Vector3();
+const _shieldBurstVec = new THREE.Vector3();
+const _shieldBasisMat4 = new THREE.Matrix4();
+const _shieldTargetQuat = new THREE.Quaternion();
+const _shieldSpinQuat = new THREE.Quaternion();
 let _thrusterRainbowBlend = 0;
 const _lensDiskUp = new THREE.Vector3();
 const _lensCamRight = new THREE.Vector3();
@@ -171,9 +322,12 @@ const _lensCamUp = new THREE.Vector3();
 const _lensToCam = new THREE.Vector3();
 const _lensRight2D = new THREE.Vector2(1, 0);
 const _lensUp2D = new THREE.Vector2(0, 1);
+const _diskGasVel = new THREE.Vector3();
+const _diskRelWind = new THREE.Vector3();
+const extraBhGravityScratch: ExtraBlackHoleGravityRef[] = [];
 
 const MU_GRAVITY = 56.0;
-const HORIZON_CAPTURE_BASE = 2.28;
+const HORIZON_CAPTURE_BASE = 2.60;
 const DISK_THERMAL_RADIUS = 17.5;
 const TRAIL_POINTS_COUNT = 80;
 const MAX_DISK_PARTICLES = 350000;
@@ -195,7 +349,9 @@ const NOVA_POOL_SIZE = 18;
 const NOVA_BLAST_POOL_SIZE = 6;
 const BLACK_HOLE_ORB_POOL_SIZE = 6;
 const FLEET_ION_BEAM_POOL_SIZE = 12;
-const MAX_ACTIVE_FLEETS = 32;
+const MAX_ACTIVE_FLEETS = 64;
+const MAX_FLEET_SHIPS = 30;
+const MAX_MERGED_FLEET_SHIPS = 60;
 
 export interface BlackHoleController {
   setCameraPreset: (preset: CameraPresetId) => void;
@@ -205,16 +361,32 @@ export interface BlackHoleController {
   updateConfig: (next: SimulationConfig) => void;
   triggerPilotAttack: () => void;
   stopPilotShip: () => void;
-  fighterAction: (
-    action: 'lock' | 'missile' | 'burst' | 'shield' | 'camera' | 'level' | 'respawn',
-  ) => void;
-  setFighterMobileInput: (patch: Partial<MobileFighterInput>) => void;
+  setPilotInspectZoom: (zoom: number) => void;
+  setPilotInspectAutoSpin: (enabled: boolean) => void;
+  setPilotInspectAngle: (yawOffset: number, pitch: number, zoom?: number) => void;
+  setOnPilotInspectZoom: (cb: ((zoom: number) => void) | null) => void;
+  setPlayerShipLevel: (shipClass: PilotShipClass, level: number) => void;
+  stationCommand: (cmd: StationCommand) => void;
+  playerJumpCommand: (spec: JumpDestinationSpec) => void;
+  cancelPlayerJump: () => void;
+  startJumpPointPick: (target: 'station' | 'player') => void;
+  confirmJumpPointPick: () => void;
+  cancelJumpPointPick: () => void;
+  setMagLockTargetId: (id: string | null, owner?: 'player' | 'station') => void;
+  lockNearestMagTarget: (owner?: 'player' | 'station') => void;
+  clearMagTargetLock: (owner?: 'player' | 'station') => void;
+  getJumpTargets: (forTarget: 'station' | 'player') => JumpTargetOption[];
   updateCustomBlackHole: (id: string, patch: Partial<CustomBlackHoleSettings>) => void;
   removeCustomBlackHole: (id: string) => void;
   clearCustomBlackHoles: () => void;
   addMultiBlackHole: (style: CentralBlackHoleType) => string | null;
   removeMultiBlackHoleByStyle: (style: CentralBlackHoleType) => boolean;
+  removeMultiBhById: (id: string) => boolean;
   clearAllMultiBlackHoles: () => void;
+  confirmPendingPlacement: () => string | null;
+  unlockPendingPlacement: () => void;
+  cancelPendingPlacement: () => void;
+  resetMultiBhScope: (scope: MultiBhResetScope) => void;
   duplicateCinematicBlackHole: (sourceId?: string) => string | null;
   updateCinematicBlackHole: (id: string, patch: Partial<BlackHole3Config>) => void;
   removeCinematicBlackHole: (id: string) => void;
@@ -228,14 +400,44 @@ export interface BlackHoleController {
   resetBinary: () => void;
   spawnStarSystem: () => void;
   clearCustomPlanets: () => void;
+  startPlanetExplosion: (targetId: string, startStage?: 1 | 2 | 3 | 4) => void;
+  jumpPlanetExplosionStage: (targetId: string, stage: 1 | 2 | 3 | 4) => void;
+  restoreExplodedPlanet: () => void;
+  placePlanetInTidalZone: (targetId: string) => void;
+  selectCinematicShot: (shot: CinematicCameraShotId) => void;
   dispose: () => void;
 }
 
 interface SceneCallbacks {
   onSelectTarget: (target: InspectTargetId) => void;
   onFollowChange?: (followingLabel: string | null) => void;
+  onCinematicYield?: () => void;
   onWebGLContextChange: (lost: boolean) => void;
-  onFighterTelemetry?: (telemetry: FighterTelemetry) => void;
+  onStationTelemetry?: (telemetry: StationTelemetry) => void;
+  onStationRelationChange?: (relation: StationPlayerRelation) => void;
+  onStationUpgradesChange?: (upgrades: PersonalStationConfig['upgrades']) => void;
+  onPlayerJumpTelemetry?: (info: {
+    phase: StationJumpPhase;
+    progress: number;
+    label: string;
+    magPhase: MagneticCannonPhase;
+    magCooldown: number;
+    magCooldownMax: number;
+    lockedTargetLabel: string | null;
+    stationLockedTargetLabel?: string | null;
+  }) => void;
+  onJumpPickStateChange?: (state: {
+    active: boolean;
+    target: 'station' | 'player';
+    distance: number;
+    safe: boolean;
+    placed: boolean;
+    coords: { x: number; y: number; z: number };
+  }) => void;
+  onCinematicStatus?: (
+    explosionStatus: PlanetExplosionRuntimeStatus,
+    binaryStatus: BinaryGravityRuntimeStatus,
+  ) => void;
   onPhysicsStats?: (
     absorbedCount: number,
     collisionCount: number,
@@ -254,11 +456,18 @@ interface SceneCallbacks {
     playerEscortsMax?: number,
     visualTierName?: string,
     visualTierRoman?: string,
+    playerShieldHp?: number,
+    playerShieldMaxHp?: number,
+    playerShieldTier?: number,
+    playerShieldRecharging?: boolean,
+    playerEscortsEngaging?: number,
   ) => void;
   onShipUpgradeNotice?: (notice: ShipVisualUpgradeNotice) => void;
   onCustomCatalogChange?: (catalog: Record<string, CelestialInfo>, activeCount: number) => void;
   onCustomBlackHolesChange?: (blackHoles: CustomBlackHoleSettings[]) => void;
   onCinematicBlackHolesChange?: (blackHoles: CinematicBlackHoleSummary[]) => void;
+  onMultiBlackHolesChange?: (items: MultiBlackHoleItem[]) => void;
+  onPendingPlacementChange?: (placement: PendingPlacementState) => void;
   onFleetsChange?: (fleets: FleetSummaryItem[]) => void;
 }
 
@@ -313,9 +522,12 @@ interface DynamicBodySpec {
   } | null;
   spinMesh: THREE.Object3D;
   baseSpinMesh: THREE.Object3D;
+  cloudMesh?: THREE.Mesh;
   spinSpeed: number;
   bowShockMesh: THREE.Mesh;
   bowShockMat: THREE.ShaderMaterial;
+  diskFlowDir?: THREE.Vector3;
+  diskIsCyan?: number;
   orbitPlaneEuler: THREE.Euler;
   orbitPlaneOffset: THREE.Vector3;
   semiMajor: number;
@@ -330,6 +542,7 @@ interface DynamicBodySpec {
   angle: number;
   absorbedTimer: number;
   permanentlyAbsorbed: boolean;
+  horizonShrink?: number;
   diskHeat: number;
   diskExposure: number;
   maxDiskExposure: number;
@@ -394,7 +607,10 @@ type ShipClass =
   | 'destroyer'
   | 'dreadnought'
   | 'stealth_wing'
-  | 'ring_ark';
+  | 'ring_ark'
+  | 'support'
+  | 'transport'
+  | 'recon';
 
 interface PlanetCivilization {
   factionId: string;
@@ -416,6 +632,13 @@ interface PlanetCivilization {
   cityRingPoints?: THREE.Points;
 }
 
+interface FleetPlumeRef {
+  mesh: THREE.Mesh;
+  baseR: number;
+  baseL: number;
+  isHalo: boolean;
+}
+
 interface FleetShip {
   mesh: THREE.Group;
   pos: THREE.Vector3;
@@ -433,10 +656,39 @@ interface FleetShip {
   hitCooldown: number;
   fireCooldown: number;
   ionCooldown: number;
+  playerIonHits?: number;
+  playerPlasmaHits?: number;
   strafeSign: number;
   specialMode: PilotWeaponMode | null;
+  plumes?: FleetPlumeRef[];
+  upgradeRings?: THREE.Object3D[];
+  plumePhase: number;
+  hasShield: boolean;
+  shieldActive: boolean;
+  shieldBlocks: number;
+  shieldMaxBlocks: number;
+  shieldRechargeTimer: number;
+  shieldRechargeDuration: number;
+  shieldHitFlash: number;
+  shieldDeployLerp: number;
+  shieldIonBlockCooldown: number;
+  shieldAlertTimer: number;
+  shieldInterceptTimer: number;
+  shieldOrbitAngle: number;
+  shieldSpinAngle: number;
+  shieldColorHex: number;
+  shieldDir: THREE.Vector3;
+  shieldGoalDir: THREE.Vector3;
+  shieldQuat: THREE.Quaternion;
+  shieldMesh?: THREE.Mesh;
+  shieldMat?: THREE.ShaderMaterial;
   lastAttackerHomeBodyId?: string | null;
   lastAttackerFleetId?: string | null;
+  squadId: number;
+  squadRole: 'none' | 'leader' | 'wingman';
+  squadState: 'formation' | 'attacking' | 'returning';
+  squadTargetFleetId: string | null;
+  stationCounterAttack?: boolean;
 }
 
 interface FleetMaterialBundle {
@@ -446,6 +698,12 @@ interface FleetMaterialBundle {
   canopyMat: THREE.MeshStandardMaterial;
   reactorMat: THREE.MeshBasicMaterial;
   thrusterMat: THREE.MeshBasicMaterial;
+  plumeMat?: THREE.ShaderMaterial;
+  plumeHaloMat?: THREE.ShaderMaterial;
+  saberCoreMat?: THREE.ShaderMaterial;
+  saberAuraMat?: THREE.ShaderMaterial;
+  saberCoreAltMat?: THREE.ShaderMaterial;
+  saberAuraAltMat?: THREE.ShaderMaterial;
 }
 
 interface SpaceFleet {
@@ -463,10 +721,16 @@ interface SpaceFleet {
   allyFleetId: string | null;
   allyFactionName: string | null;
   shipClass: ShipClass;
+  designStyle?: ShipArchitectureStyle;
+  diverseDesigns?: boolean;
   civLevel: number;
   upgradeTier: number;
+  shieldTier: number;
+  shieldColorHex: number;
   currentAttackMode: PilotWeaponMode;
   modeSwitchTimer: number;
+  formationType: number;
+  mergedCount: number;
   fleetScale: number;
   colorHex: number;
   accentHex: number;
@@ -479,9 +743,14 @@ interface SpaceFleet {
   retargetCooldown: number;
   droneSpawnCooldown: number;
   patrolDir: THREE.Vector3;
+  patrolGoalDir: THREE.Vector3;
+  formationForward: THREE.Vector3;
   patrolTimer: number;
   center: THREE.Vector3;
   boundRadius: number;
+  stationFleetAggroTimer?: number;
+  killerFleetId?: string | null;
+  killerHomeBodyId?: string | null;
 }
 
 interface LaserBoltItem {
@@ -492,6 +761,7 @@ interface LaserBoltItem {
   age: number;
   maxAge: number;
   vel: THREE.Vector3;
+  fromPlayer: boolean;
 }
 
 interface HomingMissileItem {
@@ -504,8 +774,9 @@ interface HomingMissileItem {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   targetBodyId: string | null;
+  targetShip: FleetShip | null;
   hostileFactionId?: string | null;
-  ownerType: 'player' | 'civ_defense' | 'fleet';
+  ownerType: 'player' | 'civ_defense' | 'fleet' | 'station';
   ownerFleetId: string | null;
   ownerHomeBodyId: string | null;
   ownerStarSystemId: string | null;
@@ -555,16 +826,20 @@ interface NovaBlastEffectItem {
 
 interface MiniBlackHoleOrbItem {
   group: THREE.Group;
+  visualGroup: THREE.Group;
   horizonMat: THREE.ShaderMaterial;
+  occMesh: THREE.Mesh;
   lensingMesh: THREE.Mesh;
   lensingMat: THREE.ShaderMaterial;
-  diskGroup: THREE.Group;
-  diskMat: THREE.ShaderMaterial;
+  photonMesh: THREE.Mesh;
   photonMat: THREE.MeshBasicMaterial;
-  ringPoints: THREE.Points;
-  ringMat: THREE.PointsMaterial;
+  tiltGroup: THREE.Group;
+  plasmaMat: THREE.ShaderMaterial;
+  diskMat: THREE.ShaderMaterial;
+  dustMat: THREE.ShaderMaterial;
   active: boolean;
   age: number;
+  diskTime: number;
   suctionDuration: number;
   collapseDuration: number;
   flightTime: number;
@@ -612,8 +887,12 @@ interface CustomBlackHoleSpec {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   baseHorizonRadius: number;
+  lodLevel: 0 | 1 | 2;
+  diskSimElapsed?: number;
   rootGroup: THREE.Group;
   diskTiltGroup: THREE.Group;
+  horizonMesh: THREE.Mesh;
+  occMesh: THREE.Mesh;
   horizonMat: THREE.ShaderMaterial;
   lensingQuad: THREE.Mesh;
   lensingMat: THREE.ShaderMaterial;
@@ -640,7 +919,9 @@ interface CinematicBlackHoleSpec {
   isPrimary: boolean;
   config: BlackHole3Config;
   pos: THREE.Vector3;
+  vel: THREE.Vector3;
   baseHorizonRadius: number;
+  lodLevel: 0 | 1 | 2;
   simElapsed: number;
   diskSimElapsed: number;
   rootGroup: THREE.Group;
@@ -648,6 +929,7 @@ interface CinematicBlackHoleSpec {
   backdropQuad: THREE.Mesh;
   backdropMat: THREE.ShaderMaterial;
   horizonMesh: THREE.Mesh;
+  occMesh: THREE.Mesh;
   horizonMat: THREE.ShaderMaterial;
   occMat: THREE.MeshBasicMaterial;
   lensingQuad: THREE.Mesh;
@@ -930,6 +1212,54 @@ const ARCHETYPE_INFO: Record<
     atmoHex: 0x06b6d4,
     orbitHex: 0x22d3ee,
   },
+  earth_prime: {
+    namePrefix: 'Địa Cầu Sinh Quyển Xanh',
+    category: 'Hành tinh Lục địa & Đại dương',
+    summary:
+      'Thế giới địa chất hoàn chỉnh với lục địa rừng rậm, rặng núi tuyết phủ, đại dương phản chiếu specular và tầng mây 3D xoay độc lập.',
+    atmoHex: 0x38bdf8,
+    orbitHex: 0x60a5fa,
+  },
+  ecumenopolis: {
+    namePrefix: 'Hành Tinh Đô Thị Đèn Đêm',
+    category: 'Thế giới Siêu Đô thị',
+    summary:
+      'Toàn bộ lớp vỏ được phủ kín bởi mạng lưới đại đô thị phát sáng vàng-cyan và các tuyến trục giao thông quỹ đạo rực rỡ.',
+    atmoHex: 0xfbbf24,
+    orbitHex: 0x38bdf8,
+  },
+  bioluminescent_abyss: {
+    namePrefix: 'Thế Giới Đại Dương Phát Quang',
+    category: 'Đại dương Sinh học Sâu thẳm',
+    summary:
+      'Biển sâu phát sáng sinh học xanh ngọc - tím huỳnh quang dọc theo các rạn san hô và rãnh kiến tạo đại dương.',
+    atmoHex: 0x2dd4bf,
+    orbitHex: 0x22d3ee,
+  },
+  molten_slag: {
+    namePrefix: 'Hành Tinh Lõi Xỉ Nung Chảy',
+    category: 'Thế giới Dung nham Vỏ Sắt',
+    summary:
+      'Lớp vỏ xỉ kim loại nứt toác lộ những sông mắc-ma trắng vàng siêu nhiệt chảy xiết và phản chiếu rực rỡ ánh sáng hố đen.',
+    atmoHex: 0xf97316,
+    orbitHex: 0xfb923c,
+  },
+  storm_super_jupiter: {
+    namePrefix: 'Siêu Mộc Tinh Bão Xoáy',
+    category: 'Siêu Hành tinh Khí Khổng lồ',
+    summary:
+      'Cấu trúc khí quyển phân tầng đa sắc cùng các xoáy thuận khổng lồ, dễ bị lực thủy triều hố đen hút dải khí xoắn ốc.',
+    atmoHex: 0xfb923c,
+    orbitHex: 0xf59e0b,
+  },
+  shattered_tectonic: {
+    namePrefix: 'Hành Tinh Kiến Tạo Rạn Vỡ',
+    category: 'Thế giới Mảng Kiến tạo Lõi Nóng',
+    summary:
+      'Các mảng kiến tạo khổng lồ dịch chuyển tách rời để lộ rãnh nhiệt hạch đỏ cam sáng rực từ sâu bên trong lõi hành tinh.',
+    atmoHex: 0xef4444,
+    orbitHex: 0xf87171,
+  },
 };
 
 /**
@@ -970,11 +1300,11 @@ export function initBlackHoleScene(
   const isSoftwareGl = detectSoftwareWebGL();
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
-  const pixelRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5);
+  const pixelRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
 
   // 1. Renderer setup
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: true,
     powerPreference: 'high-performance',
   });
   renderer.setSize(width, height);
@@ -984,6 +1314,7 @@ export function initBlackHoleScene(
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.localClippingEnabled = true;
   container.appendChild(renderer.domElement);
 
   // 2. Scene & Studio Environment Map
@@ -997,16 +1328,16 @@ export function initBlackHoleScene(
   scene.environmentIntensity = 0.62;
   pmremGenerator.dispose();
 
-  // 3. Camera & OrbitControls
-  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 10000);
-  camera.position.set(-1.4, 4.1, 24.5);
+  // 3. Camera & OrbitControls (tightened near/far for ~3.8x better 24-bit depth precision at near & far zoom)
+  const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 8500);
+  camera.position.set(0, 4.0, 24.5);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = !isSoftwareGl;
   controls.dampingFactor = 0.055;
   controls.minDistance = 1.4;
-  controls.maxDistance = 1600;
-  controls.target.set(0, 0.15, 0);
+  controls.maxDistance = MAX_ZOOM_AND_ORBIT_DISTANCE;
+  controls.target.set(0, 0, 0);
   controls.update();
 
   // 4. Lighting Rig
@@ -1037,7 +1368,6 @@ export function initBlackHoleScene(
   // 5. Procedural Textures (Pre-baked once at startup for zero-hitch gameplay)
   const crispSprite = createParticleSpriteTexture(renderer, 'crisp');
   const softSprite = createParticleSpriteTexture(renderer, 'soft');
-  const nebulaTex = createNebulaCloudTexture(renderer);
   const planetTextures = createPlanetTextures(renderer);
   const ringedTextures = createRingedPlanetTextures(renderer, 'amber');
   const solarTexture = createSolarTexture(renderer);
@@ -1051,11 +1381,11 @@ export function initBlackHoleScene(
   const textures: THREE.Texture[] = [
     crispSprite,
     softSprite,
-    nebulaTex,
     planetTextures.map,
     planetTextures.bumpMap,
     planetTextures.roughnessMap,
     ringedTextures.planetMap,
+    ringedTextures.planetBumpMap,
     ringedTextures.ringMap,
     solarTexture,
     dwarfTexture,
@@ -1079,7 +1409,7 @@ export function initBlackHoleScene(
   const blackHoleGroup = new THREE.Group();
   bh1RootGroup.add(blackHoleGroup);
 
-  const horizonRadius = 2.15;
+  const horizonRadius = 2.48;
   const horizonGeo = new THREE.SphereGeometry(horizonRadius, 64, 64);
   const horizonMat = createEventHorizonMaterial();
   const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
@@ -1089,7 +1419,7 @@ export function initBlackHoleScene(
   materials.push(horizonMat);
 
   // Inner light-absorption core safeguard (renders after additive particles on inner core)
-  const coreOcclusionGeo = new THREE.SphereGeometry(1.94, 48, 48);
+  const coreOcclusionGeo = new THREE.SphereGeometry(2.42, 48, 48);
   const coreOcclusionMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const bhCoreOcclusionMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const coreOcclusionMesh = new THREE.Mesh(coreOcclusionGeo, bhCoreOcclusionMat);
@@ -1098,15 +1428,15 @@ export function initBlackHoleScene(
   geometries.push(coreOcclusionGeo);
   materials.push(coreOcclusionMat, bhCoreOcclusionMat);
 
-  const lensingGeo = new THREE.PlaneGeometry(13.8, 13.8);
-  const lensingMat = createLensingHaloMaterial();
+  const lensingGeo = new THREE.PlaneGeometry(14.8, 14.8);
+  const lensingMat = createLensingHaloMaterial(0.335);
   const lensingQuad = new THREE.Mesh(lensingGeo, lensingMat);
   lensingQuad.renderOrder = 2;
   blackHoleGroup.add(lensingQuad);
   geometries.push(lensingGeo);
   materials.push(lensingMat);
 
-  const photonTorusGeo = new THREE.TorusGeometry(2.26, 0.065, 16, 96);
+  const photonTorusGeo = new THREE.TorusGeometry(2.58, 0.065, 16, 96);
   const photonTorusMat = new THREE.MeshBasicMaterial({
     color: 0xffd166,
     transparent: true,
@@ -1120,7 +1450,7 @@ export function initBlackHoleScene(
   geometries.push(photonTorusGeo);
   materials.push(photonTorusMat);
 
-  function buildFlaredPlasmaDiskGeometry(innerR = 2.24, outerR = 34.0): THREE.BufferGeometry {
+  function buildFlaredPlasmaDiskGeometry(innerR = 2.58, outerR = 34.0): THREE.BufferGeometry {
     const thetaSegs = 128;
     const phiSegs = 40;
     const layers = [
@@ -1186,7 +1516,7 @@ export function initBlackHoleScene(
     return geo;
   }
 
-  const plasmaGeo = buildFlaredPlasmaDiskGeometry(2.24, 34.0);
+  const plasmaGeo = buildFlaredPlasmaDiskGeometry(2.58, 34.0);
   const plasmaMat = createInnerPlasmaDiskMaterial();
   const plasmaDisk = new THREE.Mesh(plasmaGeo, plasmaMat);
   plasmaDisk.renderOrder = 4;
@@ -1218,19 +1548,19 @@ export function initBlackHoleScene(
 
   for (let i = 0; i < particleCount; i++) {
     const u = randDisk();
-    const r = 2.30 + Math.pow(u, 1.52) * 22.8;
+    const r = 2.62 + Math.pow(u, 1.52) * 22.8;
     const angle = randDisk() * Math.PI * 2;
     const angularSpeed = (1.65 / Math.pow(r, 1.15)) * (0.9 + randDisk() * 0.2);
 
     const vSpread = (randDisk() + randDisk() + randDisk()) / 3 - 0.5;
     const eqPuff = Math.exp(-Math.pow((r - 4.4) / 9.2, 2.0));
     const outerTaper = THREE.MathUtils.lerp(1.0, 0.30, THREE.MathUtils.smoothstep(r, 7.2, 24.8));
-    const innerPinch = THREE.MathUtils.smoothstep(r, 2.24, 3.05);
+    const innerPinch = THREE.MathUtils.smoothstep(r, 2.58, 3.39);
     const diskThickness =
       (0.24 + (0.48 + 0.76 * eqPuff) * innerPinch) * outerTaper * (0.68 + randDisk() * 0.64);
     const heightOffset = vSpread * diskThickness * 2.0;
 
-    const tNorm = THREE.MathUtils.clamp((r - 2.30) / 21.5, 0, 1);
+    const tNorm = THREE.MathUtils.clamp((r - 2.62) / 21.5, 0, 1);
     if (tNorm < 0.085) {
       tempColor.lerpColors(cWhiteHot, cGold, tNorm / 0.085);
     } else if (tNorm < 0.26) {
@@ -1292,7 +1622,7 @@ export function initBlackHoleScene(
   geometries.push(bh2HorizonGeo);
   materials.push(bh2HorizonMat);
 
-  const bh2OccGeo = new THREE.SphereGeometry(1.94, 48, 48);
+  const bh2OccGeo = new THREE.SphereGeometry(2.42, 48, 48);
   const bh2CoreOcclusionMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const bh2OccMesh = new THREE.Mesh(bh2OccGeo, bh2CoreOcclusionMat);
   bh2OccMesh.renderOrder = 7;
@@ -1300,15 +1630,15 @@ export function initBlackHoleScene(
   geometries.push(bh2OccGeo);
   materials.push(bh2CoreOcclusionMat);
 
-  const bh2LensingGeo = new THREE.PlaneGeometry(14.6, 14.6);
-  const bh2LensingMat = createQuasarLensingHaloMaterial(0.308);
+  const bh2LensingGeo = new THREE.PlaneGeometry(15.4, 15.4);
+  const bh2LensingMat = createQuasarLensingHaloMaterial(0.322);
   const bh2LensingQuad = new THREE.Mesh(bh2LensingGeo, bh2LensingMat);
   bh2LensingQuad.renderOrder = 2;
   bh2RootGroup.add(bh2LensingQuad);
   geometries.push(bh2LensingGeo);
   materials.push(bh2LensingMat);
 
-  const bh2PhotonGeo = new THREE.TorusGeometry(2.26, 0.062, 16, 128);
+  const bh2PhotonGeo = new THREE.TorusGeometry(2.58, 0.062, 16, 128);
   const bh2PhotonMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -1319,7 +1649,7 @@ export function initBlackHoleScene(
   const bh2PhotonTorus = new THREE.Mesh(bh2PhotonGeo, bh2PhotonMat);
   bh2PhotonTorus.renderOrder = 3;
 
-  const bh2PhotonInnerGeo = new THREE.TorusGeometry(2.21, 0.024, 14, 128);
+  const bh2PhotonInnerGeo = new THREE.TorusGeometry(2.53, 0.024, 14, 128);
   const bh2PhotonInnerMat = new THREE.MeshBasicMaterial({
     color: 0xe0f2fe,
     transparent: true,
@@ -1342,7 +1672,7 @@ export function initBlackHoleScene(
   bh2DiskTiltGroup.rotation.set(0.11, 0, -0.09);
   bh2RootGroup.add(bh2DiskTiltGroup);
 
-  const bh2PlasmaGeo = buildFlaredPlasmaDiskGeometry(2.24, 34.0);
+  const bh2PlasmaGeo = buildFlaredPlasmaDiskGeometry(2.58, 34.0);
   const bh2PlasmaMat = createQuasarPlasmaDiskMaterial();
   const bh2PlasmaDisk = new THREE.Mesh(bh2PlasmaGeo, bh2PlasmaMat);
   bh2PlasmaDisk.renderOrder = 4;
@@ -1371,7 +1701,7 @@ export function initBlackHoleScene(
   for (let i = 0; i < bh2PartCount; i++) {
     const u = randBh2();
     const isIsco = i % 10 === 0;
-    const r = isIsco ? 2.27 + Math.pow(u, 1.3) * 2.2 : 2.30 + Math.pow(u, 1.54) * 22.4;
+    const r = isIsco ? 2.60 + Math.pow(u, 1.3) * 2.2 : 2.64 + Math.pow(u, 1.54) * 22.4;
     const armIndex = i % 3;
     const armRatio = randBh2();
     let angle = randBh2() * Math.PI * 2;
@@ -1379,17 +1709,17 @@ export function initBlackHoleScene(
       // Cluster 62% of particles along 3 sweeping logarithmic Quasar spiral arms
       const armBase = (armIndex * Math.PI * 2) / 3;
       const logPitch = Math.log(Math.max(r * 0.42, 1.0)) * 1.60;
-      const scatter = (randBh2() + randBh2() - 1.0) * (0.42 + 0.34 * ((r - 2.3) / 22.4));
+      const scatter = (randBh2() + randBh2() - 1.0) * (0.42 + 0.34 * ((r - 2.64) / 22.4));
       angle = armBase - logPitch + scatter;
     }
     const speed = (1.76 / Math.pow(r, 1.14)) * (0.9 + randBh2() * 0.22);
     const vSpread = (randBh2() + randBh2() + randBh2()) / 3 - 0.5;
     const eqPuff = Math.exp(-Math.pow((r - 4.4) / 9.2, 2.0));
     const outerTaper = THREE.MathUtils.lerp(1.0, 0.28, THREE.MathUtils.smoothstep(r, 7.2, 24.4));
-    const innerPinch = THREE.MathUtils.smoothstep(r, 2.24, 3.05);
+    const innerPinch = THREE.MathUtils.smoothstep(r, 2.58, 3.39);
     const diskThick = (0.22 + (0.48 + 0.76 * eqPuff) * innerPinch) * outerTaper * (0.65 + randBh2() * 0.66);
     const h = vSpread * diskThick * 2.0;
-    const tN = THREE.MathUtils.clamp((r - 2.27) / 21.8, 0, 1);
+    const tN = THREE.MathUtils.clamp((r - 2.60) / 21.8, 0, 1);
 
     if (tN < 0.09) {
       tempColor.lerpColors(qWhiteCyan, qElectricCyan, tN / 0.09);
@@ -1453,7 +1783,7 @@ export function initBlackHoleScene(
   const bh2DustCol = new Float32Array(bh2DustCount * 3);
 
   for (let i = 0; i < bh2DustCount; i++) {
-    const r = 2.65 + Math.pow(randBh2Dust(), 1.35) * 25.8;
+    const r = 2.95 + Math.pow(randBh2Dust(), 1.35) * 25.8;
     const arm = (i % 3) * ((Math.PI * 2) / 3);
     const ang =
       randBh2Dust() < 0.55
@@ -1461,7 +1791,7 @@ export function initBlackHoleScene(
         : randBh2Dust() * Math.PI * 2;
     const spd = (0.95 / Math.pow(r, 1.05)) * (0.85 + randBh2Dust() * 0.35);
     const h = ((randBh2Dust() + randBh2Dust()) * 0.5 - 0.5) * (1.2 + r * 0.14);
-    const tN = THREE.MathUtils.clamp((r - 2.65) / 25.8, 0, 1);
+    const tN = THREE.MathUtils.clamp((r - 2.95) / 25.8, 0, 1);
     tempColor.lerpColors(qElectricCyan, qViolet, Math.pow(tN, 0.82));
     if (tN > 0.62) tempColor.lerp(qDeepUv, ((tN - 0.62) / 0.38) * 0.64);
 
@@ -1495,6 +1825,7 @@ export function initBlackHoleScene(
   const bh2DustPoints = new THREE.Points(bh2DustGeo, bh2DustMat);
   bh2DustPoints.frustumCulled = false;
   bh2DustPoints.renderOrder = 4;
+  bh2DustPoints.visible = false;
   bh2DiskTiltGroup.add(bh2DustPoints);
   geometries.push(bh2DustGeo);
   materials.push(bh2DustMat);
@@ -1646,154 +1977,15 @@ export function initBlackHoleScene(
   geometries.push(bh2ProxyGeo);
 
   // ---------------------------------------------------------------------------
-  // 8. 360° Seamless Galactic Milky Way Band, Nebula Dust & Full-Sky Starfield
+  // 8. Isolated Multi-Layer Astronomical Cosmic Background System
   // ---------------------------------------------------------------------------
-  const galacticGroup = new THREE.Group();
-  galacticGroup.rotation.set(0.54, 0.22, -0.44);
-  scene.add(galacticGroup);
-
-  const milkyWayCount = 38000;
-  const randMW = createSeededRandom(9001);
-  const mwPositions = new Float32Array(milkyWayCount * 3);
-  const mwColors = new Float32Array(milkyWayCount * 3);
-  const mwSizes = new Float32Array(milkyWayCount);
-  const mwPhases = new Float32Array(milkyWayCount);
-
-  const mwPureWhite = new THREE.Color('#ffffff');
-  const mwIceBlue = new THREE.Color('#c7e0ff');
-  const mwWarmRose = new THREE.Color('#ffd8cc');
-  const mwAmberCore = new THREE.Color('#ffe6b8');
-
-  for (let i = 0; i < milkyWayCount; i++) {
-    // Seamless 360-degree azimuth around the tilted galactic equator
-    const azimuth = randMW() * Math.PI * 2;
-    // Concentrate densely near the galactic plane while softly spreading outward
-    const latSpread = ((randMW() + randMW() + randMW() + randMW()) / 4 - 0.5) * 1.15;
-    const radius = 1750 + randMW() * 620;
-
-    const cosLat = Math.cos(latSpread);
-    mwPositions[i * 3] = Math.cos(azimuth) * cosLat * radius;
-    mwPositions[i * 3 + 1] = Math.sin(latSpread) * radius;
-    mwPositions[i * 3 + 2] = Math.sin(azimuth) * cosLat * radius;
-
-    // Gentle galactic spiral arm brightness modulation + dark rift contrast
-    const spiralWave = 0.72 + 0.28 * Math.sin(azimuth * 2.0 + 0.8);
-    const dustRift =
-      Math.abs(latSpread) < 0.045 && Math.sin(azimuth * 5.0 + 1.4) > 0.3 ? 0.48 : 1.0;
-
-    const tintPick = randMW();
-    if (tintPick < 0.45) tempColor.copy(mwPureWhite);
-    else if (tintPick < 0.74) tempColor.copy(mwIceBlue);
-    else if (tintPick < 0.90) tempColor.copy(mwWarmRose);
-    else tempColor.copy(mwAmberCore);
-
-    const equatorBoost = 1.0 - Math.min(Math.abs(latSpread) / 0.48, 0.68);
-    const bright =
-      (0.46 + Math.pow(randMW(), 1.3) * 0.86) * equatorBoost * spiralWave * dustRift * 1.18;
-
-    mwColors[i * 3] = tempColor.r * bright;
-    mwColors[i * 3 + 1] = tempColor.g * bright;
-    mwColors[i * 3 + 2] = tempColor.b * bright;
-    mwSizes[i] = 2.0 + Math.pow(randMW(), 2.1) * 5.4;
-    mwPhases[i] = randMW() * Math.PI * 2;
-  }
-
-  const mwGeo = new THREE.BufferGeometry();
-  mwGeo.setAttribute('position', new THREE.BufferAttribute(mwPositions, 3));
-  mwGeo.setAttribute('aColor', new THREE.BufferAttribute(mwColors, 3));
-  mwGeo.setAttribute('aSize', new THREE.BufferAttribute(mwSizes, 1));
-  mwGeo.setAttribute('aTwinklePhase', new THREE.BufferAttribute(mwPhases, 1));
-  const mwMat = createStarShaderMaterial(crispSprite, pixelRatio, 1.0);
-  const milkyWayPoints = new THREE.Points(mwGeo, mwMat);
-  milkyWayPoints.frustumCulled = false;
-  galacticGroup.add(milkyWayPoints);
-  geometries.push(mwGeo);
-  materials.push(mwMat);
-
-  // Volumetric Nebula Stardust Clouds along the full 360° Galactic Band
-  const nebulaCount = 320;
-  const nebPositions = new Float32Array(nebulaCount * 3);
-  const nebColors = new Float32Array(nebulaCount * 3);
-  const nebSizes = new Float32Array(nebulaCount);
-  const nebPhases = new Float32Array(nebulaCount);
-
-  for (let i = 0; i < nebulaCount; i++) {
-    const az = (i / nebulaCount) * Math.PI * 2 + (randMW() - 0.5) * 0.14;
-    const lat = ((randMW() + randMW()) / 2 - 0.5) * 0.34;
-    const rad = 1820 + randMW() * 480;
-    const cosL = Math.cos(lat);
-
-    nebPositions[i * 3] = Math.cos(az) * cosL * rad;
-    nebPositions[i * 3 + 1] = Math.sin(lat) * rad;
-    nebPositions[i * 3 + 2] = Math.sin(az) * cosL * rad;
-
-    const p = randMW();
-    if (p < 0.34) tempColor.setRGB(0.32, 0.52, 0.94);      // Deep cosmic blue
-    else if (p < 0.64) tempColor.setRGB(0.68, 0.36, 0.78); // Galactic violet-rose
-    else if (p < 0.86) tempColor.setRGB(0.94, 0.54, 0.36); // Warm amber stardust
-    else tempColor.setRGB(0.36, 0.74, 0.84);               // Teal nebula mist
-
-    const nebBright = 0.42 + randMW() * 0.44;
-    nebColors[i * 3] = tempColor.r * nebBright;
-    nebColors[i * 3 + 1] = tempColor.g * nebBright;
-    nebColors[i * 3 + 2] = tempColor.b * nebBright;
-    nebSizes[i] = 62.0 + randMW() * 78.0;
-    nebPhases[i] = randMW() * Math.PI * 2;
-  }
-
-  const nebGeo = new THREE.BufferGeometry();
-  nebGeo.setAttribute('position', new THREE.BufferAttribute(nebPositions, 3));
-  nebGeo.setAttribute('aColor', new THREE.BufferAttribute(nebColors, 3));
-  nebGeo.setAttribute('aSize', new THREE.BufferAttribute(nebSizes, 1));
-  nebGeo.setAttribute('aTwinklePhase', new THREE.BufferAttribute(nebPhases, 1));
-  const nebMat = createStarShaderMaterial(nebulaTex, pixelRatio, 0.48);
-  const nebulaPoints = new THREE.Points(nebGeo, nebMat);
-  nebulaPoints.frustumCulled = false;
-  galacticGroup.add(nebulaPoints);
-  geometries.push(nebGeo);
-  materials.push(nebMat);
-
-  const starCount = 8500;
-  const randStars = createSeededRandom(55123);
-  const starPositions = new Float32Array(starCount * 3);
-  const starColors = new Float32Array(starCount * 3);
-  const starSizes = new Float32Array(starCount);
-  const starPhases = new Float32Array(starCount);
-
-  for (let i = 0; i < starCount; i++) {
-    const theta = randStars() * Math.PI * 2;
-    const phi = Math.acos(2 * randStars() - 1);
-    const radius = 1650 + randStars() * 1450;
-
-    starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
-    starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
-    starPositions[i * 3 + 2] = radius * Math.cos(phi);
-
-    const spec = randStars();
-    if (spec < 0.56) tempColor.setRGB(0.92, 0.96, 1.0);
-    else if (spec < 0.78) tempColor.setRGB(1.0, 0.90, 0.74);
-    else if (spec < 0.92) tempColor.setRGB(0.68, 0.84, 1.0);
-    else tempColor.setRGB(1.0, 0.74, 0.65);
-
-    const brightness = 0.4 + Math.pow(randStars(), 1.75) * 0.88;
-    starColors[i * 3] = tempColor.r * brightness;
-    starColors[i * 3 + 1] = tempColor.g * brightness;
-    starColors[i * 3 + 2] = tempColor.b * brightness;
-    starSizes[i] = 2.1 + Math.pow(randStars(), 2.35) * 5.8;
-    starPhases[i] = randStars() * Math.PI * 2;
-  }
-
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-  starGeo.setAttribute('aColor', new THREE.BufferAttribute(starColors, 3));
-  starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSizes, 1));
-  starGeo.setAttribute('aTwinklePhase', new THREE.BufferAttribute(starPhases, 1));
-  const starMat = createStarShaderMaterial(crispSprite, pixelRatio, 0.96);
-  const starfieldPoints = new THREE.Points(starGeo, starMat);
-  starfieldPoints.frustumCulled = false;
-  scene.add(starfieldPoints);
-  geometries.push(starGeo);
-  materials.push(starMat);
+  const cosmicBackgroundSystem = createCosmicBackgroundSystem({
+    scene,
+    renderer,
+    isSoftwareGl,
+    initialQuality: initialConfig.graphicsQuality ?? 'medium_high',
+    initialPixelRatio: pixelRatio,
+  });
 
   // ---------------------------------------------------------------------------
   // 9. Hyper-Real Interaction FX: GPU Sparks, Volumetric Fireballs, Shockwaves & 3D Debris
@@ -2061,14 +2253,14 @@ export function initBlackHoleScene(
     if (worldPos) {
       const rel = worldPos.clone().sub(bh1Pos);
       if (rel.lengthSq() < 0.01) rel.set(24, 0, 0);
-      const rClamp = THREE.MathUtils.clamp(rel.length(), 4.5, 1400.0);
+      const rClamp = THREE.MathUtils.clamp(rel.length(), 4.5, controls.maxDistance);
       centerPos = bh1Pos.clone().add(rel.normalize().multiplyScalar(rClamp));
     } else {
       const ang = Math.random() * Math.PI * 2;
-      const rad = 28.0 + Math.pow(Math.random(), 0.65) * 760.0;
+      const rad = 32.0 + Math.pow(Math.random(), 0.62) * 1440.0;
       centerPos = bh1Pos
         .clone()
-        .add(new THREE.Vector3(Math.cos(ang) * rad, (Math.random() - 0.5) * 75.0, Math.sin(ang) * rad));
+        .add(new THREE.Vector3(Math.cos(ang) * rad, (Math.random() - 0.5) * 165.0, Math.sin(ang) * rad));
     }
 
     // Coherent regional free-drift vector (gentle wandering stream so the cloud stays together as a region)
@@ -2198,7 +2390,7 @@ export function initBlackHoleScene(
     item.active = true;
     item.age = 0;
     item.maxAge = maxAge;
-    item.maxScale = maxScale;
+    item.maxScale = THREE.MathUtils.clamp(maxScale, 0.35, 14.5);
     item.mat.uniforms.uColor.value.setHex(colorHex);
     item.mat.uniforms.uProgress.value = 0;
     item.mesh.position.copy(pos);
@@ -2327,9 +2519,9 @@ export function initBlackHoleScene(
     item.mesh.scale.setScalar(Math.max(radiusScale * 0.32, 0.25));
     item.mesh.visible = true;
 
-    triggerShockwave(point, shockHex, radiusScale * 4.4, duration * 0.85);
+    triggerShockwave(point, shockHex, Math.min(radiusScale * 2.2, 11.5), duration * 0.85);
     if (radiusScale > 0.85) {
-      triggerShockwave(point, coreHex, radiusScale * 2.8, duration * 0.62);
+      triggerShockwave(point, coreHex, Math.min(radiusScale * 1.4, 8.2), duration * 0.62);
     }
 
     const sparks = options?.sparkCount ?? Math.round(95 + radiusScale * 55);
@@ -2338,7 +2530,7 @@ export function initBlackHoleScene(
 
     const debrisCount = options?.debrisCount ?? Math.round(14 + radiusScale * 14);
     if (debrisCount > 0) {
-      emitDebrisBurst(point, debrisCount, 3.8 + radiusScale * 1.8, Math.min(0.65, 0.28 + radiusScale * 0.2));
+      emitDebrisBurst(point, debrisCount, 3.8 + radiusScale * 1.8, Math.min(0.42, 0.16 + radiusScale * 0.13));
     }
 
     collisionFlashLight.color.setHex(shockHex);
@@ -2387,6 +2579,7 @@ export function initBlackHoleScene(
       age: 0,
       maxAge: 0.48,
       vel: new THREE.Vector3(),
+      fromPlayer: false,
     });
   }
 
@@ -2397,6 +2590,7 @@ export function initBlackHoleScene(
     colorHex: number,
     speed = 28.0,
     thickness = 1.0,
+    fromPlayer = false,
   ) {
     const item = laserBoltPool.find((b) => !b.active) ?? laserBoltPool[laserBoltCursor];
     laserBoltCursor = (laserBoltCursor + 1) % LASER_BOLT_POOL_SIZE;
@@ -2406,8 +2600,9 @@ export function initBlackHoleScene(
     _fleetVecC.divideScalar(dist);
 
     item.active = true;
+    item.fromPlayer = fromPlayer;
     item.age = 0;
-    item.maxAge = THREE.MathUtils.clamp(dist / speed + 0.08, 0.16, 0.72);
+    item.maxAge = THREE.MathUtils.clamp(dist / speed + 0.08, 0.16, 1.35);
     item.vel.copy(_fleetVecC).multiplyScalar(speed);
     item.mat.color.setHex(colorHex);
     item.mat.opacity = 0.92;
@@ -2417,6 +2612,25 @@ export function initBlackHoleScene(
     _shipQuat.setFromUnitVectors(_shipForward, _fleetVecC);
     item.mesh.quaternion.copy(_shipQuat);
     item.mesh.visible = true;
+  }
+
+  function updateLaserBolts(npcDt: number, playerBoltDt: number) {
+    for (let i = 0; i < LASER_BOLT_POOL_SIZE; i++) {
+      const bolt = laserBoltPool[i];
+      if (!bolt.active) continue;
+      const stepDt = bolt.fromPlayer ? playerBoltDt : npcDt;
+      if (stepDt <= 0) continue;
+      bolt.age += stepDt;
+      if (bolt.age >= bolt.maxAge) {
+        bolt.active = false;
+        bolt.mesh.visible = false;
+      } else {
+        bolt.mesh.position.addScaledVector(bolt.vel, stepDt);
+        const fade = 1.0 - bolt.age / bolt.maxAge;
+        bolt.mat.opacity = fade * 0.92;
+        bolt.coreMat.opacity = fade;
+      }
+    }
   }
 
   // Shared composite ship sub-geometries (built once, disposed on unmount)
@@ -2535,8 +2749,165 @@ export function initBlackHoleScene(
     const upgWingBlade = new THREE.BoxGeometry(1.52, 0.038, 0.26);
     const upgCitadelCrown = new THREE.ConeGeometry(0.13, 0.42, 6);
     const upgOuterRing = new THREE.TorusGeometry(0.46, 0.024, 8, 30);
+    const upgSaberCoreGeo = new THREE.TorusGeometry(1.0, 0.017, 8, 36);
+    const upgSaberAuraGeo = new THREE.TorusGeometry(1.0, 0.058, 8, 36);
     const upgTwinPod = new THREE.CylinderGeometry(0.045, 0.068, 0.44, 8);
     upgTwinPod.rotateX(Math.PI * 0.5);
+
+    // Upgraded fleet engine nozzles, dynamic fiery exhaust cones, & aerodynamic hull hardware
+    const fleetPlumeGeo = new THREE.ConeGeometry(0.062, 1.0, 14, 8, true);
+    fleetPlumeGeo.rotateX(-Math.PI * 0.5);
+    fleetPlumeGeo.translate(0, 0, -0.5);
+    const fleetNozzleRingGeo = new THREE.TorusGeometry(0.052, 0.011, 8, 16);
+    const fleetEngineCoreGeo = new THREE.SphereGeometry(0.04, 10, 8);
+    const fleetWingTipFinGeo = new THREE.BoxGeometry(0.022, 0.095, 0.17);
+    const fleetVentralKeelGeo = new THREE.BoxGeometry(0.046, 0.072, 0.44);
+    const fleetSensorMastGeo = new THREE.ConeGeometry(0.022, 0.15, 6);
+
+    // Flat 6-tile interlocking hexagonal deflector barrier geometry (XY plane, z = 0)
+    const fleetHexShieldGeo = (() => {
+      const hexR = 0.24;
+      const hexDx = Math.sqrt(3) * hexR * 1.08;
+      const hexDy = 1.5 * hexR * 1.08;
+      const hexYShift = -0.5 * hexDy;
+      const centers: ReadonlyArray<readonly [number, number]> = [
+        [0, hexYShift],
+        [-hexDx, hexYShift],
+        [hexDx, hexYShift],
+        [-0.5 * hexDx, hexDy + hexYShift],
+        [0.5 * hexDx, hexDy + hexYShift],
+        [0, 2 * hexDy + hexYShift],
+      ];
+      const triCount = centers.length * 6;
+      const vertCount = triCount * 3;
+      const positions = new Float32Array(vertCount * 3);
+      const normals = new Float32Array(vertCount * 3);
+      const hexLocals = new Float32Array(vertCount * 2);
+      const hexIndices = new Float32Array(vertCount);
+      let pIdx = 0;
+      let nIdx = 0;
+      let lIdx = 0;
+      let iIdx = 0;
+      for (let t = 0; t < centers.length; t++) {
+        const [cx, cy] = centers[t];
+        for (let w = 0; w < 6; w++) {
+          const a0 = (w * Math.PI) / 3;
+          const a1 = ((w + 1) * Math.PI) / 3;
+          const lx0 = Math.sin(a0);
+          const ly0 = Math.cos(a0);
+          const lx1 = Math.sin(a1);
+          const ly1 = Math.cos(a1);
+
+          positions[pIdx++] = cx;
+          positions[pIdx++] = cy;
+          positions[pIdx++] = 0;
+          positions[pIdx++] = cx + lx1 * hexR;
+          positions[pIdx++] = cy + ly1 * hexR;
+          positions[pIdx++] = 0;
+          positions[pIdx++] = cx + lx0 * hexR;
+          positions[pIdx++] = cy + ly0 * hexR;
+          positions[pIdx++] = 0;
+
+          for (let k = 0; k < 3; k++) {
+            normals[nIdx++] = 0;
+            normals[nIdx++] = 0;
+            normals[nIdx++] = 1;
+            hexIndices[iIdx++] = t;
+          }
+
+          hexLocals[lIdx++] = 0;
+          hexLocals[lIdx++] = 0;
+          hexLocals[lIdx++] = lx1;
+          hexLocals[lIdx++] = ly1;
+          hexLocals[lIdx++] = lx0;
+          hexLocals[lIdx++] = ly0;
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute('aHexLocal', new THREE.BufferAttribute(hexLocals, 2));
+      geo.setAttribute('aHexIndex', new THREE.BufferAttribute(hexIndices, 1));
+      geo.computeBoundingSphere();
+      return geo;
+    })();
+
+    // High-density 61-cell fine honeycomb hexagonal shield panel geometry for player warship
+    const playerHexShieldGeo = (() => {
+      const hexR = 0.052;
+      const dx = Math.sqrt(3) * hexR * 1.05;
+      const dy = 1.5 * hexR * 1.05;
+      const cells: Array<{ x: number; y: number; ring: number }> = [];
+      for (let q = -4; q <= 4; q++) {
+        for (let r = -4; r <= 4; r++) {
+          const s = -q - r;
+          const ring = Math.max(Math.abs(q), Math.abs(r), Math.abs(s));
+          if (ring <= 4) {
+            const cx = (q + r * 0.5) * dx;
+            const cy = r * dy;
+            cells.push({ x: cx, y: cy, ring });
+          }
+        }
+      }
+      // Sort inner-to-outer so aHexIndex progresses cleanly from core ring outward
+      cells.sort((a, b) => a.ring - b.ring || a.x * a.x + a.y * a.y - (b.x * b.x + b.y * b.y));
+      const triCount = cells.length * 6;
+      const vertCount = triCount * 3;
+      const positions = new Float32Array(vertCount * 3);
+      const normals = new Float32Array(vertCount * 3);
+      const hexLocals = new Float32Array(vertCount * 2);
+      const hexIndices = new Float32Array(vertCount);
+      const hexRings = new Float32Array(vertCount);
+      let pIdx = 0;
+      let nIdx = 0;
+      let lIdx = 0;
+      let iIdx = 0;
+      let rIdx = 0;
+      for (let t = 0; t < cells.length; t++) {
+        const { x: cx, y: cy, ring } = cells[t];
+        for (let w = 0; w < 6; w++) {
+          const a0 = (w * Math.PI) / 3;
+          const a1 = ((w + 1) * Math.PI) / 3;
+          const lx0 = Math.sin(a0);
+          const ly0 = Math.cos(a0);
+          const lx1 = Math.sin(a1);
+          const ly1 = Math.cos(a1);
+
+          positions[pIdx++] = cx;
+          positions[pIdx++] = cy;
+          positions[pIdx++] = 0;
+          positions[pIdx++] = cx + lx1 * hexR;
+          positions[pIdx++] = cy + ly1 * hexR;
+          positions[pIdx++] = 0;
+          positions[pIdx++] = cx + lx0 * hexR;
+          positions[pIdx++] = cy + ly0 * hexR;
+          positions[pIdx++] = 0;
+
+          for (let k = 0; k < 3; k++) {
+            normals[nIdx++] = 0;
+            normals[nIdx++] = 0;
+            normals[nIdx++] = 1;
+            hexIndices[iIdx++] = t;
+            hexRings[rIdx++] = ring;
+          }
+
+          hexLocals[lIdx++] = 0;
+          hexLocals[lIdx++] = 0;
+          hexLocals[lIdx++] = lx1;
+          hexLocals[lIdx++] = ly1;
+          hexLocals[lIdx++] = lx0;
+          hexLocals[lIdx++] = ly0;
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute('aHexLocal', new THREE.BufferAttribute(hexLocals, 2));
+      geo.setAttribute('aHexIndex', new THREE.BufferAttribute(hexIndices, 1));
+      geo.setAttribute('aHexRing', new THREE.BufferAttribute(hexRings, 1));
+      geo.computeBoundingSphere();
+      return geo;
+    })();
 
     const all = [
       intNose,
@@ -2613,7 +2984,17 @@ export function initBlackHoleScene(
       upgWingBlade,
       upgCitadelCrown,
       upgOuterRing,
+      upgSaberCoreGeo,
+      upgSaberAuraGeo,
       upgTwinPod,
+      fleetPlumeGeo,
+      fleetNozzleRingGeo,
+      fleetEngineCoreGeo,
+      fleetWingTipFinGeo,
+      fleetVentralKeelGeo,
+      fleetSensorMastGeo,
+      fleetHexShieldGeo,
+      playerHexShieldGeo,
     ];
     all.forEach((g) => geometries.push(g));
 
@@ -2692,9 +3073,35 @@ export function initBlackHoleScene(
       upgWingBlade,
       upgCitadelCrown,
       upgOuterRing,
+      upgSaberCoreGeo,
+      upgSaberAuraGeo,
       upgTwinPod,
+      fleetPlumeGeo,
+      fleetNozzleRingGeo,
+      fleetEngineCoreGeo,
+      fleetWingTipFinGeo,
+      fleetVentralKeelGeo,
+      fleetSensorMastGeo,
+      fleetHexShieldGeo,
+      playerHexShieldGeo,
     };
   })();
+
+  const defaultFleetPlumeMat = createThrusterPlumeShaderMaterial();
+  defaultFleetPlumeMat.uniforms.uColorOuter.value.setHex(0xff6b1a);
+  defaultFleetPlumeMat.uniforms.uColorCore.value.setHex(0xfff3c4);
+  defaultFleetPlumeMat.uniforms.uIntensity.value = 1.05;
+  const defaultFleetPlumeHaloMat = createThrusterHaloShaderMaterial();
+  defaultFleetPlumeHaloMat.uniforms.uColorOuter.value.setHex(0xff5e1a);
+  defaultFleetPlumeHaloMat.uniforms.uIntensity.value = 0.85;
+  const defaultFleetSaberCoreMat = createLightsaberRingCoreMaterial(0x38bdf8, 1.08);
+  const defaultFleetSaberAuraMat = createLightsaberRingAuraMaterial(0x38bdf8, 0.42);
+  materials.push(
+    defaultFleetPlumeMat,
+    defaultFleetPlumeHaloMat,
+    defaultFleetSaberCoreMat,
+    defaultFleetSaberAuraMat,
+  );
 
   function buildFleetShipMesh(
     shipClass: ShipClass,
@@ -2702,12 +3109,108 @@ export function initBlackHoleScene(
     isMothership: boolean,
     bundle: FleetMaterialBundle,
     upgradeTier = 0,
+    designOpts?: { style: ShipArchitectureStyle; variantSeed: number },
   ): THREE.Group {
     const wrapper = new THREE.Group();
     const lod = new THREE.LOD();
     const g = new THREE.Group();
     const low = new THREE.Group();
     const { hullMat, armorMat, stripeMat, canopyMat, reactorMat, thrusterMat } = bundle;
+    const activePlumeMat = bundle.plumeMat ?? defaultFleetPlumeMat;
+    const activePlumeHaloMat = bundle.plumeHaloMat ?? defaultFleetPlumeHaloMat;
+    const activeSaberCoreMat = bundle.saberCoreMat ?? defaultFleetSaberCoreMat;
+    const activeSaberAuraMat = bundle.saberAuraMat ?? defaultFleetSaberAuraMat;
+    const activeSaberCoreAltMat = bundle.saberCoreAltMat ?? activeSaberCoreMat;
+    const activeSaberAuraAltMat = bundle.saberAuraAltMat ?? activeSaberAuraMat;
+    const plumes: FleetPlumeRef[] = [];
+    const upgradeRings: THREE.Object3D[] = [];
+
+    const addUpgradeSaberRing = (radius: number, useAlt = false) => {
+      const ring = buildLightsaberRingGroup(
+        shipGeoCache.upgSaberCoreGeo,
+        shipGeoCache.upgSaberAuraGeo,
+        useAlt ? activeSaberCoreAltMat : activeSaberCoreMat,
+        useAlt ? activeSaberAuraAltMat : activeSaberAuraMat,
+      );
+      ring.position.set(0, 0, 0);
+      ring.scale.setScalar(radius);
+      g.add(ring);
+      upgradeRings.push(ring);
+    };
+
+    const addThrusterUnit = (
+      parent: THREE.Group,
+      x: number,
+      y: number,
+      z: number,
+      nozzleScale: number,
+      plumeR: number,
+      plumeL: number,
+      withHalo = true,
+    ) => {
+      const collar = new THREE.Mesh(shipGeoCache.fleetNozzleRingGeo, armorMat);
+      collar.position.set(x, y, z + 0.015);
+      collar.scale.setScalar(nozzleScale);
+      parent.add(collar);
+
+      const core = new THREE.Mesh(shipGeoCache.fleetEngineCoreGeo, thrusterMat);
+      core.position.set(x, y, z + 0.006);
+      core.scale.set(nozzleScale * 0.92, nozzleScale * 0.92, nozzleScale * 0.65);
+      parent.add(core);
+
+      const plumeMesh = new THREE.Mesh(shipGeoCache.fleetPlumeGeo, activePlumeMat);
+      plumeMesh.position.set(x, y, z);
+      plumeMesh.scale.set(plumeR, plumeR, plumeL);
+      plumeMesh.renderOrder = 6;
+      parent.add(plumeMesh);
+      plumes.push({ mesh: plumeMesh, baseR: plumeR, baseL: plumeL, isHalo: false });
+
+      if (withHalo) {
+        const haloMesh = new THREE.Mesh(shipGeoCache.fleetPlumeGeo, activePlumeHaloMat);
+        haloMesh.position.set(x, y, z);
+        const hr = plumeR * 1.38;
+        const hl = plumeL * 1.18;
+        haloMesh.scale.set(hr, hr, hl);
+        haloMesh.renderOrder = 6;
+        parent.add(haloMesh);
+        plumes.push({ mesh: haloMesh, baseR: hr, baseL: hl, isHalo: true });
+      }
+    };
+
+    if (designOpts) {
+      const built = buildDiverseFleetShipLod(
+        shipClass,
+        isMothership,
+        bundle,
+        upgradeTier,
+        designOpts.style,
+        designOpts.variantSeed,
+        addThrusterUnit,
+        (parent, radius, useAlt = false) => {
+          const ring = buildLightsaberRingGroup(
+            shipGeoCache.upgSaberCoreGeo,
+            shipGeoCache.upgSaberAuraGeo,
+            useAlt ? activeSaberCoreAltMat : activeSaberCoreMat,
+            useAlt ? activeSaberAuraAltMat : activeSaberAuraMat,
+          );
+          ring.position.set(0, 0, 0);
+          ring.scale.setScalar(radius);
+          parent.add(ring);
+          upgradeRings.push(ring);
+        },
+      );
+      wrapper.add(built.lod);
+      wrapper.userData.plumes = plumes;
+      if (upgradeRings.length > 0) wrapper.userData.upgradeRings = upgradeRings;
+      wrapper.scale.setScalar(
+        scale * built.normScale * (1 + Math.min(upgradeTier, 9) * (isMothership ? 0.016 : 0.012)),
+      );
+      return wrapper;
+    }
+
+    if (shipClass === 'support' || shipClass === 'transport' || shipClass === 'recon') {
+      shipClass = 'corvette';
+    }
 
     if (isMothership) {
       // Lightweight LOD 1 distant silhouette for Motherships
@@ -2731,6 +3234,7 @@ export function initBlackHoleScene(
       lowEngine.position.z = -0.78;
       lowEngine.scale.setScalar(1.3);
       low.add(lowHull, lowWing, lowEngine);
+      addThrusterUnit(low, 0, 0, -0.92, 1.45, 2.05, 1.95, false);
 
       if (shipClass === 'saucer') {
         // Mothership Dread-Saucer (Tàu Mẹ Đĩa Bay Chỉ Huy)
@@ -2755,6 +3259,11 @@ export function initBlackHoleScene(
         bridgeDome.scale.set(1.35, 0.72, 1.35);
         g.add(bridgeDome);
 
+        const ventralCore = new THREE.Mesh(shipGeoCache.saucerDome, reactorMat);
+        ventralCore.position.y = -0.07;
+        ventralCore.scale.set(0.85, 0.42, 0.85);
+        g.add(ventralCore);
+
         for (let k = 0; k < 6; k++) {
           const a = (k / 6) * Math.PI * 2;
           const fin = new THREE.Mesh(shipGeoCache.saucerFin, hullMat);
@@ -2768,10 +3277,23 @@ export function initBlackHoleScene(
           pod.rotation.y = -a;
           g.add(pod);
         }
+        // Aft impulse drive assembly & fiery exhaust tails
+        addThrusterUnit(g, 0, -0.01, -0.62, 1.45, 2.0, 2.15, true);
+        for (const sx of [-0.24, 0.24]) {
+          const vNac = new THREE.Mesh(shipGeoCache.corvPod, armorMat);
+          vNac.position.set(sx, -0.02, -0.5);
+          g.add(vNac);
+          addThrusterUnit(g, sx, -0.02, -0.62, 1.05, 1.45, 1.75, true);
+        }
       } else if (shipClass === 'ring_ark') {
         // Mothership Ring-Ark (Tàu Mẹ Vòng Vượt Không Gian)
         const spire = new THREE.Mesh(shipGeoCache.mothRingSpire, hullMat);
         g.add(spire);
+
+        const keel = new THREE.Mesh(shipGeoCache.fleetVentralKeelGeo, armorMat);
+        keel.position.set(0, -0.1, 0.05);
+        keel.scale.set(1.3, 1.2, 2.1);
+        g.add(keel);
 
         const outerWarp = new THREE.Mesh(shipGeoCache.mothRingOuter, stripeMat);
         outerWarp.position.z = -0.08;
@@ -2789,10 +3311,14 @@ export function initBlackHoleScene(
           g.add(strut);
 
           const a = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
-          const pod = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
-          pod.position.set(Math.cos(a) * 0.72, Math.sin(a) * 0.72, -0.22);
+          const px = Math.cos(a) * 0.72;
+          const py = Math.sin(a) * 0.72;
+          const pod = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
+          pod.position.set(px, py, -0.22);
           g.add(pod);
+          addThrusterUnit(g, px, py, -0.37, 1.15, 1.45, 1.75, true);
         }
+        addThrusterUnit(g, 0, 0, -0.84, 1.45, 1.95, 2.25, true);
 
         const bridgeDome = new THREE.Mesh(shipGeoCache.saucerDome, canopyMat);
         bridgeDome.position.set(0, 0.14, 0.34);
@@ -2819,15 +3345,28 @@ export function initBlackHoleScene(
             g.add(bBarrel);
           }
 
-          const eng = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
+          const eng = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
           eng.position.set(sx, 0, -0.86);
           eng.scale.setScalar(1.35);
           g.add(eng);
+          addThrusterUnit(g, sx, 0, -1.06, 1.48, 1.88, 2.25, true);
+
+          const wingFin = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, stripeMat);
+          wingFin.position.set(sx * 1.45, 0.1, -0.58);
+          wingFin.rotation.z = sx > 0 ? -0.32 : 0.32;
+          wingFin.scale.set(1.35, 1.55, 1.7);
+          g.add(wingFin);
         }
 
         const span = new THREE.Mesh(shipGeoCache.mothDreadSpan, hullMat);
         span.position.set(0, 0.04, -0.06);
         g.add(span);
+
+        const ventralKeel = new THREE.Mesh(shipGeoCache.fleetVentralKeelGeo, armorMat);
+        ventralKeel.position.set(0, -0.09, -0.14);
+        ventralKeel.scale.set(1.4, 1.25, 2.1);
+        g.add(ventralKeel);
+        addThrusterUnit(g, 0, 0.02, -0.38, 1.15, 1.55, 1.85, true);
 
         const superCannon = new THREE.Mesh(shipGeoCache.dreadSuperCannon, stripeMat);
         superCannon.position.set(0, 0.04, 0.56);
@@ -2865,6 +3404,16 @@ export function initBlackHoleScene(
         prow.position.set(0, 0.01, 0.86);
         g.add(prow);
 
+        const prowLance = new THREE.Mesh(shipGeoCache.fleetSensorMastGeo, reactorMat);
+        prowLance.rotation.x = Math.PI * 0.5;
+        prowLance.position.set(0, 0.01, 1.18);
+        g.add(prowLance);
+
+        const ventralKeel = new THREE.Mesh(shipGeoCache.fleetVentralKeelGeo, armorMat);
+        ventralKeel.position.set(0, -0.14, -0.08);
+        ventralKeel.scale.set(1.3, 1.25, 2.2);
+        g.add(ventralKeel);
+
         const deckTop = new THREE.Mesh(shipGeoCache.carDeck, hullMat);
         deckTop.position.set(0, 0.12, 0.08);
         deckTop.scale.set(0.86, 0.75, 1.05);
@@ -2878,6 +3427,12 @@ export function initBlackHoleScene(
           const sponson = new THREE.Mesh(shipGeoCache.mothSponson, hullMat);
           sponson.position.set(sx, 0, -0.04);
           g.add(sponson);
+
+          const wingStabilizer = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, stripeMat);
+          wingStabilizer.position.set(sx * 1.86, 0.08, -0.24);
+          wingStabilizer.rotation.z = sx > 0 ? -0.34 : 0.34;
+          wingStabilizer.scale.set(1.25, 1.45, 1.55);
+          g.add(wingStabilizer);
 
           const bayGlow = new THREE.Mesh(shipGeoCache.carHangar, reactorMat);
           bayGlow.position.set(sx * 1.12, -0.02, 0.14);
@@ -2930,9 +3485,10 @@ export function initBlackHoleScene(
         g.add(turretA);
 
         for (const ex of [-0.28, -0.1, 0.1, 0.28]) {
-          const eng = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
+          const eng = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
           eng.position.set(ex, 0, -0.74);
           g.add(eng);
+          addThrusterUnit(g, ex, 0, -0.89, 1.16, 1.4, 1.95, true);
         }
       }
       if (upgradeTier >= 1) {
@@ -2950,10 +3506,11 @@ export function initBlackHoleScene(
       }
       if (upgradeTier >= 2) {
         for (const sx of [-0.3, 0.3]) {
-          const auxThr = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
+          const auxThr = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
           auxThr.position.set(sx, 0.12, -0.7);
           auxThr.scale.setScalar(0.92);
           g.add(auxThr);
+          addThrusterUnit(g, sx, 0.12, -0.84, 1.02, 1.2, 1.55, false);
         }
         const dorsalFin = new THREE.Mesh(shipGeoCache.intFin, stripeMat);
         dorsalFin.position.set(0, 0.3, -0.28);
@@ -2971,17 +3528,10 @@ export function initBlackHoleScene(
         g.add(wideBlade);
       }
       if (upgradeTier >= 4) {
-        const shieldHalo = new THREE.Mesh(shipGeoCache.upgShieldHalo, reactorMat);
-        shieldHalo.position.set(0, 0.1, -0.1);
-        shieldHalo.scale.setScalar(1.52);
-        g.add(shieldHalo);
+        addUpgradeSaberRing(1.08, false);
       }
       if (upgradeTier >= 5) {
-        const crownHalo = new THREE.Mesh(shipGeoCache.upgShieldHalo, stripeMat);
-        crownHalo.rotation.x = Math.PI * 0.5;
-        crownHalo.position.set(0, 0.28, 0.02);
-        crownHalo.scale.setScalar(1.28);
-        g.add(crownHalo);
+        addUpgradeSaberRing(1.22, true);
         for (const sx of [-0.54, 0.54]) {
           const broadGun = new THREE.Mesh(shipGeoCache.upgSpineGun, thrusterMat);
           broadGun.position.set(sx, 0.02, 0.24);
@@ -3012,19 +3562,10 @@ export function initBlackHoleScene(
         }
       }
       if (upgradeTier >= 8) {
-        const outerWarpHalo = new THREE.Mesh(shipGeoCache.upgOuterRing, reactorMat);
-        outerWarpHalo.position.set(0, 0.1, -0.08);
-        outerWarpHalo.rotation.z = Math.PI * 0.22;
-        outerWarpHalo.scale.setScalar(1.62);
-        g.add(outerWarpHalo);
+        addUpgradeSaberRing(1.36, false);
       }
       if (upgradeTier >= 9) {
-        const apexRing = new THREE.Mesh(shipGeoCache.upgOuterRing, stripeMat);
-        apexRing.position.set(0, 0.1, -0.08);
-        apexRing.rotation.x = Math.PI * 0.36;
-        apexRing.rotation.z = -Math.PI * 0.22;
-        apexRing.scale.setScalar(1.74);
-        g.add(apexRing);
+        addUpgradeSaberRing(1.5, true);
       }
       const mothClassNorm =
         shipClass === 'saucer'
@@ -3037,6 +3578,8 @@ export function initBlackHoleScene(
       lod.addLevel(g, 0);
       lod.addLevel(low, 52);
       wrapper.add(lod);
+      wrapper.userData.plumes = plumes;
+      if (upgradeRings.length > 0) wrapper.userData.upgradeRings = upgradeRings;
       wrapper.scale.setScalar(scale * mothClassNorm * (1 + Math.min(upgradeTier, 9) * 0.016));
       return wrapper;
     }
@@ -3054,6 +3597,7 @@ export function initBlackHoleScene(
     const lowJet = new THREE.Mesh(shipGeoCache.intThruster, thrusterMat);
     lowJet.position.z = -0.22;
     low.add(lowBody, lowWings, lowJet);
+    addThrusterUnit(low, 0, 0, -0.32, 0.92, 1.15, 1.35, false);
 
     // Daughter Escort Craft (Tàu Con Đa Chủng Loại)
     if (shipClass === 'interceptor') {
@@ -3086,13 +3630,19 @@ export function initBlackHoleScene(
         gun.position.set(sx, -0.015, 0.12);
         g.add(gun);
       }
+      for (const sx of [-0.33, 0.33]) {
+        const tipFin = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, stripeMat);
+        tipFin.position.set(sx, 0.025, -0.1);
+        tipFin.rotation.z = sx > 0 ? -0.32 : 0.32;
+        g.add(tipFin);
+      }
 
-      const tL = new THREE.Mesh(shipGeoCache.intThruster, thrusterMat);
-      tL.position.set(-0.085, 0, -0.22);
-      g.add(tL);
-      const tR = new THREE.Mesh(shipGeoCache.intThruster, thrusterMat);
-      tR.position.set(0.085, 0, -0.22);
-      g.add(tR);
+      for (const sx of [-0.085, 0.085]) {
+        const tPod = new THREE.Mesh(shipGeoCache.intThruster, armorMat);
+        tPod.position.set(sx, 0, -0.22);
+        g.add(tPod);
+        addThrusterUnit(g, sx, 0, -0.29, 0.88, 1.08, 1.42, true);
+      }
     } else if (shipClass === 'frigate') {
       const armor = new THREE.Mesh(shipGeoCache.frigArmor, armorMat);
       g.add(armor);
@@ -3100,6 +3650,10 @@ export function initBlackHoleScene(
       const hull = new THREE.Mesh(shipGeoCache.frigHull, hullMat);
       hull.position.y = 0.025;
       g.add(hull);
+
+      const keel = new THREE.Mesh(shipGeoCache.fleetVentralKeelGeo, armorMat);
+      keel.position.set(0, -0.055, -0.04);
+      g.add(keel);
 
       const pL = new THREE.Mesh(shipGeoCache.frigProng, hullMat);
       pL.position.set(-0.12, 0, 0.25);
@@ -3125,12 +3679,12 @@ export function initBlackHoleScene(
       visor.scale.set(1.1, 0.55, 1.15);
       g.add(visor);
 
-      const engL = new THREE.Mesh(shipGeoCache.frigEngine, thrusterMat);
-      engL.position.set(-0.09, 0, -0.36);
-      g.add(engL);
-      const engR = new THREE.Mesh(shipGeoCache.frigEngine, thrusterMat);
-      engR.position.set(0.09, 0, -0.36);
-      g.add(engR);
+      for (const sx of [-0.09, 0.09]) {
+        const eng = new THREE.Mesh(shipGeoCache.frigEngine, armorMat);
+        eng.position.set(sx, 0, -0.36);
+        g.add(eng);
+        addThrusterUnit(g, sx, 0, -0.45, 1.08, 1.24, 1.52, true);
+      }
     } else if (shipClass === 'cruiser') {
       const armor = new THREE.Mesh(shipGeoCache.cruisArmor, armorMat);
       g.add(armor);
@@ -3151,6 +3705,14 @@ export function initBlackHoleScene(
       wingB.position.set(0, 0.025, 0.18);
       g.add(wingB);
 
+      for (const sx of [-0.41, 0.41]) {
+        const tipFin = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, stripeMat);
+        tipFin.position.set(sx, 0.03, -0.11);
+        tipFin.rotation.z = sx > 0 ? -0.28 : 0.28;
+        tipFin.scale.set(1.0, 1.15, 1.2);
+        g.add(tipFin);
+      }
+
       const cit = new THREE.Mesh(shipGeoCache.cruisCitadel, armorMat);
       cit.position.set(0, 0.135, -0.12);
       g.add(cit);
@@ -3161,9 +3723,11 @@ export function initBlackHoleScene(
       g.add(visor);
 
       for (const sx of [-0.26, 0, 0.26]) {
-        const pod = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
-        pod.position.set(sx, sx === 0 ? -0.02 : 0.01, -0.46);
+        const py = sx === 0 ? -0.02 : 0.01;
+        const pod = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
+        pod.position.set(sx, py, -0.46);
         g.add(pod);
+        addThrusterUnit(g, sx, py, -0.61, 1.0, 1.18, 1.52, true);
       }
     } else if (shipClass === 'carrier') {
       const armor = new THREE.Mesh(shipGeoCache.carArmor, armorMat);
@@ -3194,9 +3758,10 @@ export function initBlackHoleScene(
       g.add(pyl);
 
       for (const sx of [-0.18, -0.06, 0.06, 0.18]) {
-        const eng = new THREE.Mesh(shipGeoCache.intThruster, thrusterMat);
+        const eng = new THREE.Mesh(shipGeoCache.intThruster, armorMat);
         eng.position.set(sx, 0, -0.48);
         g.add(eng);
+        addThrusterUnit(g, sx, 0, -0.55, 0.86, 0.96, 1.32, true);
       }
     } else if (shipClass === 'corvette') {
       const hull = new THREE.Mesh(shipGeoCache.corvHull, hullMat);
@@ -3226,9 +3791,10 @@ export function initBlackHoleScene(
       g.add(canopy);
 
       for (const sx of [-0.13, 0.13]) {
-        const pod = new THREE.Mesh(shipGeoCache.corvPod, thrusterMat);
+        const pod = new THREE.Mesh(shipGeoCache.corvPod, armorMat);
         pod.position.set(sx, 0, -0.32);
         g.add(pod);
+        addThrusterUnit(g, sx, 0, -0.44, 0.94, 1.1, 1.45, true);
       }
     } else if (shipClass === 'destroyer') {
       const spine = new THREE.Mesh(shipGeoCache.destSpine, armorMat);
@@ -3247,9 +3813,15 @@ export function initBlackHoleScene(
         gun.position.set(sx, 0.02, 0.34);
         g.add(gun);
 
-        const pod = new THREE.Mesh(shipGeoCache.frigEngine, thrusterMat);
+        const pod = new THREE.Mesh(shipGeoCache.frigEngine, armorMat);
         pod.position.set(sx, 0, -0.4);
         g.add(pod);
+        addThrusterUnit(g, sx, 0, -0.49, 1.08, 1.24, 1.54, true);
+
+        const fin = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, stripeMat);
+        fin.position.set(sx * 1.24, 0.04, -0.16);
+        fin.rotation.z = sx > 0 ? -0.3 : 0.3;
+        g.add(fin);
       }
 
       const tBase = new THREE.Mesh(shipGeoCache.destTurretBase, armorMat);
@@ -3270,9 +3842,10 @@ export function initBlackHoleScene(
         pon.position.set(sx, 0, 0);
         g.add(pon);
 
-        const eng = new THREE.Mesh(shipGeoCache.cruisPod, thrusterMat);
+        const eng = new THREE.Mesh(shipGeoCache.cruisPod, armorMat);
         eng.position.set(sx, 0, -0.5);
         g.add(eng);
+        addThrusterUnit(g, sx, 0, -0.65, 1.12, 1.34, 1.68, true);
       }
 
       const bridge = new THREE.Mesh(shipGeoCache.dreadBridge, hullMat);
@@ -3308,6 +3881,10 @@ export function initBlackHoleScene(
         const bay = new THREE.Mesh(shipGeoCache.wingTorpedo, stripeMat);
         bay.position.set(sx, -0.04, 0.02);
         g.add(bay);
+        const stab = new THREE.Mesh(shipGeoCache.fleetWingTipFinGeo, armorMat);
+        stab.position.set(sx * 1.3, 0.04, -0.18);
+        stab.rotation.z = sx > 0 ? -0.4 : 0.4;
+        g.add(stab);
       }
 
       const canopy = new THREE.Mesh(shipGeoCache.intCanopy, canopyMat);
@@ -3315,9 +3892,12 @@ export function initBlackHoleScene(
       canopy.scale.set(1.05, 0.55, 1.45);
       g.add(canopy);
 
-      const exhaust = new THREE.Mesh(shipGeoCache.wingExhaust, thrusterMat);
+      const exhaust = new THREE.Mesh(shipGeoCache.wingExhaust, armorMat);
       exhaust.position.set(0, 0, -0.28);
       g.add(exhaust);
+      for (const sx of [-0.09, 0.09]) {
+        addThrusterUnit(g, sx, 0, -0.32, 0.86, 1.04, 1.38, true);
+      }
     } else if (shipClass === 'ring_ark') {
       const spire = new THREE.Mesh(shipGeoCache.arkSpire, hullMat);
       g.add(spire);
@@ -3342,9 +3922,13 @@ export function initBlackHoleScene(
       canopy.scale.set(0.82, 0.65, 1.4);
       g.add(canopy);
 
-      const tail = new THREE.Mesh(shipGeoCache.frigEngine, thrusterMat);
+      const tail = new THREE.Mesh(shipGeoCache.frigEngine, armorMat);
       tail.position.set(0, 0, -0.44);
       g.add(tail);
+      addThrusterUnit(g, 0, 0, -0.53, 1.08, 1.32, 1.58, true);
+      for (const sx of [-0.36, 0.36]) {
+        addThrusterUnit(g, sx, 0, -0.1, 0.72, 0.85, 1.15, false);
+      }
     } else {
       // saucer
       const disc = new THREE.Mesh(shipGeoCache.saucerDisc, hullMat);
@@ -3369,6 +3953,10 @@ export function initBlackHoleScene(
         fin.rotation.y = -a + Math.PI * 0.5;
         g.add(fin);
       }
+      addThrusterUnit(g, 0, -0.01, -0.38, 1.05, 1.28, 1.5, true);
+      for (const sx of [-0.18, 0.18]) {
+        addThrusterUnit(g, sx, -0.01, -0.33, 0.76, 0.92, 1.18, false);
+      }
     }
 
     if (upgradeTier >= 1) {
@@ -3385,10 +3973,11 @@ export function initBlackHoleScene(
         lance.position.set(sx, 0.02, 0.24);
         lance.scale.setScalar(0.75);
         g.add(lance);
-        const pod = new THREE.Mesh(shipGeoCache.intThruster, thrusterMat);
+        const pod = new THREE.Mesh(shipGeoCache.intThruster, armorMat);
         pod.position.set(sx, 0.01, -0.34);
         pod.scale.setScalar(0.95);
         g.add(pod);
+        addThrusterUnit(g, sx, 0.01, -0.41, 0.74, 0.82, 1.1, false);
       }
     }
     if (upgradeTier >= 3) {
@@ -3398,10 +3987,7 @@ export function initBlackHoleScene(
       g.add(spineCannon);
     }
     if (upgradeTier >= 4) {
-      const shieldHalo = new THREE.Mesh(shipGeoCache.upgShieldHalo, reactorMat);
-      shieldHalo.position.set(0, 0.04, -0.05);
-      shieldHalo.scale.setScalar(1.02);
-      g.add(shieldHalo);
+      addUpgradeSaberRing(0.7, false);
     }
     if (upgradeTier >= 5) {
       const twinFin = new THREE.Mesh(shipGeoCache.corvTwinWing, stripeMat);
@@ -3425,10 +4011,7 @@ export function initBlackHoleScene(
       }
     }
     if (upgradeTier >= 8) {
-      const outerHalo = new THREE.Mesh(shipGeoCache.upgOuterRing, reactorMat);
-      outerHalo.position.set(0, 0.05, -0.04);
-      outerHalo.scale.setScalar(0.9);
-      g.add(outerHalo);
+      addUpgradeSaberRing(0.84, true);
     }
 
     const escortClassNorm =
@@ -3455,6 +4038,8 @@ export function initBlackHoleScene(
     lod.addLevel(g, 0);
     lod.addLevel(low, 52);
     wrapper.add(lod);
+    wrapper.userData.plumes = plumes;
+    if (upgradeRings.length > 0) wrapper.userData.upgradeRings = upgradeRings;
     wrapper.scale.setScalar(scale * escortClassNorm * (1 + Math.min(upgradeTier, 9) * 0.012));
     return wrapper;
   }
@@ -3485,9 +4070,57 @@ export function initBlackHoleScene(
   const playerCrimsonMat = warshipPalette.warningOrangeMat;
   const playerCanopyMat = warshipPalette.canopyGlassMat;
   const playerGlowMat = warshipPalette.plasmaCyanMat;
+  playerGlowMat.emissiveIntensity = 1.75 * 1.25;
+  const playerFortressGlowMat = warshipPalette.plasmaCyanMat.clone();
+  playerFortressGlowMat.emissiveIntensity = 1.75 * 1.25;
   const playerWarmVentMat = warshipPalette.warningOrangeMat;
   const playerTurretTipMat = warshipPalette.plasmaCyanMat;
   const playerWindowMat = warshipPalette.windowPortMat;
+
+  // Dedicated brightness-matched PBR clones for Ship Model 1 (Mẫu 1) matching Fighter Skin 2 luminance
+  // while preserving 100% of Mẫu 1's existing surface detail maps, normalScale, roughnessMap, anisotropy & clearcoat.
+  const cruiserHullMat = warshipPalette.titaniumSilverMat.clone();
+  cruiserHullMat.color.setHex(0xd9e1ec);
+  cruiserHullMat.metalness = 0.72;
+  cruiserHullMat.roughness = 0.34;
+  cruiserHullMat.envMapIntensity = isSoftwareGl ? 0.45 : 0.85;
+
+  const cruiserArmorMat = warshipPalette.obsidianArmorMat.clone();
+  cruiserArmorMat.color.setHex(0x1c232d);
+  cruiserArmorMat.metalness = 0.78;
+  cruiserArmorMat.roughness = 0.4;
+  cruiserArmorMat.envMapIntensity = isSoftwareGl ? 0.4 : 0.75;
+
+  const cruiserGunmetalMat = warshipPalette.gunmetalMat.clone();
+  cruiserGunmetalMat.color.setHex(0x9aa6b5);
+  cruiserGunmetalMat.metalness = 0.82;
+  cruiserGunmetalMat.roughness = 0.28;
+  cruiserGunmetalMat.envMapIntensity = isSoftwareGl ? 0.5 : 0.92;
+
+  const cruiserCarbonMat = warshipPalette.carbonCompositeMat.clone();
+  cruiserCarbonMat.color.setHex(0x202938);
+  cruiserCarbonMat.envMapIntensity = isSoftwareGl ? 0.36 : 0.68;
+
+  // Textured metallic cobalt armor material specifically for Ship Model 2 (Mẫu 2)
+  // so muted sky-blue blocks show crisp panel seams, rivets & beveled highlights instead of plain flat boxes.
+  const fortressCobaltMat = warshipPalette.electricBlueMat.clone();
+  fortressCobaltMat.color.setHex(0x2574c4);
+  fortressCobaltMat.map = gfxTextures.hullAlbedoMap;
+  fortressCobaltMat.normalMap = gfxTextures.hullNormalMap;
+  fortressCobaltMat.normalScale.set(1.05, 1.05);
+  fortressCobaltMat.roughnessMap = gfxTextures.hullRoughnessMap;
+  fortressCobaltMat.metalnessMap = gfxTextures.hullMetalnessMap;
+  fortressCobaltMat.emissive.setHex(0x0ea5e9);
+  fortressCobaltMat.emissiveIntensity = 0.28;
+  fortressCobaltMat.roughness = 0.34;
+  fortressCobaltMat.metalness = 0.76;
+  fortressCobaltMat.envMapIntensity = isSoftwareGl ? 0.52 : 0.86;
+
+  let cruiserBaseLedUpdater: ((hex: string, brightness?: number) => void) | null = null;
+  let fortressBaseLedUpdater: ((hex: string, brightness?: number) => void) | null = null;
+  let fortressWingDetailDisposer: (() => void) | null = null;
+  let cruiserTierDetailDisposer: (() => void) | null = null;
+  const _classicLedCol = new THREE.Color();
   const playerPlumeShaderMat = createThrusterPlumeShaderMaterial();
   const playerPlumeHaloMat = createThrusterHaloShaderMaterial();
   const playerThrusterNozzleMat = warshipPalette.thrusterCoreMat;
@@ -3496,6 +4129,12 @@ export function initBlackHoleScene(
   );
   materials.push(
     ...warshipPalette.allMaterials,
+    cruiserHullMat,
+    cruiserArmorMat,
+    cruiserGunmetalMat,
+    cruiserCarbonMat,
+    fortressCobaltMat,
+    playerFortressGlowMat,
     playerPlumeShaderMat,
     playerPlumeHaloMat,
     ...playerShockRingMats,
@@ -3505,11 +4144,16 @@ export function initBlackHoleScene(
 
   let playerReactorRingMesh: THREE.Mesh;
   let playerReactorRingInnerMesh: THREE.Mesh;
-  let playerRadarDishGroup: THREE.Group;
   const playerEnginePlumes: THREE.Mesh[] = [];
   const playerEngineHalos: THREE.Mesh[] = [];
   const playerEngineWeights: number[] = [];
   const playerEngineNozzles: THREE.Vector3[] = [];
+  const cruiserTier6Thrusters = {
+    plumes: [] as THREE.Mesh[],
+    halos: [] as THREE.Mesh[],
+    weights: [] as number[],
+    nozzles: [] as THREE.Vector3[],
+  };
   const playerShockRings: THREE.Mesh[] = [];
   const playerAutoTurretDorsal = new THREE.Group();
   const playerAutoTurretVentral = new THREE.Group();
@@ -3519,14 +4163,16 @@ export function initBlackHoleScene(
   const fortressEngineWeights: number[] = [];
   const fortressEngineNozzles: THREE.Vector3[] = [];
   const fortressTurrets: Array<{ group: THREE.Group; mountLocal: THREE.Vector3 }> = [];
+  const classicCruiserMuzzles: THREE.Object3D[] = [];
+  const classicFortressMuzzles: THREE.Object3D[] = [];
   const fortressShieldRings: THREE.Mesh[] = [];
-  const cruiserSpinRings: THREE.Mesh[] = [];
+  const cruiserSpinRings: THREE.Object3D[] = [];
   const cruiserTierGroups: THREE.Group[] = [];
   const cruiserOverlordExtras: THREE.Group[] = [];
   const fortressTierGroups: THREE.Group[] = [];
   const fortressOverlordExtras: THREE.Group[] = [];
-  const fortressSpinRings: THREE.Mesh[] = [];
-  let fortressRadarGroup: THREE.Group;
+  const fortressSpinRings: THREE.Object3D[] = [];
+  const playerSaberMats: THREE.ShaderMaterial[] = [];
   let fortressProwRingOuter: THREE.Mesh;
   let fortressProwRingInner: THREE.Mesh;
 
@@ -3660,9 +4306,9 @@ export function initBlackHoleScene(
     const pTurretBarrelGeo = new THREE.CylinderGeometry(0.017, 0.022, 0.34, 8);
     pTurretBarrelGeo.rotateX(Math.PI * 0.5);
 
-    const pPlumeShaderGeo = new THREE.ConeGeometry(0.138, 1.18, 20, 14, true);
+    const pPlumeShaderGeo = new THREE.ConeGeometry(0.118, 1.62, 24, 16, true);
     pPlumeShaderGeo.rotateX(-Math.PI * 0.5);
-    pPlumeShaderGeo.translate(0, 0, -0.59);
+    pPlumeShaderGeo.translate(0, 0, -0.81);
     const pShockRingGeo = new THREE.PlaneGeometry(2.0, 2.0);
 
     geometries.push(
@@ -3714,14 +4360,27 @@ export function initBlackHoleScene(
       pShockRingGeo,
     );
 
-    const buildAutoTurretInto = (turretGroup: THREE.Group, ySign: number, scaleMult = 1.0) => {
-      const base = new THREE.Mesh(pTurretRingGeo, playerArmorMat);
+    const buildAutoTurretInto = (
+      turretGroup: THREE.Group,
+      ySign: number,
+      scaleMult = 1.0,
+      muzzleList?: THREE.Object3D[],
+      matOverride?: {
+        hullMat: THREE.Material;
+        armorMat: THREE.Material;
+        gunmetalMat: THREE.Material;
+      },
+    ) => {
+      const tHull = matOverride?.hullMat ?? playerHullMat;
+      const tArmor = matOverride?.armorMat ?? playerArmorMat;
+      const tGun = matOverride?.gunmetalMat ?? playerGunmetalMat;
+      const base = new THREE.Mesh(pTurretRingGeo, tArmor);
       turretGroup.add(base);
-      const dome = new THREE.Mesh(pTurretDomeGeo, playerHullMat);
+      const dome = new THREE.Mesh(pTurretDomeGeo, tHull);
       dome.position.y = ySign * 0.04;
       turretGroup.add(dome);
       for (const bx of [-0.042, 0.042]) {
-        const bar = new THREE.Mesh(pTurretBarrelGeo, playerGunmetalMat);
+        const bar = new THREE.Mesh(pTurretBarrelGeo, tGun);
         bar.position.set(bx, ySign * 0.055, 0.17);
         turretGroup.add(bar);
         const tip = new THREE.Mesh(pTurretRingGeo, playerTurretTipMat);
@@ -3729,94 +4388,93 @@ export function initBlackHoleScene(
         tip.rotation.x = Math.PI * 0.5;
         tip.position.set(bx, ySign * 0.055, 0.33);
         turretGroup.add(tip);
+        if (muzzleList) {
+          const muzzle = new THREE.Object3D();
+          muzzle.position.set(bx, ySign * 0.055, 0.34);
+          turretGroup.add(muzzle);
+          muzzleList.push(muzzle);
+        }
       }
       turretGroup.scale.setScalar(scaleMult);
     };
 
     // --- CRUISER TIER I (Lv 1–5 · Basic Class): Sleek Stealth-Capital Wedge + Stepped Bridge + Twin Reactors ---
-    const mainHull = new THREE.Mesh(pMainHullGeo, playerHullMat);
+    const mainHull = new THREE.Mesh(pMainHullGeo, cruiserHullMat);
     playerCruiserGroup.add(mainHull);
 
-    const keelSpine = new THREE.Mesh(pKeelSpineGeo, playerCarbonMat);
-    keelSpine.position.set(0, -0.14, -0.1);
-    playerCruiserGroup.add(keelSpine);
+    // Upgraded modern dreadnought superstructure, sponsons, buttresses, ventral keel, intake blades & thruster manifold
+    const cruiserBaseNav = buildModernCruiserBaseHull(
+      playerCruiserGroup,
+      {
+        hullMat: cruiserHullMat,
+        armorMat: cruiserArmorMat,
+        gunmetalMat: cruiserGunmetalMat,
+        carbonMat: cruiserCarbonMat,
+        cobaltMat: playerCobaltMat,
+        crimsonMat: playerCrimsonMat,
+        canopyMat: playerCanopyMat,
+        glowMat: playerGlowMat,
+      },
+      geometries,
+    );
+    cruiserBaseLedUpdater = cruiserBaseNav.updateLedAppearance;
+    materials.push(
+      cruiserBaseNav.navPortMat,
+      cruiserBaseNav.navStbdMat,
+      ...cruiserBaseNav.extraMaterials,
+    );
 
-    const keelFin = new THREE.Mesh(pKeelFinGeo, playerArmorMat);
-    keelFin.position.set(0, -0.32, -0.78);
-    playerCruiserGroup.add(keelFin);
-
-    for (let r = 0; r < 4; r++) {
-      const rib = new THREE.Mesh(pArmorRibGeo, playerArmorMat);
-      rib.position.set(0, 0.135, -0.72 + r * 0.44);
-      rib.scale.set(1.0 - r * 0.12, 1.0, 1.0);
-      playerCruiserGroup.add(rib);
-    }
+    const cruiserUpgradePalette = {
+      hullMat: cruiserHullMat,
+      silverMat: cruiserGunmetalMat,
+      graphiteMat: cruiserArmorMat,
+      carbonMat: cruiserCarbonMat,
+      glowMat: playerGlowMat,
+      cobaltMat: playerCobaltMat,
+      warmMat: playerWarmVentMat,
+      nozzleMat: playerThrusterNozzleMat,
+      plumeMat: playerPlumeShaderMat,
+      haloMat: playerPlumeHaloMat,
+      plumeGeo: pPlumeShaderGeo,
+      navPortMat: cruiserBaseNav.navPortMat,
+      navStbdMat: cruiserBaseNav.navStbdMat,
+    };
 
     const prowLens = new THREE.Mesh(pProwLensGeo, playerGlowMat);
     prowLens.position.set(0, 0.02, 1.62);
     playerCruiserGroup.add(prowLens);
 
-    const citadelBase = new THREE.Mesh(pCitadelBaseGeo, playerArmorMat);
-    citadelBase.position.set(0, 0.21, -0.44);
-    playerCruiserGroup.add(citadelBase);
-
-    const citadelMid = new THREE.Mesh(pCitadelMidGeo, playerGunmetalMat);
-    citadelMid.position.set(0, 0.34, -0.48);
-    playerCruiserGroup.add(citadelMid);
-
-    const citadelTop = new THREE.Mesh(pCitadelTopGeo, playerHullMat);
-    citadelTop.position.set(0, 0.45, -0.52);
-    playerCruiserGroup.add(citadelTop);
-
-    const bridgeWing = new THREE.Mesh(pCitadelBridgeWingGeo, playerHullMat);
-    bridgeWing.position.set(0, 0.47, -0.48);
-    playerCruiserGroup.add(bridgeWing);
-
     const visor = new THREE.Mesh(pVisorGeo, playerCanopyMat);
     visor.position.set(0, 0.45, -0.34);
     playerCruiserGroup.add(visor);
 
-    playerRadarDishGroup = new THREE.Group();
-    playerRadarDishGroup.position.set(0, 0.56, -0.48);
-    const rDish = new THREE.Mesh(pRadarDishGeo, playerHullMat);
-    rDish.rotation.x = 0.45;
-    const rCross = new THREE.Mesh(pRadarCrossGeo, playerCobaltMat);
-    rCross.position.y = 0.05;
-    playerRadarDishGroup.add(rDish, rCross);
-    playerCruiserGroup.add(playerRadarDishGroup);
+    // Rugged multi-layered mechanical wings matching Fighter Skin 2 assembled construction
+    buildDetailedCruiserWings(playerCruiserGroup, cruiserUpgradePalette, geometries);
 
-    const rightWing = new THREE.Mesh(pRightWingGeo, playerHullMat);
-    rightWing.position.set(0, 0.01, -0.08);
-    playerCruiserGroup.add(rightWing);
+    // Sleek canted swept vertical tail stabilizers (replacing rectangular box tail fins)
+    buildDetailedCruiserTailFins(playerCruiserGroup, cruiserUpgradePalette, geometries);
 
-    const leftWing = new THREE.Mesh(pLeftWingGeo, playerHullMat);
-    leftWing.position.set(0, 0.01, -0.08);
-    playerCruiserGroup.add(leftWing);
+    // Bright Fighter-matched silver alloy accents on paired upper blocks of Ship Model 1
+    buildCruiserUpperSilverAccents(playerCruiserGroup, cruiserUpgradePalette, geometries);
 
-    for (const sx of [-1, 1]) {
-      const sponson = new THREE.Mesh(pSponsonGeo, playerArmorMat);
-      sponson.position.set(sx * 0.58, -0.01, 0.14);
-      playerCruiserGroup.add(sponson);
+    // Multi-stage twin electromagnetic bow rail-cannons (keeping exact muzzle tip coordinates)
+    buildDetailedCruiserBowCannons(
+      playerCruiserGroup,
+      cruiserUpgradePalette,
+      geometries,
+      classicCruiserMuzzles,
+    );
 
-      const tailFin = new THREE.Mesh(pTailFinGeo, playerGunmetalMat);
-      tailFin.position.set(sx * 0.34, 0.28, -0.96);
-      tailFin.rotation.z = sx > 0 ? -0.34 : 0.34;
-      playerCruiserGroup.add(tailFin);
-
-      const barrel = new THREE.Mesh(pHeavyBarrelGeo, playerGunmetalMat);
-      barrel.position.set(sx * 0.44, -0.02, 1.02);
-      playerCruiserGroup.add(barrel);
-
-      const shroud = new THREE.Mesh(pBarrelShroudGeo, playerArmorMat);
-      shroud.position.set(sx * 0.44, -0.02, 0.84);
-      playerCruiserGroup.add(shroud);
-    }
-
-    buildAutoTurretInto(playerAutoTurretDorsal, 1);
+    const cruiserTurretMats = {
+      hullMat: cruiserHullMat,
+      armorMat: cruiserArmorMat,
+      gunmetalMat: cruiserGunmetalMat,
+    };
+    buildAutoTurretInto(playerAutoTurretDorsal, 1, 1.0, classicCruiserMuzzles, cruiserTurretMats);
     playerAutoTurretDorsal.position.set(0, 0.18, 0.24);
     playerCruiserGroup.add(playerAutoTurretDorsal);
 
-    buildAutoTurretInto(playerAutoTurretVentral, -1);
+    buildAutoTurretInto(playerAutoTurretVentral, -1, 1.0, classicCruiserMuzzles, cruiserTurretMats);
     playerAutoTurretVentral.position.set(0, -0.25, 0.22);
     playerCruiserGroup.add(playerAutoTurretVentral);
 
@@ -3842,32 +4500,16 @@ export function initBlackHoleScene(
       { x: -0.78, y: -0.02, z: -0.96, scale: 0.94 },
       { x: 0.78, y: -0.02, z: -0.96, scale: 0.94 },
     ];
-    for (const em of engineMounts) {
-      const bell = new THREE.Mesh(pEngineBellGeo, playerArmorMat);
-      bell.position.set(em.x, em.y, em.z);
-      bell.scale.setScalar(em.scale);
-      playerCruiserGroup.add(bell);
-
-      const coreGlow = new THREE.Mesh(pEngineBellGeo, playerThrusterNozzleMat);
-      coreGlow.position.set(em.x, em.y, em.z - 0.05);
-      coreGlow.scale.setScalar(em.scale * 0.56);
-      playerCruiserGroup.add(coreGlow);
-
-      const shaderPlume = new THREE.Mesh(pPlumeShaderGeo, playerPlumeShaderMat);
-      shaderPlume.position.set(em.x, em.y, em.z - 0.11);
-      shaderPlume.scale.setScalar(em.scale);
-      playerCruiserGroup.add(shaderPlume);
-      playerEnginePlumes.push(shaderPlume);
-
-      const haloPlume = new THREE.Mesh(pPlumeShaderGeo, playerPlumeHaloMat);
-      haloPlume.position.set(em.x, em.y, em.z - 0.11);
-      haloPlume.scale.set(em.scale * 1.24, em.scale * 1.24, em.scale * 1.12);
-      playerCruiserGroup.add(haloPlume);
-      playerEngineHalos.push(haloPlume);
-
-      playerEngineWeights.push(em.scale);
-      playerEngineNozzles.push(new THREE.Vector3(em.x, em.y, em.z - 0.14));
-    }
+    buildDetailedCruiserExhaustCluster(
+      playerCruiserGroup,
+      engineMounts,
+      cruiserUpgradePalette,
+      geometries,
+      playerEnginePlumes,
+      playerEngineHalos,
+      playerEngineWeights,
+      playerEngineNozzles,
+    );
 
     for (let sr = 0; sr < 4; sr++) {
       const ring = new THREE.Mesh(pShockRingGeo, playerShockRingMats[sr]);
@@ -3880,239 +4522,155 @@ export function initBlackHoleScene(
     // -------------------------------------------------------------------------
     // Cruiser 6-Generation Visual Evolution (Every 5 Levels: Lv 6, 11, 16, 21, 26 + 31+)
     // -------------------------------------------------------------------------
-    const cStageGeoHaloOuter = new THREE.TorusGeometry(0.95, 0.036, 10, 36);
-    const cStageGeoHaloInner = new THREE.TorusGeometry(1.38, 0.032, 10, 42);
+    const cStageGeoHaloOuter = new THREE.TorusGeometry(3.05, 0.032, 10, 56);
+    const cStageGeoHaloOuterAura = new THREE.TorusGeometry(3.05, 0.115, 10, 56);
+    const cStageGeoHaloInner = new THREE.TorusGeometry(3.52, 0.03, 10, 64);
+    const cStageGeoHaloInnerAura = new THREE.TorusGeometry(3.52, 0.11, 10, 64);
+    const playerSaberCyanCoreMat = createLightsaberRingCoreMaterial(0x38bdf8, 1.12);
+    const playerSaberCyanAuraMat = createLightsaberRingAuraMaterial(0x0ea5e9, 0.44);
+    const playerSaberBlueCoreMat = createLightsaberRingCoreMaterial(0x60a5fa, 1.12);
+    const playerSaberBlueAuraMat = createLightsaberRingAuraMaterial(0x3b82f6, 0.44);
+    const playerSaberVioletCoreMat = createLightsaberRingCoreMaterial(0xc084fc, 1.12);
+    const playerSaberVioletAuraMat = createLightsaberRingAuraMaterial(0x9333ea, 0.42);
+    playerSaberMats.push(
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+      playerSaberBlueCoreMat,
+      playerSaberBlueAuraMat,
+      playerSaberVioletCoreMat,
+      playerSaberVioletAuraMat,
+    );
+    materials.push(
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+      playerSaberBlueCoreMat,
+      playerSaberBlueAuraMat,
+      playerSaberVioletCoreMat,
+      playerSaberVioletAuraMat,
+    );
     const cStageGeoLongBlade = new THREE.BoxGeometry(0.14, 0.14, 1.95);
     const cStageGeoWingExt = new THREE.BoxGeometry(1.15, 0.055, 0.58);
     const cStageGeoCrown = new THREE.ConeGeometry(0.14, 0.72, 5);
     cStageGeoCrown.rotateX(Math.PI * 0.5);
-    geometries.push(cStageGeoHaloOuter, cStageGeoHaloInner, cStageGeoLongBlade, cStageGeoWingExt, cStageGeoCrown);
+    geometries.push(
+      cStageGeoHaloOuter,
+      cStageGeoHaloOuterAura,
+      cStageGeoHaloInner,
+      cStageGeoHaloInnerAura,
+      cStageGeoLongBlade,
+      cStageGeoWingExt,
+      cStageGeoCrown,
+    );
 
-    // Tier II (Lv 6–10 · ADVANCED CLASS): Expanded armor plating, canards, prow mandibles, blue conduits, sensor masts
+    const cTierBuilder = createCruiserTierDetailBuilder(
+      {
+        hullMat: cruiserHullMat,
+        armorMat: cruiserArmorMat,
+        gunmetalMat: cruiserGunmetalMat,
+        carbonMat: cruiserCarbonMat,
+        cobaltMat: playerCobaltMat,
+        crimsonMat: playerCrimsonMat,
+        glowMat: playerGlowMat,
+        warmVentMat: playerWarmVentMat,
+        nozzleMat: playerThrusterNozzleMat,
+        engineBellGeo: pEngineBellGeo,
+        plumeMat: playerPlumeShaderMat,
+        haloMat: playerPlumeHaloMat,
+        plumeGeo: pPlumeShaderGeo,
+      },
+      isSoftwareGl,
+    );
+    geometries.push(...cTierBuilder.geometries);
+    materials.push(...cTierBuilder.materials);
+    cruiserTierDetailDisposer = cTierBuilder.disposeTextures;
+
+    // Tier II (Lv 6–10 · ADVANCED CLASS): Seamless bow cheek mandibles, contoured wing root armor & bridge masts
     const cTier2 = new THREE.Group();
     cTier2.visible = false;
-    cTier2.add((() => { const m = new THREE.Mesh(pCanardGeo, playerArmorMat); m.position.set(0, 0.03, 0.52); return m; })());
-    cTier2.add((() => { const m = new THREE.Mesh(pTrenchGlowGeo, playerGlowMat); m.position.set(0, 0.165, 0.25); return m; })());
-    for (const sx of [-0.22, 0.22]) {
-      const mandible = new THREE.Mesh(pMandibleGeo, playerArmorMat);
-      mandible.position.set(sx, 0.01, 1.18);
-      mandible.rotation.y = sx > 0 ? -0.09 : 0.09;
-      cTier2.add(mandible);
-      const mTip = new THREE.Mesh(pMandibleTipGeo, playerHullMat);
-      mTip.position.set(sx * 0.88, 0.01, 1.94);
-      cTier2.add(mTip);
-    }
-    for (let c = 0; c < 3; c++) {
-      const coil = new THREE.Mesh(pProwEmitterRingGeo, c === 1 ? playerCobaltMat : playerGlowMat);
-      coil.position.set(0, 0.02, 1.48 + c * 0.16);
-      coil.scale.setScalar(1.0 - c * 0.14);
-      cTier2.add(coil);
-    }
-    for (const mx of [-0.08, 0.08]) {
-      const mast = new THREE.Mesh(pMastGeo, playerHullMat);
-      mast.position.set(mx, 0.62, -0.58);
-      cTier2.add(mast);
-    }
-    for (const sx of [-1, 1]) {
-      const wingRootArmor = new THREE.Mesh(pWingArmorPlateGeo, playerCobaltMat);
-      wingRootArmor.position.set(sx * 0.94, 0.042, -0.34);
-      wingRootArmor.rotation.y = sx > 0 ? -0.44 : 0.44;
-      cTier2.add(wingRootArmor);
-      const wingConduit = new THREE.Mesh(pWingConduitGeo, playerGlowMat);
-      wingConduit.position.set(sx * 1.16, 0.044, -0.42);
-      wingConduit.rotation.y = sx > 0 ? -0.42 : 0.42;
-      cTier2.add(wingConduit);
-    }
+    cTierBuilder.buildTier2(cTier2);
     playerCruiserGroup.add(cTier2);
     cruiserTierGroups.push(cTier2);
 
-    // Tier III (Lv 11–15 · ELITE CLASS): Multi-tier titanium armor, swept outer wingtips, nacelles, VLS pods & radiator vents
+    // Tier III (Lv 11–15 · ELITE CLASS): Seamless outer wing cuffs, under-wing pylon nacelles, flush flaps, VLS & radiators
     const cTier3 = new THREE.Group();
     cTier3.visible = false;
-    for (const sx of [-1, 1]) {
-      const leadingStrake = new THREE.Mesh(pWingStrakeGeo, playerGunmetalMat);
-      leadingStrake.position.set(sx * 1.18, 0.032, -0.22);
-      leadingStrake.rotation.y = sx > 0 ? -0.54 : 0.54;
-      cTier3.add(leadingStrake);
-
-      for (let fl = 0; fl < 3; fl++) {
-        const flap = new THREE.Mesh(pWingFlapGeo, fl === 1 ? playerCobaltMat : playerArmorMat);
-        flap.position.set(sx * (0.68 + fl * 0.34), 0.002, -0.92 + fl * 0.03);
-        flap.rotation.y = sx > 0 ? 0.14 : -0.14;
-        flap.rotation.x = 0.08;
-        cTier3.add(flap);
-      }
-      const nacelle = new THREE.Mesh(pNacellePodGeo, playerGunmetalMat);
-      nacelle.position.set(sx * 0.78, -0.02, -0.44);
-      cTier3.add(nacelle);
-      const underWingPod = new THREE.Mesh(pWingPodGeo, playerCarbonMat);
-      underWingPod.position.set(sx * 1.24, -0.06, -0.48);
-      cTier3.add(underWingPod);
-      const hangar = new THREE.Mesh(pHangarBayGeo, playerArmorMat);
-      hangar.position.set(sx * 0.72, -0.01, -0.18);
-      cTier3.add(hangar);
-      const hangarStrip = new THREE.Mesh(pTrenchGlowGeo, playerGlowMat);
-      hangarStrip.position.set(sx * 0.8, -0.01, -0.18);
-      hangarStrip.scale.set(0.35, 0.5, 0.28);
-      cTier3.add(hangarStrip);
-      const wingBlade = new THREE.Mesh(pWingBladeGeo, playerCobaltMat);
-      wingBlade.position.set(sx * 1.84, 0.16, -0.62);
-      wingBlade.rotation.z = sx > 0 ? -0.32 : 0.32;
-      cTier3.add(wingBlade);
-      const lowerBlade = new THREE.Mesh(pWingLowerFinGeo, playerArmorMat);
-      lowerBlade.position.set(sx * 1.82, -0.11, -0.66);
-      lowerBlade.rotation.z = sx > 0 ? 0.38 : -0.38;
-      cTier3.add(lowerBlade);
-      const radCore = new THREE.Mesh(pRadiatorLouvreGeo, playerWarmVentMat);
-      radCore.position.set(sx * 0.48, 0.09, -0.74);
-      radCore.scale.set(0.7, 0.65, 0.9);
-      cTier3.add(radCore);
-      for (let li = 0; li < 3; li++) {
-        const louvre = new THREE.Mesh(pRadiatorLouvreGeo, playerArmorMat);
-        louvre.position.set(sx * (0.46 + li * 0.032), 0.1 + li * 0.01, -0.74);
-        louvre.scale.set(0.55, 0.95, 1.0);
-        cTier3.add(louvre);
-      }
-      const vlsPod = new THREE.Mesh(pVlsPodGeo, playerGunmetalMat);
-      vlsPod.position.set(sx * 0.56, 0.11, 0.26);
-      cTier3.add(vlsPod);
-      for (let vc = 0; vc < 3; vc++) {
-        const cell = new THREE.Mesh(pVlsCellGeo, playerCrimsonMat);
-        cell.position.set(sx * 0.56, 0.13, 0.11 + vc * 0.15);
-        cTier3.add(cell);
-      }
-    }
+    cTierBuilder.buildTier3(cTier3);
     playerCruiserGroup.add(cTier3);
     cruiserTierGroups.push(cTier3);
 
-    // Tier IV (Lv 16–20 · LEGENDARY CLASS): Heavy twin forward rail-blades, broadside batteries, rotating energy halo
+    // Tier IV (Lv 16–20 · LEGENDARY CLASS): Seamless outer wing extensions, collared rail-blades, tip probes & energy halo
     const cTier4 = new THREE.Group();
     cTier4.visible = false;
-    for (const sx of [-1, 1]) {
-      const blade = new THREE.Mesh(cStageGeoLongBlade, playerCobaltMat);
-      blade.position.set(sx * 0.38, 0.03, 1.45);
-      cTier4.add(blade);
-      const tip = new THREE.Mesh(pMandibleTipGeo, playerGlowMat);
-      tip.position.set(sx * 0.38, 0.03, 2.55);
-      tip.scale.set(0.9, 0.9, 1.15);
-      cTier4.add(tip);
-      const ext = new THREE.Mesh(cStageGeoWingExt, playerHullMat);
-      ext.position.set(sx * 2.15, 0.02, -0.78);
-      ext.rotation.y = sx > 0 ? -0.38 : 0.38;
-      cTier4.add(ext);
-      const outerBarrel = new THREE.Mesh(pHeavyBarrelGeo, playerHullMat);
-      outerBarrel.position.set(sx * 0.78, -0.02, 0.68);
-      outerBarrel.scale.setScalar(0.88);
-      cTier4.add(outerBarrel);
-      const collar = new THREE.Mesh(pMuzzleCollarGeo, playerGlowMat);
-      collar.position.set(sx * 0.44, -0.02, 1.5);
-      collar.scale.setScalar(0.84);
-      cTier4.add(collar);
-      const tipPin = new THREE.Mesh(pHeavyBarrelGeo, playerGunmetalMat);
-      tipPin.position.set(sx * 2.58, 0.02, -0.58);
-      tipPin.scale.setScalar(0.75);
-      cTier4.add(tipPin);
-    }
-    const cHalo1 = new THREE.Mesh(cStageGeoHaloOuter, playerGlowMat);
-    cHalo1.position.set(0, 0.08, -0.82);
+    cTierBuilder.buildTier4(cTier4);
+    const cHalo1 = buildLightsaberRingGroup(
+      cStageGeoHaloOuter,
+      cStageGeoHaloOuterAura,
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+    );
+    cHalo1.position.set(0, 0, -1.5);
+    cHalo1.scale.setScalar(0.29);
     cTier4.add(cHalo1);
     cruiserSpinRings.push(cHalo1);
     playerCruiserGroup.add(cTier4);
     cruiserTierGroups.push(cTier4);
 
-    // Tier V (Lv 21–25 · TITAN CLASS): Heavy outer multi-core plasma nacelles, broadside turrets, thick armored dorsal spines
+    // Tier V (Lv 21–25 · TITAN CLASS): Flanking thruster sponsons, barbette turret pads, dorsal spine fairing & fins
     const cTier5 = new THREE.Group();
     cTier5.visible = false;
-    for (const sx of [-1, 1]) {
-      const nac = new THREE.Mesh(pNacellePodGeo, playerCobaltMat);
-      nac.position.set(sx * 1.38, 0.06, -0.55);
-      nac.scale.set(1.22, 1.22, 1.35);
-      cTier5.add(nac);
-      const glow = new THREE.Mesh(pTrenchGlowGeo, playerGlowMat);
-      glow.position.set(sx * 1.38, 0.14, -0.55);
-      glow.scale.set(0.6, 1.0, 0.48);
-      cTier5.add(glow);
-      for (const cz of [0.15, -0.35]) {
-        const broadTurret = new THREE.Group();
-        buildAutoTurretInto(broadTurret, 1, 0.88);
-        broadTurret.position.set(sx * 0.92, 0.11, cz);
-        cTier5.add(broadTurret);
-      }
-      const fin = new THREE.Mesh(pWingBladeGeo, playerHullMat);
-      fin.position.set(sx * 2.55, 0.2, -0.95);
-      fin.rotation.z = sx > 0 ? -0.45 : 0.45;
-      cTier5.add(fin);
-      const ridge = new THREE.Mesh(pWingStrakeGeo, playerArmorMat);
-      ridge.position.set(sx * 0.34, 0.25, -0.15);
-      ridge.rotation.y = Math.PI * 0.5;
-      cTier5.add(ridge);
-    }
+    cTierBuilder.buildTier5(cTier5, (grp, ySign, sc) =>
+      buildAutoTurretInto(grp, ySign, sc, undefined, cruiserTurretMats),
+    );
     playerCruiserGroup.add(cTier5);
     cruiserTierGroups.push(cTier5);
 
-    // Tier VI (Lv 26–30+ · COSMIC OVERLORD CLASS): X-Wing Hyper-Stabilizers, Dual Concentric Rings, Prow Lance & Sovereign Bells
+    // Tier VI (Lv 26–30+ · COSMIC OVERLORD CLASS): Seated crown arch, integrated prow lance, dihedral fins & dual halos
     const cTier6 = new THREE.Group();
     cTier6.visible = false;
-    const outerRing = new THREE.Mesh(cStageGeoHaloInner, playerCobaltMat);
-    outerRing.position.set(0, 0.08, -0.64);
+    const outerRing = buildLightsaberRingGroup(
+      cStageGeoHaloInner,
+      cStageGeoHaloInnerAura,
+      playerSaberBlueCoreMat,
+      playerSaberBlueAuraMat,
+    );
+    outerRing.position.set(0, 0, -1.69);
+    outerRing.scale.setScalar(0.245);
     cTier6.add(outerRing);
     cruiserSpinRings.push(outerRing);
-    const crown = new THREE.Mesh(cStageGeoCrown, playerHullMat);
-    crown.position.set(0, 0.68, -0.34);
-    cTier6.add(crown);
-    const prowSpear = new THREE.Mesh(cStageGeoCrown, playerGlowMat);
-    prowSpear.position.set(0, 0.04, 2.38);
-    prowSpear.scale.set(1.25, 1.25, 2.1);
-    cTier6.add(prowSpear);
-    for (const sx of [-1, 1]) {
-      for (const sy of [-1, 1]) {
-        const strut = new THREE.Mesh(cStageGeoWingExt, sy > 0 ? playerCobaltMat : playerArmorMat);
-        strut.position.set(sx * 1.55, sy * 0.46, -0.62);
-        strut.rotation.z = sx * sy * 0.36;
-        strut.rotation.y = sx > 0 ? -0.32 : 0.32;
-        cTier6.add(strut);
-      }
-      const bell = new THREE.Mesh(pEngineBellGeo, playerGunmetalMat);
-      bell.position.set(sx * 1.38, 0.06, -1.24);
-      bell.scale.setScalar(1.18);
-      cTier6.add(bell);
-      const bellCore = new THREE.Mesh(pEngineBellGeo, playerThrusterNozzleMat);
-      bellCore.position.set(sx * 1.38, 0.06, -1.29);
-      bellCore.scale.setScalar(0.68);
-      cTier6.add(bellCore);
-      const crownFin = new THREE.Mesh(pTailFinGeo, playerHullMat);
-      crownFin.position.set(sx * 0.72, 0.42, -0.96);
-      crownFin.rotation.z = sx > 0 ? -0.4 : 0.4;
-      crownFin.scale.setScalar(1.22);
-      cTier6.add(crownFin);
-    }
+    cTierBuilder.buildTier6(cTier6, cruiserTier6Thrusters);
     playerCruiserGroup.add(cTier6);
     cruiserTierGroups.push(cTier6);
 
-    // Overlord MK.2+ (Lv 31–35) & MK.3+ (Lv 36+) sub-tier geometric evolutions
+    // Overlord MK.2+ (Lv 31–35) & MK.3+ (Lv 36+) seamless sub-tier geometric evolutions
     const cOver1 = new THREE.Group();
     cOver1.visible = false;
-    for (const sx of [-1, 1]) {
-      const pylon = new THREE.Mesh(pWingBladeGeo, playerGlowMat);
-      pylon.position.set(sx * 1.95, 0.38, -0.25);
-      pylon.rotation.z = sx > 0 ? -0.5 : 0.5;
-      cOver1.add(pylon);
-      const fwdLance = new THREE.Mesh(pHeavyBarrelGeo, playerGlowMat);
-      fwdLance.position.set(sx * 1.15, 0.14, 0.88);
-      fwdLance.scale.set(0.95, 0.95, 1.35);
-      cOver1.add(fwdLance);
-    }
+    cTierBuilder.buildOverlord1(cOver1);
     playerCruiserGroup.add(cOver1);
     cruiserOverlordExtras.push(cOver1);
 
     const cOver2 = new THREE.Group();
     cOver2.visible = false;
-    for (const sx of [-1, 1]) {
-      const tipPod = new THREE.Mesh(pNacellePodGeo, playerGlowMat);
-      tipPod.position.set(sx * 2.68, 0.02, -0.78);
-      tipPod.scale.set(0.9, 0.9, 1.25);
-      cOver2.add(tipPod);
-    }
+    const cHalo3 = buildLightsaberRingGroup(
+      cStageGeoHaloInner,
+      cStageGeoHaloInnerAura,
+      playerSaberVioletCoreMat,
+      playerSaberVioletAuraMat,
+    );
+    cHalo3.position.set(0, 0, -1.86);
+    cHalo3.scale.setScalar(0.195);
+    cOver2.add(cHalo3);
+    cruiserSpinRings.push(cHalo3);
+    const cHalo4 = buildLightsaberRingGroup(
+      cStageGeoHaloInner,
+      cStageGeoHaloInnerAura,
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+    );
+    cHalo4.position.set(0, 0, -2.01);
+    cHalo4.scale.setScalar(0.148);
+    cOver2.add(cHalo4);
+    cruiserSpinRings.push(cHalo4);
+    cTierBuilder.buildOverlord2(cOver2);
     playerCruiserGroup.add(cOver2);
     cruiserOverlordExtras.push(cOver2);
     playerCruiserGroup.scale.setScalar(CRUISER_MODEL_SCALE);
@@ -4121,7 +4679,7 @@ export function initBlackHoleScene(
     // SHIP MODEL 2: Colossal Multi-Crew Flying Space Fortress Citadel (Reference Image 2)
     // =========================================================================
     const fHullShape = new THREE.Shape();
-    fHullShape.moveTo(0, 4.35);
+    fHullShape.moveTo(0.28, 3.82);
     fHullShape.lineTo(0.46, 2.85);
     fHullShape.lineTo(0.94, 1.35);
     fHullShape.lineTo(1.26, 0.15);
@@ -4133,6 +4691,7 @@ export function initBlackHoleScene(
     fHullShape.lineTo(-1.26, 0.15);
     fHullShape.lineTo(-0.94, 1.35);
     fHullShape.lineTo(-0.46, 2.85);
+    fHullShape.lineTo(-0.28, 3.82);
     fHullShape.closePath();
 
     const fMainHullGeo = new THREE.ExtrudeGeometry(fHullShape, {
@@ -4169,12 +4728,17 @@ export function initBlackHoleScene(
     fPlumeFortressGeo.rotateX(-Math.PI * 0.5);
     fPlumeFortressGeo.translate(0, 0, -0.81);
 
-    // Signature Front Circular Plasma Reactor Aperture (Reference Image 2)
-    const fProwApertureRingGeo = new THREE.TorusGeometry(0.56, 0.09, 12, 32);
-    const fProwApertureInnerGeo = new THREE.TorusGeometry(0.38, 0.045, 10, 28);
-    const fProwApertureCoreGeo = new THREE.SphereGeometry(0.3, 16, 14);
-    const fProwApertureCowlGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.42, 16, 1, true);
+    // Signature Front Circular Plasma Reactor Aperture (Exposed glowing sphere framed by a sleek recessed muzzle collar)
+    const fProwApertureRingGeo = new THREE.TorusGeometry(0.32, 0.038, 12, 32);
+    const fProwApertureInnerGeo = new THREE.TorusGeometry(0.25, 0.022, 10, 28);
+    const fProwApertureCoreGeo = new THREE.SphereGeometry(0.21, 20, 16);
+    const fProwApertureCowlGeo = new THREE.CylinderGeometry(0.35, 0.42, 0.56, 16, 1, true);
     fProwApertureCowlGeo.rotateX(Math.PI * 0.5);
+    const fProwInnerBoreGeo = new THREE.CylinderGeometry(0.25, 0.29, 0.48, 16, 1, true);
+    fProwInnerBoreGeo.rotateX(Math.PI * 0.5);
+    const fProwClampRibGeo = new THREE.BoxGeometry(0.075, 0.12, 0.56);
+    const fProwCheekFairingGeo = new THREE.BoxGeometry(0.14, 0.22, 0.94);
+    const fProwConduitStripGeo = new THREE.BoxGeometry(0.055, 0.045, 0.92);
 
     geometries.push(
       fMainHullGeo,
@@ -4201,67 +4765,83 @@ export function initBlackHoleScene(
       fProwApertureInnerGeo,
       fProwApertureCoreGeo,
       fProwApertureCowlGeo,
+      fProwInnerBoreGeo,
+      fProwClampRibGeo,
+      fProwCheekFairingGeo,
+      fProwConduitStripGeo,
     );
 
     // --- FORTRESS TIER I (Lv 1–5 · Basic Class): Armored Citadel Wedge + Front Circular Core + Command Tower ---
     const fMainHull = new THREE.Mesh(fMainHullGeo, playerHullMat);
     playerFortressGroup.add(fMainHull);
 
-    const fLowerDeck = new THREE.Mesh(fLowerDeckGeo, playerCarbonMat);
-    fLowerDeck.position.set(0, -0.34, -0.25);
-    playerFortressGroup.add(fLowerDeck);
+    const upgradedFortressNav = buildModernFortressBaseHull(
+      playerFortressGroup,
+      {
+        hullMat: playerHullMat,
+        armorMat: playerArmorMat,
+        gunmetalMat: playerGunmetalMat,
+        carbonMat: playerCarbonMat,
+        cobaltMat: fortressCobaltMat,
+        crimsonMat: playerCrimsonMat,
+        canopyMat: playerCanopyMat,
+        glowMat: playerFortressGlowMat,
+        windowMat: playerWindowMat,
+      },
+      geometries,
+    );
+    fortressBaseLedUpdater = upgradedFortressNav.updateLedAppearance;
+    materials.push(
+      upgradedFortressNav.navPortMat,
+      upgradedFortressNav.navStbdMat,
+      ...upgradedFortressNav.extraMaterials,
+    );
 
-    const fKeel = new THREE.Mesh(fKeelSpineGeo, playerArmorMat);
-    fKeel.position.set(0, -0.48, 0.55);
-    playerFortressGroup.add(fKeel);
-
-    // Front Circular Glowing Plasma Reactor Core (Iconic Image 2 Focal Point)
+    // Front Circular Glowing Plasma Reactor Core (Clearly exposed ahead of the recessed bow socket)
     const prowCowl = new THREE.Mesh(fProwApertureCowlGeo, playerArmorMat);
-    prowCowl.position.set(0, 0.02, 4.18);
+    prowCowl.position.set(0, 0.02, 3.80);
     playerFortressGroup.add(prowCowl);
 
+    const prowInnerBore = new THREE.Mesh(fProwInnerBoreGeo, playerCarbonMat);
+    prowInnerBore.position.set(0, 0.02, 3.80);
+    playerFortressGroup.add(prowInnerBore);
+
     fortressProwRingOuter = new THREE.Mesh(fProwApertureRingGeo, playerGunmetalMat);
-    fortressProwRingOuter.position.set(0, 0.02, 4.38);
+    fortressProwRingOuter.position.set(0, 0.02, 4.06);
     playerFortressGroup.add(fortressProwRingOuter);
 
-    fortressProwRingInner = new THREE.Mesh(fProwApertureInnerGeo, playerGlowMat);
-    fortressProwRingInner.position.set(0, 0.02, 4.41);
+    fortressProwRingInner = new THREE.Mesh(fProwApertureInnerGeo, playerFortressGlowMat);
+    fortressProwRingInner.position.set(0, 0.02, 4.11);
     playerFortressGroup.add(fortressProwRingInner);
 
     const prowApertureCore = new THREE.Mesh(fProwApertureCoreGeo, playerThrusterNozzleMat);
-    prowApertureCore.position.set(0, 0.02, 4.36);
+    prowApertureCore.position.set(0, 0.02, 4.16);
     playerFortressGroup.add(prowApertureCore);
 
-    for (const sx of [-1, 1]) {
-      const bastion = new THREE.Mesh(fBastionGeo, playerGunmetalMat);
-      bastion.position.set(sx * 1.62, 0.02, -0.58);
-      playerFortressGroup.add(bastion);
-
-      const hangarFrame = new THREE.Mesh(fHangarFrameGeo, playerArmorMat);
-      hangarFrame.position.set(sx * 1.94, 0.02, -0.45);
-      playerFortressGroup.add(hangarFrame);
-
-      const hangarBeacon = new THREE.Mesh(pTrenchGlowGeo, playerGlowMat);
-      hangarBeacon.position.set(sx * 1.98, 0.02, -0.45);
-      hangarBeacon.scale.set(0.5, 1.4, 0.68);
-      playerFortressGroup.add(hangarBeacon);
+    // 4 radial armor clamp ribs tying the muzzle collar directly back into the hull nose
+    for (let rb = 0; rb < 4; rb++) {
+      const rAng = (rb * Math.PI) / 2;
+      const rib = new THREE.Mesh(fProwClampRibGeo, playerGunmetalMat);
+      rib.position.set(Math.cos(rAng) * 0.35, 0.02 + Math.sin(rAng) * 0.35, 3.76);
+      rib.rotation.z = rAng + Math.PI * 0.5;
+      playerFortressGroup.add(rib);
     }
 
-    const cit1 = new THREE.Mesh(fCitadel1Geo, playerArmorMat);
-    cit1.position.set(0, 0.46, -0.82);
-    playerFortressGroup.add(cit1);
-
-    const cit2 = new THREE.Mesh(fCitadel2Geo, playerGunmetalMat);
-    cit2.position.set(0, 0.74, -0.92);
-    playerFortressGroup.add(cit2);
-
-    const cit3 = new THREE.Mesh(fCitadel3Geo, playerHullMat);
-    cit3.position.set(0, 0.98, -1.02);
-    playerFortressGroup.add(cit3);
-
-    const cit4 = new THREE.Mesh(fCitadel4Geo, playerCobaltMat);
-    cit4.position.set(0, 1.18, -1.08);
-    playerFortressGroup.add(cit4);
+    // Sleek flanking cheek fairings & glowing conduits linking the collar into the main bow slopes
+    for (const sx of [-1, 1]) {
+      const cheek = new THREE.Mesh(fProwCheekFairingGeo, playerHullMat);
+      cheek.position.set(sx * 0.42, 0.02, 3.52);
+      cheek.rotation.y = sx * -0.18;
+      playerFortressGroup.add(cheek);
+      const conduit = new THREE.Mesh(fProwConduitStripGeo, playerFortressGlowMat);
+      conduit.position.set(sx * 0.28, 0.2, 3.44);
+      conduit.rotation.y = sx * -0.12;
+      playerFortressGroup.add(conduit);
+    }
+    const dorsalTie = new THREE.Mesh(fProwConduitStripGeo, playerFortressGlowMat);
+    dorsalTie.position.set(0, 0.33, 3.62);
+    dorsalTie.scale.set(1.15, 0.85, 0.72);
+    playerFortressGroup.add(dorsalTie);
 
     const fVisorUpper = new THREE.Mesh(fBridgeVisorGeo, playerCanopyMat);
     fVisorUpper.position.set(0, 1.02, -0.44);
@@ -4272,24 +4852,13 @@ export function initBlackHoleScene(
     fVisorLower.scale.set(1.22, 0.95, 1.0);
     playerFortressGroup.add(fVisorLower);
 
-    fortressRadarGroup = new THREE.Group();
-    fortressRadarGroup.position.set(0, 1.42, -1.12);
-    const fDish = new THREE.Mesh(pRadarDishGeo, playerHullMat);
-    fDish.scale.setScalar(1.8);
-    fDish.rotation.x = 0.42;
-    const fCross = new THREE.Mesh(pRadarCrossGeo, playerCobaltMat);
-    fCross.scale.set(2.1, 1.6, 1.6);
-    fCross.position.y = 0.08;
-    fortressRadarGroup.add(fDish, fCross);
-    playerFortressGroup.add(fortressRadarGroup);
-
     // Shield Projector Domes + Rotating Containment Rings
     for (const sx of [-0.42, 0.42]) {
       const dome = new THREE.Mesh(fShieldDomeGeo, playerCanopyMat);
       dome.position.set(sx, 0.62, -1.45);
       playerFortressGroup.add(dome);
 
-      const sRing = new THREE.Mesh(fShieldRingGeo, playerGlowMat);
+      const sRing = new THREE.Mesh(fShieldRingGeo, playerFortressGlowMat);
       sRing.position.set(sx, 0.66, -1.45);
       sRing.rotation.x = Math.PI * 0.5;
       playerFortressGroup.add(sRing);
@@ -4341,50 +4910,61 @@ export function initBlackHoleScene(
     ];
     for (const ts of turretSpecs) {
       const tg = new THREE.Group();
-      buildAutoTurretInto(tg, ts.ySign, ts.scale);
+      buildAutoTurretInto(tg, ts.ySign, ts.scale, classicFortressMuzzles);
       tg.position.set(ts.x, ts.y, ts.z);
       playerFortressGroup.add(tg);
       fortressTurrets.push({ group: tg, mountLocal: new THREE.Vector3(ts.x, ts.y, ts.z) });
     }
 
-    // 10 Colossal Fortress Engine Cowlings + Shader Exhaust Plumes
-    const fortressMounts: Array<{ x: number; y: number; z: number; scale: number }> = [
-      { x: -0.45, y: 0.08, z: -2.72, scale: 1.55 },
-      { x: 0.45, y: 0.08, z: -2.72, scale: 1.55 },
-      { x: -0.35, y: -0.2, z: -2.66, scale: 1.15 },
-      { x: 0.35, y: -0.2, z: -2.66, scale: 1.15 },
-      { x: -0.96, y: 0.02, z: -2.42, scale: 1.1 },
-      { x: 0.96, y: 0.02, z: -2.42, scale: 1.1 },
-      { x: -1.62, y: 0.02, z: -2.35, scale: 1.28 },
-      { x: 1.62, y: 0.02, z: -2.35, scale: 1.28 },
-      { x: -2.25, y: -0.02, z: -1.78, scale: 0.95 },
-      { x: 2.25, y: -0.02, z: -1.78, scale: 0.95 },
+    // 10 Detailed Articulated Fortress Engine Nacelles + Thrust-Vectoring Petal Nozzles
+    const fEngineKit = createFortressEngineDetailKit(
+      {
+        hullMat: playerHullMat,
+        armorMat: playerArmorMat,
+        gunmetalMat: playerGunmetalMat,
+        carbonMat: playerCarbonMat,
+        cobaltMat: fortressCobaltMat,
+        glowMat: playerFortressGlowMat,
+        nozzleCoreMat: playerThrusterNozzleMat,
+      },
+      geometries,
+    );
+    const fortressMounts: Array<{
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      housingDepth: number;
+      bridgeInwardToX?: number;
+    }> = [
+      { x: -0.5, y: 0.08, z: -2.6, scale: 1.48, housingDepth: 0.65 },
+      { x: 0.5, y: 0.08, z: -2.6, scale: 1.48, housingDepth: 0.65 },
+      { x: -0.42, y: -0.25, z: -2.56, scale: 1.06, housingDepth: 0.6 },
+      { x: 0.42, y: -0.25, z: -2.56, scale: 1.06, housingDepth: 0.6 },
+      { x: -1.06, y: 0.02, z: -2.54, scale: 1.08, housingDepth: 0.62 },
+      { x: 1.06, y: 0.02, z: -2.54, scale: 1.08, housingDepth: 0.62 },
+      { x: -1.66, y: 0.02, z: -2.48, scale: 1.22, housingDepth: 0.68 },
+      { x: 1.66, y: 0.02, z: -2.48, scale: 1.22, housingDepth: 0.68 },
+      { x: -2.18, y: -0.06, z: -2.32, scale: 0.88, housingDepth: 0.72, bridgeInwardToX: -1.82 },
+      { x: 2.18, y: -0.06, z: -2.32, scale: 0.88, housingDepth: 0.72, bridgeInwardToX: 1.82 },
     ];
     for (const fm of fortressMounts) {
-      const bell = new THREE.Mesh(pEngineBellGeo, playerArmorMat);
-      bell.position.set(fm.x, fm.y, fm.z);
-      bell.scale.setScalar(fm.scale * 1.15);
-      playerFortressGroup.add(bell);
-
-      const coreGlow = new THREE.Mesh(pEngineBellGeo, playerThrusterNozzleMat);
-      coreGlow.position.set(fm.x, fm.y, fm.z - 0.06);
-      coreGlow.scale.setScalar(fm.scale * 0.62);
-      playerFortressGroup.add(coreGlow);
+      const unit = fEngineKit.buildThrusterUnit(playerFortressGroup, fm);
 
       const fPlume = new THREE.Mesh(fPlumeFortressGeo, playerPlumeShaderMat);
-      fPlume.position.set(fm.x, fm.y, fm.z - 0.14);
+      fPlume.position.copy(unit.exitPosition);
       fPlume.scale.setScalar(fm.scale);
       playerFortressGroup.add(fPlume);
       fortressEnginePlumes.push(fPlume);
 
       const fHalo = new THREE.Mesh(fPlumeFortressGeo, playerPlumeHaloMat);
-      fHalo.position.set(fm.x, fm.y, fm.z - 0.14);
+      fHalo.position.copy(unit.exitPosition);
       fHalo.scale.set(fm.scale * 1.24, fm.scale * 1.24, fm.scale * 1.12);
       playerFortressGroup.add(fHalo);
       fortressEngineHalos.push(fHalo);
 
       fortressEngineWeights.push(fm.scale);
-      fortressEngineNozzles.push(new THREE.Vector3(fm.x, fm.y, fm.z - 0.18));
+      fortressEngineNozzles.push(unit.exitPosition.clone());
     }
 
     // -------------------------------------------------------------------------
@@ -4394,8 +4974,12 @@ export function initBlackHoleScene(
     const fFormSpireGeo = new THREE.BoxGeometry(0.42, 1.35, 0.62);
     const fFormProwArmorGeo = new THREE.BoxGeometry(0.42, 0.36, 3.8);
     const fFormConduitGeo = new THREE.BoxGeometry(0.14, 0.14, 4.6);
-    const fFormArkRingGeo1 = new THREE.TorusGeometry(3.25, 0.085, 12, 48);
-    const fFormArkRingGeo2 = new THREE.TorusGeometry(3.85, 0.072, 12, 56);
+    const fFormArkRingGeo1 = new THREE.TorusGeometry(6.25, 0.068, 12, 64);
+    const fFormArkRingAuraGeo1 = new THREE.TorusGeometry(6.25, 0.24, 12, 64);
+    const fFormArkRingGeo2 = new THREE.TorusGeometry(6.95, 0.062, 12, 68);
+    const fFormArkRingAuraGeo2 = new THREE.TorusGeometry(6.95, 0.22, 12, 68);
+    const fFormArkRingGeo3 = new THREE.TorusGeometry(7.65, 0.058, 12, 72);
+    const fFormArkRingAuraGeo3 = new THREE.TorusGeometry(7.65, 0.21, 12, 72);
     const fFormCrownSpearGeo = new THREE.ConeGeometry(0.32, 2.35, 6);
     fFormCrownSpearGeo.rotateX(Math.PI * 0.5);
     const fCitySpireNeedleGeo = new THREE.ConeGeometry(0.16, 1.65, 6);
@@ -4405,190 +4989,181 @@ export function initBlackHoleScene(
       fFormProwArmorGeo,
       fFormConduitGeo,
       fFormArkRingGeo1,
+      fFormArkRingAuraGeo1,
       fFormArkRingGeo2,
+      fFormArkRingAuraGeo2,
+      fFormArkRingGeo3,
+      fFormArkRingAuraGeo3,
       fFormCrownSpearGeo,
       fCitySpireNeedleGeo,
     );
 
-    // Tier II (Lv 6–10 · ADVANCED CLASS): Spine energy domes + prow flanking plates + sensor spire array
+    const fWingBuilder = createFortressWingDetailBuilder(
+      {
+        hullMat: playerHullMat,
+        armorMat: playerArmorMat,
+        gunmetalMat: playerGunmetalMat,
+        cobaltMat: fortressCobaltMat,
+        crimsonMat: playerCrimsonMat,
+        glowMat: playerFortressGlowMat,
+      },
+      isSoftwareGl,
+    );
+    geometries.push(...fWingBuilder.geometries);
+    materials.push(...fWingBuilder.materials);
+    fortressWingDetailDisposer = fWingBuilder.disposeTextures;
+
+    // Tier II (Lv 6–10 · ADVANCED CLASS): Recessed spine reactor sockets, prow cheek armor & compact inner bastion shoulders
     const fTier2 = new THREE.Group();
     fTier2.visible = false;
-    const fProwTrench = new THREE.Mesh(fProwTrenchGeo, playerGlowMat);
-    fProwTrench.position.set(0, 0.34, 1.85);
+    const fProwTrench = new THREE.Mesh(fProwTrenchGeo, playerFortressGlowMat);
+    fProwTrench.position.set(0, 0.43, 1.92);
+    fProwTrench.scale.set(1.0, 0.65, 0.56);
     fTier2.add(fProwTrench);
     for (let sd = 0; sd < 3; sd++) {
-      const spineDome = new THREE.Mesh(fShieldDomeGeo, playerCobaltMat);
-      spineDome.position.set(0, 0.44, 2.85 - sd * 0.92);
-      spineDome.scale.setScalar(0.85 + sd * 0.14);
+      const sz = 2.68 - sd * 0.78;
+      const ssc = 0.76 + sd * 0.1;
+      const socket = new THREE.Mesh(fShieldRingGeo, playerGunmetalMat);
+      socket.position.set(0, 0.435, sz);
+      socket.rotation.x = Math.PI * 0.5;
+      socket.scale.setScalar(ssc * 1.18);
+      fTier2.add(socket);
+      const spineDome = new THREE.Mesh(fShieldDomeGeo, fortressCobaltMat);
+      spineDome.position.set(0, 0.44, sz);
+      spineDome.scale.setScalar(ssc * 0.92);
       fTier2.add(spineDome);
-      const domeRing = new THREE.Mesh(fShieldRingGeo, playerGlowMat);
-      domeRing.position.set(0, 0.44, 2.85 - sd * 0.92);
+      const domeRing = new THREE.Mesh(fShieldRingGeo, playerFortressGlowMat);
+      domeRing.position.set(0, 0.47, sz);
       domeRing.rotation.x = Math.PI * 0.5;
-      domeRing.scale.setScalar(0.85 + sd * 0.14);
+      domeRing.scale.setScalar(ssc * 0.96);
       fTier2.add(domeRing);
     }
-    for (const sx of [-1, 1]) {
-      const prowBlade = new THREE.Mesh(fProwBladeGeo, playerArmorMat);
-      prowBlade.position.set(sx * 0.64, 0.04, 3.15);
-      prowBlade.rotation.y = sx > 0 ? -0.14 : 0.14;
-      fTier2.add(prowBlade);
-      const outrigger = new THREE.Mesh(fOutriggerWingGeo, playerHullMat);
-      outrigger.position.set(sx * 2.18, -0.02, -0.95);
-      outrigger.rotation.y = sx > 0 ? -0.28 : 0.28;
-      fTier2.add(outrigger);
-    }
+    fWingBuilder.buildTier2(fTier2);
     playerFortressGroup.add(fTier2);
     fortressTierGroups.push(fTier2);
 
-    // Tier III (Lv 11–15 · ELITE CLASS): Multi-deck bastion tops, buttresses, city spires & heavy siege cannons
+    // Tier III (Lv 11–15 · ELITE CLASS): Flush bastion shoulder decks, buttresses, casemate cannons & upright dorsal pylons
     const fTier3 = new THREE.Group();
     fTier3.visible = false;
+    fWingBuilder.buildTier3(fTier3);
     for (const sx of [-1, 1]) {
-      const bastionTop = new THREE.Mesh(fBastionGeo, playerCobaltMat);
-      bastionTop.position.set(sx * 1.62, 0.26, -0.58);
-      bastionTop.scale.set(0.84, 0.36, 0.92);
-      fTier3.add(bastionTop);
-      const outFin = new THREE.Mesh(pWingBladeGeo, playerCrimsonMat);
-      outFin.position.set(sx * 2.86, 0.22, -1.25);
-      outFin.scale.set(1.4, 1.5, 1.4);
-      outFin.rotation.z = sx > 0 ? -0.26 : 0.26;
-      fTier3.add(outFin);
-      for (let br = 0; br < 4; br++) {
-        const rib = new THREE.Mesh(fButtressGeo, br % 2 === 0 ? playerArmorMat : playerCobaltMat);
-        rib.position.set(sx * 1.18, 0.26, -1.85 + br * 0.85);
-        rib.rotation.z = sx > 0 ? -0.18 : 0.18;
-        fTier3.add(rib);
-      }
-      for (const cx of [sx * 0.68, sx * 1.38]) {
-        const hCannon = new THREE.Mesh(fHeavyCannonGeo, playerGunmetalMat);
-        hCannon.position.set(cx, 0.05, Math.abs(cx) < 1.0 ? 2.2 : 1.15);
-        fTier3.add(hCannon);
-      }
-      const tower = new THREE.Mesh(fFormSpireGeo, playerGunmetalMat);
-      tower.position.set(sx * 1.48, 0.78, -1.25);
-      fTier3.add(tower);
-      const needle = new THREE.Mesh(fCitySpireNeedleGeo, playerHullMat);
-      needle.position.set(sx * 1.48, 1.85, -1.25);
-      fTier3.add(needle);
+      const hCannon = new THREE.Mesh(fHeavyCannonGeo, playerGunmetalMat);
+      hCannon.position.set(sx * 1.38, 0.43, 1.48);
+      hCannon.scale.set(0.86, 0.86, 0.64);
+      fTier3.add(hCannon);
     }
     playerFortressGroup.add(fTier3);
     fortressTierGroups.push(fTier3);
 
-    // Tier IV (Lv 16–20 · LEGENDARY CLASS): Expanded broadside armored wings, heavy prow mandibles, city skyline spires
+    // Tier IV (Lv 16–20 · LEGENDARY CLASS): Balanced mid-span armored wings, dorsal deck cladding & seated skyline spires
     const fTier4 = new THREE.Group();
     fTier4.visible = false;
     for (let sp = -2; sp <= 2; sp++) {
       const spireNeedle = new THREE.Mesh(fCitySpireNeedleGeo, sp % 2 === 0 ? playerHullMat : playerArmorMat);
-      spireNeedle.position.set(sp * 0.22, 1.55 + (2 - Math.abs(sp)) * 0.24, -1.08 - Math.abs(sp) * 0.12);
-      spireNeedle.scale.setScalar(0.85 + (2 - Math.abs(sp)) * 0.18);
+      spireNeedle.position.set(sp * 0.22, 1.5 + (2 - Math.abs(sp)) * 0.2, -1.1 - Math.abs(sp) * 0.08);
+      spireNeedle.scale.setScalar(0.8 + (2 - Math.abs(sp)) * 0.16);
       fTier4.add(spireNeedle);
     }
-    for (const sx of [-1, 1]) {
-      const expWing = new THREE.Mesh(fFormWingGeo, playerCobaltMat);
-      expWing.position.set(sx * 3.15, 0.06, -1.15);
-      expWing.rotation.y = sx > 0 ? -0.32 : 0.32;
-      fTier4.add(expWing);
-      const prowPlate = new THREE.Mesh(fFormProwArmorGeo, playerArmorMat);
-      prowPlate.position.set(sx * 0.84, 0.08, 2.75);
-      prowPlate.rotation.y = sx > 0 ? -0.18 : 0.18;
-      fTier4.add(prowPlate);
-      const wingDome = new THREE.Mesh(fShieldDomeGeo, playerGlowMat);
-      wingDome.position.set(sx * 2.35, 0.25, -0.95);
-      wingDome.scale.setScalar(1.35);
-      fTier4.add(wingDome);
-    }
+    fWingBuilder.buildTier4(fTier4);
     playerFortressGroup.add(fTier4);
     fortressTierGroups.push(fTier4);
 
-    // Tier V (Lv 21–25 · TITAN CLASS): Outer orbital wing citadels, flank plasma conduits, ventral thruster pods
+    // Tier V (Lv 21–25 · TITAN CLASS): Compact outer armored wing cap, spine plate, upright fins & ventral reactor pylons
     const fTier5 = new THREE.Group();
     fTier5.visible = false;
-    for (const sx of [-1, 1]) {
-      const outerWing = new THREE.Mesh(fFormWingGeo, playerHullMat);
-      outerWing.position.set(sx * 4.45, -0.08, -1.65);
-      outerWing.scale.set(0.95, 0.9, 1.15);
-      outerWing.rotation.y = sx > 0 ? -0.44 : 0.44;
-      fTier5.add(outerWing);
-      const conduit = new THREE.Mesh(fFormConduitGeo, playerGlowMat);
-      conduit.position.set(sx * 2.72, 0.18, -0.65);
-      fTier5.add(conduit);
-      const spire = new THREE.Mesh(fFormSpireGeo, playerHullMat);
-      spire.position.set(sx * 2.55, 0.85, -1.85);
-      spire.scale.set(0.85, 1.35, 1.15);
-      spire.rotation.z = sx > 0 ? -0.22 : 0.22;
-      fTier5.add(spire);
-      const fwdCannon = new THREE.Mesh(fHeavyCannonGeo, playerGlowMat);
-      fwdCannon.position.set(sx * 2.15, 0.12, 1.25);
-      fwdCannon.scale.set(1.25, 1.25, 1.35);
-      fTier5.add(fwdCannon);
-      const ventralPod = new THREE.Mesh(pNacellePodGeo, playerArmorMat);
-      ventralPod.position.set(sx * 0.95, -0.58, -1.25);
-      ventralPod.scale.set(1.65, 1.65, 2.2);
-      fTier5.add(ventralPod);
-    }
+    fWingBuilder.buildTier5(fTier5);
     playerFortressGroup.add(fTier5);
     fortressTierGroups.push(fTier5);
 
-    // Tier VI (Lv 26–30+ · COSMIC OVERLORD CLASS): Dual Rotating Ark Halos, Flanking Prow Spears & Sovereign Engine Bells
+    // Tier VI (Lv 26–30+ · COSMIC OVERLORD CLASS): Dual Rotating Ark Halos, Seated Prow Spears & Compact Cowl Engine Bells
     const fTier6 = new THREE.Group();
     fTier6.visible = false;
-    const arkRing1 = new THREE.Mesh(fFormArkRingGeo1, playerCobaltMat);
-    arkRing1.position.set(0, 0.16, -0.95);
+    const arkRing1 = buildLightsaberRingGroup(
+      fFormArkRingGeo1,
+      fFormArkRingAuraGeo1,
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+    );
+    arkRing1.position.set(0, 0, -3.7);
+    arkRing1.scale.setScalar(0.275);
     fTier6.add(arkRing1);
     fortressSpinRings.push(arkRing1);
-    const arkRing2 = new THREE.Mesh(fFormArkRingGeo2, playerGlowMat);
-    arkRing2.position.set(0, 0.16, -1.45);
-    arkRing2.rotation.y = 0.22;
+    const arkRing2 = buildLightsaberRingGroup(
+      fFormArkRingGeo2,
+      fFormArkRingAuraGeo2,
+      playerSaberBlueCoreMat,
+      playerSaberBlueAuraMat,
+    );
+    arkRing2.position.set(0, 0, -3.98);
+    arkRing2.scale.setScalar(0.225);
     fTier6.add(arkRing2);
     fortressSpinRings.push(arkRing2);
-    for (const sx of [-1, 1]) {
+    fWingBuilder.buildTier6Fins(fTier6);
+    const fSpearRingGeo = new THREE.TorusGeometry(0.16, 0.022, 8, 16);
+    const fSpearTipGeo = new THREE.SphereGeometry(0.055, 10, 10);
+    const fSpearStripGeo = new THREE.BoxGeometry(0.028, 0.032, 1.38);
+    geometries.push(fSpearRingGeo, fSpearTipGeo, fSpearStripGeo);
+    for (const sx of [-1, 1] as const) {
       const prowSpear = new THREE.Mesh(fFormCrownSpearGeo, playerHullMat);
-      prowSpear.position.set(sx * 0.92, 0.08, 4.95);
-      prowSpear.scale.set(0.75, 0.75, 1.1);
+      prowSpear.position.set(sx * 0.68, 0.08, 3.82);
+      prowSpear.scale.set(0.68, 0.68, 0.92);
       fTier6.add(prowSpear);
-      const sovereignFin = new THREE.Mesh(fFormSpireGeo, playerCrimsonMat);
-      sovereignFin.position.set(sx * 4.95, 0.55, -2.05);
-      sovereignFin.scale.set(0.8, 1.75, 1.45);
-      sovereignFin.rotation.z = sx > 0 ? -0.38 : 0.38;
-      fTier6.add(sovereignFin);
-      const outerBell = new THREE.Mesh(pEngineBellGeo, playerGunmetalMat);
-      outerBell.position.set(sx * 3.15, 0.04, -2.55);
-      outerBell.scale.setScalar(1.48);
-      fTier6.add(outerBell);
-      const outerCore = new THREE.Mesh(pEngineBellGeo, playerThrusterNozzleMat);
-      outerCore.position.set(sx * 3.15, 0.04, -2.62);
-      outerCore.scale.setScalar(0.85);
-      fTier6.add(outerCore);
+
+      const spearRing = new THREE.Mesh(fSpearRingGeo, playerFortressGlowMat);
+      spearRing.position.set(sx * 0.68, 0.08, 3.55);
+      fTier6.add(spearRing);
+
+      const spearCollar = new THREE.Mesh(fSpearRingGeo, playerFortressGlowMat);
+      spearCollar.position.set(sx * 0.68, 0.08, 4.18);
+      spearCollar.scale.setScalar(0.62);
+      fTier6.add(spearCollar);
+
+      const spearStrip = new THREE.Mesh(fSpearStripGeo, playerFortressGlowMat);
+      spearStrip.position.set(sx * 0.68, 0.165, 3.9);
+      fTier6.add(spearStrip);
+
+      const spearTip = new THREE.Mesh(fSpearTipGeo, playerFortressGlowMat);
+      spearTip.position.set(sx * 0.68, 0.08, 4.89);
+      fTier6.add(spearTip);
+
+      fEngineKit.buildTier6BoosterPod(fTier6, sx);
     }
     playerFortressGroup.add(fTier6);
     fortressTierGroups.push(fTier6);
 
-    // Fortress Overlord MK.2+ (Lv 31–35) & MK.3+ (Lv 36+) sub-tier evolutions
+    // Fortress Overlord MK.2+ (Lv 31–35) & MK.3+ (Lv 36+) compact citadel evolutions
     const fOver1 = new THREE.Group();
     fOver1.visible = false;
-    for (const sx of [-1, 1]) {
-      const bastionWing = new THREE.Mesh(fFormWingGeo, playerArmorMat);
-      bastionWing.position.set(sx * 5.65, 0.14, -2.25);
-      bastionWing.rotation.y = sx > 0 ? -0.52 : 0.52;
-      fOver1.add(bastionWing);
-      const upperConduit = new THREE.Mesh(fFormConduitGeo, playerGlowMat);
-      upperConduit.position.set(sx * 1.62, 0.54, -0.55);
-      fOver1.add(upperConduit);
-    }
+    fWingBuilder.buildOverlord1Wings(fOver1);
     playerFortressGroup.add(fOver1);
     fortressOverlordExtras.push(fOver1);
 
     const fOver2 = new THREE.Group();
     fOver2.visible = false;
-    const crownArk = new THREE.Mesh(fFormArkRingGeo1, playerGlowMat);
-    crownArk.position.set(0, 1.55, -1.08);
-    crownArk.rotation.x = Math.PI * 0.5;
-    crownArk.scale.setScalar(0.65);
+    const crownArk = buildLightsaberRingGroup(
+      fFormArkRingGeo3,
+      fFormArkRingAuraGeo3,
+      playerSaberVioletCoreMat,
+      playerSaberVioletAuraMat,
+    );
+    crownArk.position.set(0, 0, -4.23);
+    crownArk.scale.setScalar(0.176);
     fOver2.add(crownArk);
+    fortressSpinRings.push(crownArk);
+    const crownArk4 = buildLightsaberRingGroup(
+      fFormArkRingGeo3,
+      fFormArkRingAuraGeo3,
+      playerSaberCyanCoreMat,
+      playerSaberCyanAuraMat,
+    );
+    crownArk4.position.set(0, 0, -4.46);
+    crownArk4.scale.setScalar(0.132);
+    fOver2.add(crownArk4);
+    fortressSpinRings.push(crownArk4);
     for (const sx of [-1, 1]) {
-      const outerSpire = new THREE.Mesh(fCitySpireNeedleGeo, playerGlowMat);
-      outerSpire.position.set(sx * 4.45, 0.95, -1.85);
-      outerSpire.scale.setScalar(1.4);
+      const outerSpire = new THREE.Mesh(fCitySpireNeedleGeo, playerFortressGlowMat);
+      outerSpire.position.set(sx * 3.42, 0.42, -1.68);
+      outerSpire.scale.setScalar(0.76);
       fOver2.add(outerSpire);
     }
     playerFortressGroup.add(fOver2);
@@ -4598,7 +5173,265 @@ export function initBlackHoleScene(
     playerShipGroup.scale.setScalar(1.24);
   })();
 
-  // Loyal Escort Fleet Squadron flying alongside Class 2 Fortress (Scales Lv 1..20 with +2..5 per level!)
+  // Non-destructive modular customization roots for player Cruiser & Fortress (preserves all classic meshes intact)
+  const cruiserShockSet = new Set<THREE.Object3D>(playerShockRings);
+  const cruiserClassicNodes = playerCruiserGroup.children.filter((ch) => !cruiserShockSet.has(ch));
+  const cruiserBaseClassicNodes = cruiserClassicNodes.filter(
+    (ch) => !cruiserTierGroups.includes(ch as THREE.Group) && !cruiserOverlordExtras.includes(ch as THREE.Group),
+  );
+  // Upgraded multi-layer combustion rig for the classic Space Fortress (legacy inverted plumes kept hidden & intact)
+  const fortressLegacyPlumeSet = new Set<THREE.Object3D>([
+    ...fortressEnginePlumes,
+    ...fortressEngineHalos,
+  ]);
+  for (let i = 0; i < fortressEnginePlumes.length; i++) fortressEnginePlumes[i].visible = false;
+  for (let i = 0; i < fortressEngineHalos.length; i++) fortressEngineHalos[i].visible = false;
+
+  const classicFortressNozzles: FortressNozzleSpec[] = fortressEngineNozzles.map((n, idx) => {
+    const w = fortressEngineWeights[idx] ?? 1.1;
+    return {
+      x: n.x,
+      y: n.y,
+      z: n.z + 0.04,
+      radiusX: 0.215 * w,
+      radiusY: 0.215 * w,
+      length: 1.48 * w,
+      weight: w,
+      kind: 'bell',
+    };
+  });
+  for (const sx of [-1, 1]) {
+    classicFortressNozzles.push({
+      x: sx * 2.66,
+      y: 0.06,
+      z: -3.08,
+      radiusX: 0.24,
+      radiusY: 0.24,
+      length: 1.62,
+      weight: 1.28,
+      kind: 'bell',
+      minTier: 5,
+    });
+  }
+  const classicFortressDamageVents: FortressDamageVentSpec[] = [
+    { x: -0.95, y: 0.36, z: 0.45, scale: 0.95, tiltZ: 0.22, threshold: 0.08 },
+    { x: 0.95, y: 0.36, z: -0.55, scale: 1.05, tiltZ: -0.22, threshold: 0.22 },
+    { x: 0, y: 0.72, z: -0.35, scale: 1.15, threshold: 0.38 },
+    { x: -1.72, y: 0.24, z: -1.35, scale: 1.0, tiltZ: 0.28, threshold: 0.54 },
+    { x: 1.72, y: 0.24, z: 1.15, scale: 0.88, tiltZ: -0.26, threshold: 0.68 },
+    { x: 0, y: 0.42, z: 2.35, scale: 0.82, threshold: 0.8 },
+  ];
+  const classicFortressShockStreams: FortressShockStreamSpec[] = [
+    { x: -0.55, y: 0.02, z: -2.92, scaleX: 0.72, scaleY: 0.64, travelLen: 3.6, ringCount: 2 },
+    { x: 0.55, y: 0.02, z: -2.92, scaleX: 0.72, scaleY: 0.64, travelLen: 3.6, ringCount: 2 },
+  ];
+  const classicFortressFireRig: FortressFireRig = createFortressFireRig(
+    classicFortressNozzles,
+    classicFortressDamageVents,
+    classicFortressShockStreams,
+    null,
+  );
+  playerFortressGroup.add(classicFortressFireRig.group);
+
+  const fortressClassicNodes = playerFortressGroup.children.slice();
+  const fortressBaseClassicNodes = fortressClassicNodes.filter(
+    (ch) =>
+      !fortressTierGroups.includes(ch as THREE.Group) &&
+      !fortressOverlordExtras.includes(ch as THREE.Group) &&
+      !fortressLegacyPlumeSet.has(ch),
+  );
+
+  const cruiserCustomRoot = new THREE.Group();
+  cruiserCustomRoot.visible = false;
+  playerCruiserGroup.add(cruiserCustomRoot);
+
+  const cruiserFighterSpecialRoot = new THREE.Group();
+  cruiserFighterSpecialRoot.visible = false;
+  playerCruiserGroup.add(cruiserFighterSpecialRoot);
+
+  const cruiserFighterSpecialMuzzles: THREE.Object3D[] = [];
+  let fighterSpecialTextures: FighterPBRTextures | null = null;
+  let fighterSpecialHandle: FighterSkin2Handle | null = null;
+
+  function ensureCruiserFighterSpecial(): FighterSkin2Handle {
+    if (fighterSpecialHandle) return fighterSpecialHandle;
+    fighterSpecialTextures = createFighterPBRTextures(renderer);
+    const built = buildFighterSkin2(fighterSpecialTextures, isSoftwareGl);
+    built.root.scale.setScalar(1.05);
+    const leftLanceMuzzle = new THREE.Object3D();
+    leftLanceMuzzle.position.set(-0.078, 0.07, 3.55);
+    const rightLanceMuzzle = new THREE.Object3D();
+    rightLanceMuzzle.position.set(0.078, 0.07, 3.55);
+    built.root.add(leftLanceMuzzle, rightLanceMuzzle);
+    cruiserFighterSpecialMuzzles.length = 0;
+    cruiserFighterSpecialMuzzles.push(leftLanceMuzzle, rightLanceMuzzle);
+    cruiserFighterSpecialRoot.add(built.root);
+    fighterSpecialHandle = built;
+    return built;
+  }
+
+  const cruiserGunmetalSpecialRoot = new THREE.Group();
+  cruiserGunmetalSpecialRoot.visible = false;
+  playerCruiserGroup.add(cruiserGunmetalSpecialRoot);
+
+  const cruiserGunmetalSpecialMuzzles: THREE.Object3D[] = [];
+  let gunmetalSpecialHandle: FighterGunmetalSpecialHandle | null = null;
+
+  function ensureCruiserGunmetalSpecial(): FighterGunmetalSpecialHandle {
+    if (gunmetalSpecialHandle) return gunmetalSpecialHandle;
+    const built = buildFighterGunmetalSpecial(renderer, isSoftwareGl);
+    built.root.scale.setScalar(0.95);
+    cruiserGunmetalSpecialMuzzles.length = 0;
+    for (const [mx, my, mz] of built.muzzleLocalPositions) {
+      const mObj = new THREE.Object3D();
+      mObj.position.set(mx, my, mz);
+      built.root.add(mObj);
+      cruiserGunmetalSpecialMuzzles.push(mObj);
+    }
+    built.setLevel(playerCruiserLevel, true);
+    cruiserGunmetalSpecialRoot.add(built.root);
+    gunmetalSpecialHandle = built;
+    return built;
+  }
+
+  const fortressCustomRoot = new THREE.Group();
+  fortressCustomRoot.visible = false;
+  playerFortressGroup.add(fortressCustomRoot);
+
+  // Dual vertical red LED-neon slit strips mounted cleanly outboard/elevated past the stern engine bells so completely unobstructed
+  const cruiserRearSlitRig = createRearNeonSlitRig({
+    offsetX: 0.96,
+    offsetY: 0.14,
+    offsetZ: -1.16,
+    slitHeight: 0.44,
+    slitThickness: 0.036,
+    baseJetLength: 1.05,
+    maxJetLength: 6.4,
+  });
+  playerCruiserGroup.add(cruiserRearSlitRig.group);
+
+  const fortressRearSlitRig = createRearNeonSlitRig({
+    offsetX: 1.88,
+    offsetY: 0.24,
+    offsetZ: -2.62,
+    slitHeight: 1.18,
+    slitThickness: 0.078,
+    baseJetLength: 1.65,
+    maxJetLength: 9.8,
+  });
+  playerFortressGroup.add(fortressRearSlitRig.group);
+
+  let cruiserCustomHandle: PlayerCustomShipHandle | null = null;
+  let fortressCustomHandle: PlayerCustomShipHandle | null = null;
+
+  const scaleCustomThrusterCones = (cones: THREE.Mesh[], factorZ: number) => {
+    for (let i = 0; i < cones.length; i++) {
+      const cone = cones[i];
+      if (typeof cone.userData.baseScaleZ !== 'number') {
+        cone.userData.baseScaleZ = cone.scale.z;
+      }
+      cone.scale.z = (cone.userData.baseScaleZ as number) * factorZ;
+    }
+  };
+
+  function applyPlayerShipDesign(slot: 'cruiser' | 'fortress', design: PlayerShipDesignConfig | undefined) {
+    const isFort = slot === 'fortress';
+    const classicAll = isFort ? fortressClassicNodes : cruiserClassicNodes;
+    const classicBase = isFort ? fortressBaseClassicNodes : cruiserBaseClassicNodes;
+    const customRoot = isFort ? fortressCustomRoot : cruiserCustomRoot;
+    const existing = isFort ? fortressCustomHandle : cruiserCustomHandle;
+
+    if (!isFort && isGunmetalSpecialDesign(design)) {
+      for (let i = 0; i < classicAll.length; i++) {
+        classicAll[i].visible = false;
+      }
+      customRoot.visible = false;
+      cruiserFighterSpecialRoot.visible = false;
+      cruiserRearSlitRig.group.visible = false;
+      const gmHandle = ensureCruiserGunmetalSpecial();
+      gmHandle.setLEConfig({
+        ...(design?.gunmetalLEConfig ?? {}),
+        armorId:
+          design?.gunmetalLEConfig?.armorId ??
+          (design?.gunmetalSkinId === 'photo_extracted' ? 'photo_extracted' : 'legendary'),
+      });
+      cruiserGunmetalSpecialRoot.visible = true;
+      syncPlayerShipEvolutionMeshes(false);
+      return;
+    }
+
+    if (!isFort && isFighterSpecialDesign(design)) {
+      for (let i = 0; i < classicAll.length; i++) {
+        classicAll[i].visible = false;
+      }
+      customRoot.visible = false;
+      cruiserGunmetalSpecialRoot.visible = false;
+      cruiserRearSlitRig.group.visible = false;
+      ensureCruiserFighterSpecial();
+      cruiserFighterSpecialRoot.visible = true;
+      syncPlayerShipEvolutionMeshes(false);
+      return;
+    }
+
+    if (!isFort) {
+      cruiserFighterSpecialRoot.visible = false;
+      cruiserGunmetalSpecialRoot.visible = false;
+      cruiserRearSlitRig.group.visible =
+        playerShipGroup.visible && config.pilotShipClass !== 'fortress';
+    }
+
+    // Live-sync Space-Station-grade LED light bars (color & brightness) for Classic hull without changing geometry
+    const ledHex = design?.accentHex || '#38bdf8';
+    const ledBri = THREE.MathUtils.clamp(design?.accentBrightness ?? 1.25, 0.35, 2.5);
+    const classicGlowMat = isFort ? playerFortressGlowMat : playerGlowMat;
+    _classicLedCol.set(ledHex);
+    classicGlowMat.color.copy(_classicLedCol);
+    classicGlowMat.emissive.copy(_classicLedCol);
+    classicGlowMat.emissiveIntensity = 1.75 * ledBri;
+    if (isFort) {
+      fortressBaseLedUpdater?.(ledHex, ledBri);
+    } else {
+      cruiserBaseLedUpdater?.(ledHex, ledBri);
+    }
+
+    if (!design || isClassicDesign(design)) {
+      customRoot.visible = false;
+      for (let i = 0; i < classicBase.length; i++) {
+        classicBase[i].visible = true;
+      }
+      syncPlayerShipEvolutionMeshes(false);
+      return;
+    }
+
+    for (let i = 0; i < classicAll.length; i++) {
+      classicAll[i].visible = false;
+    }
+
+    const nextKey = getStructuralDesignKey(design);
+    if (existing && existing.structuralKey === nextKey) {
+      existing.applyAppearance(design.armorFinishId, design.accentHex, design);
+      customRoot.visible = true;
+      syncPlayerShipEvolutionMeshes(false);
+      return;
+    }
+
+    if (existing) {
+      customRoot.remove(existing.root);
+      existing.dispose();
+    }
+
+    const created = buildPlayerCustomShip(slot, design, isSoftwareGl);
+    customRoot.add(created.root);
+    customRoot.visible = true;
+    if (isFort) {
+      fortressCustomHandle = created;
+    } else {
+      cruiserCustomHandle = created;
+    }
+    syncPlayerShipEvolutionMeshes(false);
+  }
+
+  // Loyal Escort Fleet Squadron flying alongside Player Warship (Formations + Combat Break-Off & Return)
   interface PlayerEscortShip {
     mesh: THREE.Group;
     pos: THREE.Vector3;
@@ -4611,14 +5444,22 @@ export function initBlackHoleScene(
     alive: boolean;
     respawnTimer: number;
     radius: number;
+    state: 'formation' | 'engaging' | 'returning';
+    targetShip: FleetShip | null;
+    orbitPhase: number;
+    spinRing: THREE.Object3D | null;
   }
+  const brightEscortPalette = createBrightEscortMaterialBundle(isSoftwareGl);
+  const escortAccentGeos = createEscortSharedAccentGeos();
   const playerEscortBundle: FleetMaterialBundle = {
-    hullMat: playerHullMat,
-    armorMat: playerArmorMat,
-    stripeMat: playerCobaltMat,
-    canopyMat: playerCanopyMat,
-    reactorMat: warshipPalette.thrusterCoreMat,
-    thrusterMat: playerThrusterNozzleMat,
+    hullMat: brightEscortPalette.hullMat,
+    armorMat: brightEscortPalette.armorMat,
+    stripeMat: brightEscortPalette.stripeMat,
+    canopyMat: brightEscortPalette.canopyMat,
+    reactorMat: brightEscortPalette.reactorMat,
+    thrusterMat: brightEscortPalette.thrusterMat,
+    plumeMat: playerPlumeShaderMat,
+    plumeHaloMat: playerPlumeHaloMat,
   };
   const playerEscorts: PlayerEscortShip[] = [];
   const ESCORT_CLASS_ROTATION: Array<{ cls: ShipClass; sc: number }> = [
@@ -4641,18 +5482,90 @@ export function initBlackHoleScene(
     return Math.min(56, total);
   }
 
-  function computeEscortLocalOffset(idx: number, total: number, fortressLv: number, out: THREE.Vector3) {
-    const clampedLv = Math.min(20, fortressLv);
-    const ringCapacity = 8;
+  function getEscortCountForClass(cls: PilotShipClass, shipLv: number): number {
+    if (cls === 'fortress') {
+      return getFortressEscortCount(shipLv);
+    }
+    return Math.min(12, 4 + Math.floor(Math.max(0, shipLv - 1) / 3));
+  }
+
+  function computeEscortLocalOffset(
+    idx: number,
+    total: number,
+    isFortress: boolean,
+    shipLv: number,
+    formation: PilotEscortFormation,
+    out: THREE.Vector3,
+  ) {
+    const scale = isFortress ? 1.0 + Math.min(shipLv, 20) * 0.018 : 0.88;
+    const baseDist = (isFortress ? 11.4 : 4.25) * scale;
+    const sideSign = idx % 2 === 0 ? -1 : 1;
+    const pairIdx = Math.floor(idx / 2);
+
+    if (formation === 'arrow') {
+      // Crisp V-Wing Arrowhead flanking & leading ahead of flagship so clearly observable
+      const tier = Math.floor(pairIdx / 2);
+      const wingRow = pairIdx % 6;
+      const lat = (isFortress ? 6.2 + wingRow * 3.1 + tier * 1.4 : 2.85 + wingRow * 1.35 + tier * 0.65) * scale;
+      const fwd = (isFortress ? 7.8 - wingRow * 3.2 : 3.2 - wingRow * 1.45) * scale;
+      const elev = (tier % 2 === 0 ? 1 : -1) * (isFortress ? 1.4 + tier * 1.15 : 0.68 + tier * 0.45) * scale;
+      out.set(sideSign * lat, elev, fwd);
+      return;
+    }
+
+    if (formation === 'diamond') {
+      // 4-point Diamond Phalanx boxing the flagship
+      const layer = Math.floor(idx / 4);
+      const corner = idx % 4;
+      const rLat = (isFortress ? 11.2 + layer * 4.2 : 4.5 + layer * 1.75) * scale;
+      const rFwd = (isFortress ? 11.8 + layer * 4.0 : 4.8 + layer * 1.7) * scale;
+      const elev = ((layer % 2 === 0 ? 1 : -1) * (layer === 0 ? 0.5 : 1.7)) * (isFortress ? 1.0 : 0.55);
+      if (corner === 0) out.set(0, elev + (isFortress ? 0.9 : 0.45), rFwd);
+      else if (corner === 1) out.set(rLat, elev, 0);
+      else if (corner === 2) out.set(-rLat, elev, 0);
+      else out.set(0, elev - (isFortress ? 0.9 : 0.45), -rFwd * 0.78);
+      return;
+    }
+
+    if (formation === 'columns') {
+      // Twin Parallel Battleline Columns flanking left & right
+      const col = idx % 2 === 0 ? -1 : 1;
+      const row = Math.floor(idx / 2);
+      const laneIdx = Math.floor(row / 6);
+      const slotInLane = row % 6;
+      const laneOffset = (isFortress ? 8.2 + laneIdx * 4.2 : 3.55 + laneIdx * 1.65) * scale;
+      const zStep = (isFortress ? 9.5 - slotInLane * 4.2 : 4.2 - slotInLane * 1.75) * scale;
+      const yStep = ((laneIdx % 2 === 0 ? 1 : -1) * (isFortress ? 1.15 : 0.52)) * (laneIdx > 0 ? 1.4 : 0.5);
+      out.set(col * laneOffset, yStep, zStep);
+      return;
+    }
+
+    if (formation === 'wall') {
+      // Broad Protective Crescent Shield Wall ahead of the prow
+      const perRow = Math.min(8, Math.max(4, Math.ceil(total / 2)));
+      const row = Math.floor(idx / perRow);
+      const slot = idx % perRow;
+      const rowCount = Math.min(perRow, Math.max(1, total - row * perRow));
+      const tNorm = rowCount > 1 ? slot / (rowCount - 1) - 0.5 : 0;
+      const arcAng = tNorm * Math.PI * 0.78;
+      const wallR = (isFortress ? 13.5 + row * 4.4 : 5.2 + row * 1.75) * scale;
+      const yArch = (row % 2 === 0 ? 1 : -1) * (isFortress ? 1.6 + row * 1.1 : 0.65 + row * 0.45);
+      out.set(Math.sin(arcAng) * wallR * 1.15, yArch, Math.cos(arcAng) * wallR * 0.92 + (isFortress ? 2.5 : 1.1));
+      return;
+    }
+
+    // Default: 'ring' — Tilted Protective Orbital Ring clearly observable from behind/above
+    const ringCapacity = isFortress ? 10 : 6;
     const ringIdx = Math.floor(idx / ringCapacity);
     const slotInRing = idx % ringCapacity;
     const slotsThisRing = Math.min(ringCapacity, Math.max(1, total - ringIdx * ringCapacity));
-    const angle = (slotInRing / slotsThisRing) * Math.PI * 2 + ringIdx * 0.39;
-    // Wide protective perimeter (>= 11.2 units from Fortress center) so escorts never crowd the mothership
-    const radialDist = 11.2 + ringIdx * 4.8 + clampedLv * 0.22;
-    const yWave = Math.sin(angle * 2 + ringIdx * 1.1) * (2.6 + ringIdx * 0.9);
-    const zDepth = Math.sin(angle) * radialDist * 0.84 - ringIdx * 1.4;
-    out.set(Math.cos(angle) * radialDist, yWave, zDepth);
+    const angle = (slotInRing / slotsThisRing) * Math.PI * 2 + ringIdx * 0.42;
+    const radialDist = baseDist + ringIdx * (isFortress ? 4.6 : 1.35);
+    const ringX = Math.cos(angle) * radialDist;
+    const ringZ = Math.sin(angle) * radialDist * 0.88;
+    // Slight 18-deg upward forward tilt so the entire ring silhouette stands out clearly
+    const tiltY = Math.sin(angle) * radialDist * 0.28 + Math.sin(angle * 2 + ringIdx) * (isFortress ? 0.85 : 0.25);
+    out.set(ringX, tiltY, ringZ);
   }
 
   // Smooth Multi-Layer Thermal Ion Lance (oriented along +Z prow emitter, glare-controlled for clear observation)
@@ -4780,10 +5693,34 @@ export function initBlackHoleScene(
     ionBeamGroup.add(rMesh);
     ionBeamRings.push(rMesh);
   }
+  const ionBeamDistortionMat = createIonDistortionSheathMaterial(0x38bdf8, 0xa855f7);
+  materials.push(ionBeamDistortionMat);
+  const ionBeamDistortionMesh = new THREE.Mesh(ionBeamSheathGeo, ionBeamDistortionMat);
+  ionBeamDistortionMesh.scale.set(2.85, 2.85, 1.0);
+  ionBeamDistortionMesh.visible = false;
+
+  const MAX_ION_BEAM_ARCS = 64;
+  const ionBeamArcGeo = new THREE.BufferGeometry();
+  const ionBeamArcAttr = new THREE.BufferAttribute(new Float32Array(MAX_ION_BEAM_ARCS * 6), 3);
+  ionBeamArcGeo.setAttribute('position', ionBeamArcAttr);
+  const ionBeamArcMat = new THREE.LineBasicMaterial({
+    color: 0xa5f3fc,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const ionBeamArcLines = new THREE.LineSegments(ionBeamArcGeo, ionBeamArcMat);
+  ionBeamArcLines.frustumCulled = false;
+  ionBeamArcLines.visible = false;
+  geometries.push(ionBeamArcGeo);
+  materials.push(ionBeamArcMat);
+
   ionBeamGroup.add(
     ionBeamCoreMesh,
     ionBeamInnerMesh,
     ionBeamOuterMesh,
+    ionBeamDistortionMesh,
     ionHelixMeshA,
     ionHelixMeshB,
     ionHelixMeshC,
@@ -4791,6 +5728,7 @@ export function initBlackHoleScene(
     ionMuzzleOuterMesh,
     ionMuzzleOrbMesh,
     ionMuzzleConeMesh,
+    ionBeamArcLines,
   );
 
   // Player Ion Cannon Dynamic Target-Contact Impact Corona (renders crisp plasma burn & ripple at hit point)
@@ -4814,8 +5752,29 @@ export function initBlackHoleScene(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  geometries.push(ionImpactSphereGeo, ionImpactRingGeo);
-  materials.push(ionImpactSphereMat, ionImpactRingMat, ionImpactCoreMat);
+
+  const MAX_ION_IMPACT_ARCS = 24;
+  const ionImpactArcGeo = new THREE.BufferGeometry();
+  const ionImpactArcAttr = new THREE.BufferAttribute(new Float32Array(MAX_ION_IMPACT_ARCS * 6), 3);
+  ionImpactArcGeo.setAttribute('position', ionImpactArcAttr);
+  const ionImpactArcMat = new THREE.LineBasicMaterial({
+    color: 0xe0fcff,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const ionImpactArcLines = new THREE.LineSegments(ionImpactArcGeo, ionImpactArcMat);
+  ionImpactArcLines.frustumCulled = false;
+  ionImpactArcLines.visible = false;
+
+  const ionImpactLight = new THREE.PointLight(0x38bdf8, 0, 14.0, 2.0);
+  ionImpactLight.castShadow = false;
+  // Keep permanently mounted on scene so toggling Ion impact NEVER changes NUM_POINT_LIGHTS / triggers global shader recompile
+  scene.add(ionImpactLight);
+
+  geometries.push(ionImpactSphereGeo, ionImpactRingGeo, ionImpactArcGeo);
+  materials.push(ionImpactSphereMat, ionImpactRingMat, ionImpactCoreMat, ionImpactArcMat);
 
   const ionImpactCoreMesh = new THREE.Mesh(ionImpactSphereGeo, ionImpactCoreMat);
   ionImpactCoreMesh.scale.setScalar(0.38);
@@ -4823,7 +5782,13 @@ export function initBlackHoleScene(
   const ionImpactRingMesh = new THREE.Mesh(ionImpactRingGeo, ionImpactRingMat);
   const ionImpactRingMeshB = new THREE.Mesh(ionImpactRingGeo, ionImpactRingMat);
   ionImpactRingMeshB.rotation.x = Math.PI * 0.5;
-  ionBeamImpactGroup.add(ionImpactCoreMesh, ionImpactCoronaMesh, ionImpactRingMesh, ionImpactRingMeshB);
+  ionBeamImpactGroup.add(
+    ionImpactCoreMesh,
+    ionImpactCoronaMesh,
+    ionImpactRingMesh,
+    ionImpactRingMeshB,
+    ionImpactArcLines,
+  );
 
   // Pre-allocated Fleet Thermal Ion Beam Pool (mirrors upgraded ion plasma lance)
   const fleetIonBeamPool: FleetIonBeamItem[] = [];
@@ -4980,6 +5945,7 @@ export function initBlackHoleScene(
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       targetBodyId: null,
+      targetShip: null,
       hostileFactionId: null,
       ownerType: 'player',
       ownerFleetId: null,
@@ -5150,93 +6116,269 @@ export function initBlackHoleScene(
     item.group.visible = true;
   }
 
-  // Hyper-Realistic Mini Black Hole Singularity Orb Pool (5s Suction + Implosion Collapse)
-  const bhOrbHorizonGeo = new THREE.SphereGeometry(0.66, 32, 32);
-  const bhOrbLensGeo = new THREE.PlaneGeometry(4.6, 4.6);
-  const bhOrbPhotonGeo = new THREE.TorusGeometry(0.82, 0.036, 14, 64);
-  const bhOrbDiskGeo = new THREE.RingGeometry(0.72, 2.55, 64, 2);
-  const BH_ORB_RING_PARTICLES = 180;
-  const bhOrbRingPos = new Float32Array(BH_ORB_RING_PARTICLES * 3);
-  const bhOrbRingCol = new Float32Array(BH_ORB_RING_PARTICLES * 3);
-  for (let p = 0; p < BH_ORB_RING_PARTICLES; p++) {
-    const t = Math.pow(Math.random(), 0.78);
-    const rad = 0.84 + t * 1.78;
-    const ang = Math.random() * Math.PI * 2;
-    bhOrbRingPos[p * 3] = Math.cos(ang) * rad;
-    bhOrbRingPos[p * 3 + 1] = Math.sin(ang) * rad;
-    bhOrbRingPos[p * 3 + 2] = (Math.random() - 0.5) * (0.08 + t * 0.14);
-    const heat = 1.0 - t;
-    bhOrbRingCol[p * 3] = 1.0;
-    bhOrbRingCol[p * 3 + 1] = 0.42 + heat * 0.52;
-    bhOrbRingCol[p * 3 + 2] = 0.14 + heat * heat * 0.62;
+  // Hyper-Realistic Mini Black Hole Singularity Orb Pool (BH3-style relativistic optics at original compact scale)
+  const MINI_BH_BASE_HORIZON_R = 2.56;
+  const MINI_BH_TARGET_HORIZON_R = 0.66;
+  const MINI_BH_INNER_SCALE = MINI_BH_TARGET_HORIZON_R / MINI_BH_BASE_HORIZON_R;
+  const MINI_BH_GLOW_EXTENT = 0.36;
+  const MINI_BH_LENS_GLOW_EXTENT = 0.42;
+  const MINI_BH_TEMP_NORM = THREE.MathUtils.clamp(
+    (DEFAULT_BH3_CONFIG.temperatureKelvin - 3500) / (45000 - 3500),
+    0,
+    1,
+  );
+
+  const bhOrbHorizonGeo = new THREE.SphereGeometry(MINI_BH_BASE_HORIZON_R, 48, 48);
+  const bhOrbOccGeo = new THREE.SphereGeometry(2.50, 32, 32);
+  const bhOrbLensGeo = new THREE.PlaneGeometry(48, 48);
+  const bhOrbPhotonGeo = new THREE.TorusGeometry(2.63, 0.048, 14, 96);
+  const bhOrbPlasmaGeo = buildFlaredPlasmaDiskGeometry(2.62, 26.0);
+
+  const MINI_BH_PARTICLES = 14000;
+  const miniRand = createSeededRandom(7919);
+  const miniDummy = new Float32Array(MINI_BH_PARTICLES * 3);
+  const miniRad = new Float32Array(MINI_BH_PARTICLES);
+  const miniAng = new Float32Array(MINI_BH_PARTICLES);
+  const miniSpd = new Float32Array(MINI_BH_PARTICLES);
+  const miniHgt = new Float32Array(MINI_BH_PARTICLES);
+  const miniSiz = new Float32Array(MINI_BH_PARTICLES);
+  const miniPhs = new Float32Array(MINI_BH_PARTICLES);
+  const miniCol = new Float32Array(MINI_BH_PARTICLES * 3);
+
+  const mIceWhite = new THREE.Color('#eef6ff');
+  const mChampagne = new THREE.Color('#ffe2ad');
+  const mOrange = new THREE.Color('#ff6a18');
+  const mCrimson = new THREE.Color('#8c1205');
+  const mDarkRed = new THREE.Color('#2d0300');
+
+  for (let p = 0; p < MINI_BH_PARTICLES; p++) {
+    const u = miniRand();
+    const r = 2.68 + Math.pow(u, 1.48) * 18.8;
+    const a = miniRand() * Math.PI * 2;
+    const sp = (1.72 / Math.pow(r, 1.14)) * (0.9 + miniRand() * 0.2);
+    const vSpread = (miniRand() + miniRand() + miniRand()) / 3 - 0.5;
+    const eqPuff = Math.exp(-Math.pow((r - 4.1) / 7.8, 2.0));
+    const outerTaper = THREE.MathUtils.lerp(1.0, 0.28, THREE.MathUtils.smoothstep(r, 6.5, 20.5));
+    const innerPinch = THREE.MathUtils.smoothstep(r, 2.62, 3.35);
+    const diskThick = (0.22 + (0.44 + 0.72 * eqPuff) * innerPinch) * outerTaper * (0.68 + miniRand() * 0.64);
+    const h = vSpread * diskThick * 1.9;
+
+    const tN = THREE.MathUtils.clamp((r - 2.68) / 18.5, 0, 1);
+    if (tN < 0.11) tempColor.lerpColors(mIceWhite, mChampagne, tN / 0.11);
+    else if (tN < 0.32) tempColor.lerpColors(mChampagne, mOrange, (tN - 0.11) / 0.21);
+    else if (tN < 0.68) tempColor.lerpColors(mOrange, mCrimson, (tN - 0.32) / 0.36);
+    else tempColor.lerpColors(mCrimson, mDarkRed, (tN - 0.68) / 0.32);
+
+    const lum = 0.74 + miniRand() * 0.54;
+    miniCol[p * 3] = tempColor.r * lum;
+    miniCol[p * 3 + 1] = tempColor.g * lum;
+    miniCol[p * 3 + 2] = tempColor.b * lum;
+
+    miniRad[p] = r;
+    miniAng[p] = a;
+    miniSpd[p] = sp;
+    miniHgt[p] = h;
+    miniSiz[p] = (0.30 + miniRand() * 0.58) * (tN < 0.14 ? 1.2 : 1.0);
+    miniPhs[p] = miniRand() * Math.PI * 2;
+
+    miniDummy[p * 3] = Math.cos(a) * r;
+    miniDummy[p * 3 + 1] = h;
+    miniDummy[p * 3 + 2] = Math.sin(a) * r;
   }
-  const bhOrbRingPtsGeo = new THREE.BufferGeometry();
-  bhOrbRingPtsGeo.setAttribute('position', new THREE.BufferAttribute(bhOrbRingPos, 3));
-  bhOrbRingPtsGeo.setAttribute('color', new THREE.BufferAttribute(bhOrbRingCol, 3));
-  geometries.push(bhOrbHorizonGeo, bhOrbLensGeo, bhOrbPhotonGeo, bhOrbDiskGeo, bhOrbRingPtsGeo);
+
+  const bhOrbDiskPtsGeo = new THREE.BufferGeometry();
+  bhOrbDiskPtsGeo.setAttribute('position', new THREE.BufferAttribute(miniDummy, 3));
+  bhOrbDiskPtsGeo.setAttribute('aRadius', new THREE.BufferAttribute(miniRad, 1));
+  bhOrbDiskPtsGeo.setAttribute('aAngle', new THREE.BufferAttribute(miniAng, 1));
+  bhOrbDiskPtsGeo.setAttribute('aAngularSpeed', new THREE.BufferAttribute(miniSpd, 1));
+  bhOrbDiskPtsGeo.setAttribute('aHeightOffset', new THREE.BufferAttribute(miniHgt, 1));
+  bhOrbDiskPtsGeo.setAttribute('aSize', new THREE.BufferAttribute(miniSiz, 1));
+  bhOrbDiskPtsGeo.setAttribute('aPhase', new THREE.BufferAttribute(miniPhs, 1));
+  bhOrbDiskPtsGeo.setAttribute('aColor', new THREE.BufferAttribute(miniCol, 3));
+
+  const MINI_BH_DUST_COUNT = 1600;
+  const miniDustRand = createSeededRandom(8231);
+  const miniDustDummy = new Float32Array(MINI_BH_DUST_COUNT * 3);
+  const miniDustRad = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustAng = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustSpd = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustH = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustSize = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustPhase = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustAlpha = new Float32Array(MINI_BH_DUST_COUNT);
+  const miniDustCol = new Float32Array(MINI_BH_DUST_COUNT * 3);
+
+  const mDustAmber = new THREE.Color('#ffb86c');
+  const mDustRust = new THREE.Color('#9a2b10');
+  const mDustBlue = new THREE.Color('#3b5998');
+
+  for (let p = 0; p < MINI_BH_DUST_COUNT; p++) {
+    const r = 2.95 + Math.pow(miniDustRand(), 1.32) * 18.0;
+    const a = miniDustRand() * Math.PI * 2;
+    const sp = (0.94 / Math.pow(r, 1.05)) * (0.85 + miniDustRand() * 0.35);
+    const h = ((miniDustRand() + miniDustRand()) * 0.5 - 0.5) * (0.9 + r * 0.11);
+    const tN = THREE.MathUtils.clamp((r - 2.95) / 18.0, 0, 1);
+    if (tN < 0.45) tempColor.lerpColors(mDustAmber, mDustRust, tN / 0.45);
+    else tempColor.lerpColors(mDustRust, mDustBlue, (tN - 0.45) / 0.55);
+
+    miniDustRad[p] = r;
+    miniDustAng[p] = a;
+    miniDustSpd[p] = sp;
+    miniDustH[p] = h;
+    miniDustSize[p] = 0.95 + miniDustRand() * 1.65;
+    miniDustPhase[p] = miniDustRand() * Math.PI * 2;
+    miniDustAlpha[p] = 0.18 + miniDustRand() * 0.28;
+    miniDustCol[p * 3] = tempColor.r;
+    miniDustCol[p * 3 + 1] = tempColor.g;
+    miniDustCol[p * 3 + 2] = tempColor.b;
+
+    miniDustDummy[p * 3] = Math.cos(a) * r;
+    miniDustDummy[p * 3 + 1] = h;
+    miniDustDummy[p * 3 + 2] = Math.sin(a) * r;
+  }
+
+  const bhOrbDustPtsGeo = new THREE.BufferGeometry();
+  bhOrbDustPtsGeo.setAttribute('position', new THREE.BufferAttribute(miniDustDummy, 3));
+  bhOrbDustPtsGeo.setAttribute('aRadius', new THREE.BufferAttribute(miniDustRad, 1));
+  bhOrbDustPtsGeo.setAttribute('aAngle', new THREE.BufferAttribute(miniDustAng, 1));
+  bhOrbDustPtsGeo.setAttribute('aAngularSpeed', new THREE.BufferAttribute(miniDustSpd, 1));
+  bhOrbDustPtsGeo.setAttribute('aHeight', new THREE.BufferAttribute(miniDustH, 1));
+  bhOrbDustPtsGeo.setAttribute('aSize', new THREE.BufferAttribute(miniDustSize, 1));
+  bhOrbDustPtsGeo.setAttribute('aPhase', new THREE.BufferAttribute(miniDustPhase, 1));
+  bhOrbDustPtsGeo.setAttribute('aAlpha', new THREE.BufferAttribute(miniDustAlpha, 1));
+  bhOrbDustPtsGeo.setAttribute('aColor', new THREE.BufferAttribute(miniDustCol, 3));
+
+  geometries.push(
+    bhOrbHorizonGeo,
+    bhOrbOccGeo,
+    bhOrbLensGeo,
+    bhOrbPhotonGeo,
+    bhOrbPlasmaGeo,
+    bhOrbDiskPtsGeo,
+    bhOrbDustPtsGeo,
+  );
 
   const miniBlackHolePool: MiniBlackHoleOrbItem[] = [];
   for (let i = 0; i < BLACK_HOLE_ORB_POOL_SIZE; i++) {
     const bhGroup = new THREE.Group();
+    const visualGroup = new THREE.Group();
+    visualGroup.scale.setScalar(MINI_BH_INNER_SCALE);
+    bhGroup.add(visualGroup);
 
-    const horizonMat = createEventHorizonMaterial();
-    horizonMat.uniforms.uRimColor.value.setHex(0xffb84d);
+    const horizonMat = createCinematicEventHorizonMaterial();
+    horizonMat.uniforms.uContrast.value = DEFAULT_BH3_CONFIG.contrast;
+    horizonMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity;
     const horizonMesh = new THREE.Mesh(bhOrbHorizonGeo, horizonMat);
-    horizonMesh.renderOrder = 2;
+    horizonMesh.renderOrder = 1;
+    visualGroup.add(horizonMesh);
 
-    const lensingMat = createLensingHaloMaterial(0.292);
-    lensingMat.uniforms.uIntensity.value = 1.15;
+    const occMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const occMesh = new THREE.Mesh(bhOrbOccGeo, occMat);
+    occMesh.renderOrder = 7;
+    visualGroup.add(occMesh);
+
+    const lensingMat = createCinematicLensingArchMaterial();
+    lensingMat.uniforms.uSpinDir.value = 1.0;
+    lensingMat.uniforms.uSwirlIntensity.value = DEFAULT_BH3_CONFIG.swirlIntensity;
+    lensingMat.uniforms.uLightBending.value = DEFAULT_BH3_CONFIG.lightBending;
+    lensingMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity;
+    lensingMat.uniforms.uGlowIntensity.value = DEFAULT_BH3_CONFIG.glowIntensity;
+    lensingMat.uniforms.uDiskBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+    lensingMat.uniforms.uGlowExtent.value = MINI_BH_LENS_GLOW_EXTENT;
+    lensingMat.uniforms.uBlurSoftness.value = DEFAULT_BH3_CONFIG.blurSoftness;
+    lensingMat.uniforms.uContrast.value = DEFAULT_BH3_CONFIG.contrast;
+    lensingMat.uniforms.uTemperatureNorm.value = MINI_BH_TEMP_NORM;
+    lensingMat.uniforms.uDopplerStrength.value = 0.34;
     const lensingMesh = new THREE.Mesh(bhOrbLensGeo, lensingMat);
-    lensingMesh.renderOrder = 3;
-
-    const diskGroup = new THREE.Group();
-    diskGroup.rotation.set(-Math.PI * 0.41, 0.14, 0);
-
-    const diskMat = createMiniBlackHoleDiskMaterial();
-    const diskMesh = new THREE.Mesh(bhOrbDiskGeo, diskMat);
-    diskMesh.renderOrder = 4;
+    lensingMesh.renderOrder = 2;
+    visualGroup.add(lensingMesh);
 
     const photonMat = new THREE.MeshBasicMaterial({
-      color: 0xffe4a0,
+      color: 0xdbeafe,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const photonMesh = new THREE.Mesh(bhOrbPhotonGeo, photonMat);
-    photonMesh.renderOrder = 4;
+    photonMesh.renderOrder = 3;
+    visualGroup.add(photonMesh);
 
-    const ringMat = new THREE.PointsMaterial({
-      map: crispSprite,
-      size: 0.24,
-      transparent: true,
-      opacity: 0.92,
-      vertexColors: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-    const ringPoints = new THREE.Points(bhOrbRingPtsGeo, ringMat);
-    ringPoints.renderOrder = 5;
+    const tiltGroup = new THREE.Group();
+    tiltGroup.rotation.order = 'YXZ';
+    tiltGroup.rotation.set(
+      THREE.MathUtils.degToRad(DEFAULT_BH3_CONFIG.tiltAngle),
+      THREE.MathUtils.degToRad(DEFAULT_BH3_CONFIG.yawAngle + i * 22),
+      THREE.MathUtils.degToRad(DEFAULT_BH3_CONFIG.rollAngle),
+    );
+    visualGroup.add(tiltGroup);
 
-    diskGroup.add(diskMesh, photonMesh, ringPoints);
-    bhGroup.add(lensingMesh, horizonMesh, diskGroup);
+    const plasmaMat = createCinematicPlasmaDiskMaterial();
+    plasmaMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+    plasmaMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity;
+    plasmaMat.uniforms.uGlowExtent.value = MINI_BH_GLOW_EXTENT;
+    plasmaMat.uniforms.uSwirlIntensity.value = DEFAULT_BH3_CONFIG.swirlIntensity;
+    plasmaMat.uniforms.uSpinDir.value = 1.0;
+    plasmaMat.uniforms.uDopplerStrength.value = 0.34;
+    plasmaMat.uniforms.uHorizonRadius.value = MINI_BH_TARGET_HORIZON_R;
+    plasmaMat.uniforms.uTemperatureNorm.value = MINI_BH_TEMP_NORM;
+    plasmaMat.uniforms.uBlurSoftness.value = DEFAULT_BH3_CONFIG.blurSoftness;
+    plasmaMat.uniforms.uContrast.value = DEFAULT_BH3_CONFIG.contrast;
+    const plasmaDisk = new THREE.Mesh(bhOrbPlasmaGeo, plasmaMat);
+    plasmaDisk.renderOrder = 4;
+    tiltGroup.add(plasmaDisk);
+
+    const diskMat = createCinematicAccretionDiskMaterial(softSprite, pixelRatio);
+    diskMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+    diskMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity;
+    diskMat.uniforms.uGlowExtent.value = MINI_BH_GLOW_EXTENT;
+    diskMat.uniforms.uSwirlIntensity.value = DEFAULT_BH3_CONFIG.swirlIntensity;
+    diskMat.uniforms.uSpinDir.value = 1.0;
+    diskMat.uniforms.uDensityCompensation.value = 0.86;
+    diskMat.uniforms.uDopplerStrength.value = 0.34;
+    diskMat.uniforms.uHorizonRadius.value = MINI_BH_TARGET_HORIZON_R;
+    diskMat.uniforms.uTemperatureNorm.value = MINI_BH_TEMP_NORM;
+    diskMat.uniforms.uBlurSoftness.value = DEFAULT_BH3_CONFIG.blurSoftness;
+    diskMat.uniforms.uContrast.value = DEFAULT_BH3_CONFIG.contrast;
+    const diskPoints = new THREE.Points(bhOrbDiskPtsGeo, diskMat);
+    diskPoints.frustumCulled = false;
+    diskPoints.renderOrder = 5;
+    tiltGroup.add(diskPoints);
+
+    const dustMat = createCinematicDustShroudMaterial(softSprite, pixelRatio);
+    dustMat.uniforms.uHorizonRadius.value = MINI_BH_TARGET_HORIZON_R;
+    dustMat.uniforms.uGlowExtent.value = MINI_BH_GLOW_EXTENT;
+    dustMat.uniforms.uDustDensity.value = 0.85;
+    dustMat.uniforms.uSwirlIntensity.value = DEFAULT_BH3_CONFIG.swirlIntensity;
+    dustMat.uniforms.uSpinDir.value = 1.0;
+    dustMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+    dustMat.uniforms.uBlurSoftness.value = DEFAULT_BH3_CONFIG.blurSoftness;
+    const dustPoints = new THREE.Points(bhOrbDustPtsGeo, dustMat);
+    dustPoints.frustumCulled = false;
+    dustPoints.renderOrder = 4;
+    dustPoints.visible = DEFAULT_BH3_CONFIG.showDustShroud;
+    tiltGroup.add(dustPoints);
+
     bhGroup.visible = false;
     scene.add(bhGroup);
 
-    materials.push(horizonMat, lensingMat, diskMat, photonMat, ringMat);
+    materials.push(horizonMat, occMat, lensingMat, photonMat, plasmaMat, diskMat, dustMat);
     miniBlackHolePool.push({
       group: bhGroup,
+      visualGroup,
       horizonMat,
+      occMesh,
       lensingMesh,
       lensingMat,
-      diskGroup,
-      diskMat,
+      photonMesh,
       photonMat,
-      ringPoints,
-      ringMat,
+      tiltGroup,
+      plasmaMat,
+      diskMat,
+      dustMat,
       active: false,
       age: 0,
+      diskTime: 0,
       suctionDuration: 5.0,
       collapseDuration: 0.75,
       flightTime: 0,
@@ -5403,10 +6545,11 @@ export function initBlackHoleScene(
     mesh: THREE.Mesh;
     mat: THREE.ShaderMaterial;
   } {
-    const geo = new THREE.SphereGeometry(radius * 1.18, 32, 32);
-    const mat = createPlanetAtmosphereMaterial(0xff9933, 0.0, 2.2);
+    const geo = new THREE.SphereGeometry(radius * 1.24, 40, 32);
+    const mat = createAtmosphericAblationMaterial();
     const mesh = new THREE.Mesh(geo, mat);
     mesh.visible = false;
+    mesh.renderOrder = 5;
     group.add(mesh);
     geometries.push(geo);
     materials.push(mat);
@@ -5549,6 +6692,8 @@ export function initBlackHoleScene(
   const ringedSphereGeo = new THREE.SphereGeometry(0.92, 64, 64);
   const ringedSphereMat = new THREE.MeshStandardMaterial({
     map: ringedTextures.planetMap,
+    bumpMap: ringedTextures.planetBumpMap,
+    bumpScale: 0.042,
     roughness: 0.68,
     metalness: 0.05,
     emissive: new THREE.Color('#2a1d10'),
@@ -6044,6 +7189,11 @@ export function initBlackHoleScene(
     return im;
   });
 
+  const astClassDirty: boolean[] = astMeshes.map(() => false);
+  const activeAsteroidsBuf: AsteroidState[] = [];
+  const extraBhPool: Array<{ pos: THREE.Vector3; horizon: number }> = [];
+  const extraBhListBuf: Array<{ pos: THREE.Vector3; horizon: number }> = [];
+
   const asteroidStates: AsteroidState[] = [];
   const randBelt = createSeededRandom(7890);
 
@@ -6052,6 +7202,7 @@ export function initBlackHoleScene(
     _scaleVec.setScalar(0.0001);
     _mat4.compose(st.pos, _quat, _scaleVec);
     astMeshes[st.classIndex].setMatrixAt(st.instanceIndex, _mat4);
+    astClassDirty[st.classIndex] = true;
   };
 
   const resetSingleAsteroid = (st: AsteroidState, isRespawn: boolean) => {
@@ -6490,8 +7641,9 @@ export function initBlackHoleScene(
   const oceanSphereMat = new THREE.MeshStandardMaterial({
     map: oceanTex.map,
     bumpMap: oceanTex.bumpMap,
-    bumpScale: 0.062,
-    roughness: 0.36,
+    bumpScale: 0.068,
+    roughnessMap: oceanTex.roughnessMap,
+    roughness: 0.72,
     metalness: 0.18,
     emissive: new THREE.Color('#0a3252'),
     emissiveIntensity: 0.32,
@@ -6500,6 +7652,20 @@ export function initBlackHoleScene(
   oceanBaseVisual.add(oceanMesh);
   geometries.push(oceanSphereGeo);
   materials.push(oceanSphereMat);
+
+  const oceanCloudGeo = new THREE.SphereGeometry(0.706, 40, 40);
+  const oceanCloudMat = new THREE.MeshStandardMaterial({
+    map: texBank.clouds.white,
+    transparent: true,
+    opacity: 0.64,
+    roughness: 0.92,
+    metalness: 0.0,
+    depthWrite: false,
+  });
+  const oceanCloudMesh = new THREE.Mesh(oceanCloudGeo, oceanCloudMat);
+  oceanBaseVisual.add(oceanCloudMesh);
+  geometries.push(oceanCloudGeo);
+  materials.push(oceanCloudMat);
 
   const oceanAtmoGeo = new THREE.SphereGeometry(0.74, 40, 40);
   const oceanAtmoMat = createPlanetAtmosphereMaterial(0x38bdf8, 1.0, 2.9);
@@ -6559,6 +7725,7 @@ export function initBlackHoleScene(
     evolvedResources: null,
     spinMesh: oceanMesh,
     baseSpinMesh: oceanMesh,
+    cloudMesh: oceanCloudMesh,
     spinSpeed: 0.72,
     bowShockMesh: oceanBow.mesh,
     bowShockMat: oceanBow.mat,
@@ -6605,17 +7772,32 @@ export function initBlackHoleScene(
   const emeraldSphereMat = new THREE.MeshStandardMaterial({
     map: emeraldTex.map,
     bumpMap: emeraldTex.bumpMap,
-    bumpScale: 0.085,
+    bumpScale: 0.088,
+    roughnessMap: emeraldTex.roughnessMap,
     emissiveMap: emeraldTex.emissiveMap ?? null,
     emissive: new THREE.Color('#34d399'),
     emissiveIntensity: 0.9,
-    roughness: 0.54,
+    roughness: 0.72,
     metalness: 0.12,
   });
   const emeraldMesh = new THREE.Mesh(emeraldSphereGeo, emeraldSphereMat);
   emeraldBaseVisual.add(emeraldMesh);
   geometries.push(emeraldSphereGeo);
   materials.push(emeraldSphereMat);
+
+  const emeraldCloudGeo = new THREE.SphereGeometry(0.665, 40, 40);
+  const emeraldCloudMat = new THREE.MeshStandardMaterial({
+    map: texBank.clouds.biolum,
+    transparent: true,
+    opacity: 0.56,
+    roughness: 0.92,
+    metalness: 0.0,
+    depthWrite: false,
+  });
+  const emeraldCloudMesh = new THREE.Mesh(emeraldCloudGeo, emeraldCloudMat);
+  emeraldBaseVisual.add(emeraldCloudMesh);
+  geometries.push(emeraldCloudGeo);
+  materials.push(emeraldCloudMat);
 
   const emeraldAtmoGeo = new THREE.SphereGeometry(0.7, 40, 40);
   const emeraldAtmoMat = createPlanetAtmosphereMaterial(0x34d399, 0.98, 2.9);
@@ -6692,6 +7874,7 @@ export function initBlackHoleScene(
     evolvedResources: null,
     spinMesh: emeraldMesh,
     baseSpinMesh: emeraldMesh,
+    cloudMesh: emeraldCloudMesh,
     spinSpeed: 0.55,
     bowShockMesh: emeraldBow.mesh,
     bowShockMat: emeraldBow.mat,
@@ -6736,6 +7919,8 @@ export function initBlackHoleScene(
   const iceSphereGeo = new THREE.SphereGeometry(0.84, 56, 56);
   const iceSphereMat = new THREE.MeshStandardMaterial({
     map: texBank.ringIce.planetMap,
+    bumpMap: texBank.ringIce.planetBumpMap,
+    bumpScale: 0.042,
     roughness: 0.52,
     metalness: 0.1,
     emissive: new THREE.Color('#0f3654'),
@@ -6872,7 +8057,8 @@ export function initBlackHoleScene(
   const violetSphereMat = new THREE.MeshStandardMaterial({
     map: violetTex.map,
     bumpMap: violetTex.bumpMap,
-    bumpScale: 0.055,
+    bumpScale: 0.058,
+    roughnessMap: violetTex.roughnessMap,
     roughness: 0.56,
     metalness: 0.08,
     emissive: new THREE.Color('#3b1263'),
@@ -7026,7 +8212,51 @@ export function initBlackHoleScene(
     'emerald_jungle',
     'amethyst_geode',
     'neon_storm_giant',
+    'earth_prime',
+    'ecumenopolis',
+    'bioluminescent_abyss',
+    'molten_slag',
+    'storm_super_jupiter',
+    'shattered_tectonic',
   ];
+
+  const GAS_GIANT_ARCHETYPE_SET = new Set<RandomPlanetArchetype>([
+    'gas_amber',
+    'violet_storm',
+    'ringed_ice',
+    'toxic_sulfur',
+    'magenta_nebula_gas',
+    'neon_storm_giant',
+    'storm_super_jupiter',
+  ]);
+
+  function isBodyGasGiant(body: DynamicBodySpec): boolean {
+    if (body.isHostStar || body.singularityForm !== 'none') return false;
+    if (body.key === 'ringed' || body.key === 'ice_ringed' || body.key === 'violet_gas') return true;
+    return Boolean(body.archetypeTag && GAS_GIANT_ARCHETYPE_SET.has(body.archetypeTag));
+  }
+
+  function getBodyGasColorHex(body: DynamicBodySpec): number {
+    if (body.key === 'ringed') return 0xf59e0b;
+    if (body.key === 'ice_ringed') return 0x67e8f9;
+    if (body.key === 'violet_gas') return 0xc084fc;
+    if (body.archetypeTag) return ARCHETYPE_INFO[body.archetypeTag].atmoHex;
+    return 0xf59e0b;
+  }
+
+  function getBodyExplosionTintHex(body: DynamicBodySpec): number {
+    if (body.singularityForm === 'mini_wh') return 0x38bdf8;
+    if (body.singularityForm === 'mini_bh') return 0xa855f7;
+    if (body.isHostStar) return 0xffaa33;
+    if (body.key === 'magma' || body.key === 'crimson') return 0xff6b1a;
+    if (body.key === 'ocean') return 0x38bdf8;
+    if (body.key === 'emerald') return 0x34d399;
+    if (body.key === 'ringed') return 0xf59e0b;
+    if (body.key === 'ice_ringed') return 0x67e8f9;
+    if (body.key === 'violet_gas') return 0xc084fc;
+    if (body.archetypeTag) return ARCHETYPE_INFO[body.archetypeTag].atmoHex;
+    return 0xff7a29;
+  }
 
   const customBlackHoles: CustomBlackHoleSpec[] = [];
   let customBhCounter = 0;
@@ -7175,6 +8405,11 @@ export function initBlackHoleScene(
     spec.rootGroup.scale.setScalar(THREE.MathUtils.clamp(c.size, 0.35, 5.0));
     spec.rootGroup.visible = activeVisible;
 
+    const horScale = THREE.MathUtils.clamp(c.horizonScale ?? 1.0, 0.5, 2.5);
+    spec.horizonMesh.scale.setScalar(horScale);
+    spec.occMesh.scale.setScalar(horScale);
+    spec.photonTorus.scale.setScalar(horScale);
+
     spec.tiltGroup.rotation.set(
       THREE.MathUtils.degToRad(THREE.MathUtils.clamp(c.tiltAngle, -85, 85)),
       THREE.MathUtils.degToRad(c.yawAngle),
@@ -7184,7 +8419,8 @@ export function initBlackHoleScene(
     const spinSign = c.spinDirection >= 0 ? 1.0 : -1.0;
     const tempNorm = THREE.MathUtils.clamp((c.temperatureKelvin - 3500) / (45000 - 3500), 0, 1);
     const glowExt = THREE.MathUtils.clamp(c.diskGlowSize, 0.45, 3.5);
-    const particleCount = THREE.MathUtils.clamp(Math.round(c.diskParticleCount), 10000, MAX_BH3_PARTICLES);
+    const lodFrac = getLodParticleFraction(spec.lodLevel);
+    const particleCount = THREE.MathUtils.clamp(Math.round(c.diskParticleCount * lodFrac), 6000, MAX_BH3_PARTICLES);
 
     spec.diskGeo.setDrawRange(0, particleCount);
     spec.starGeo.setDrawRange(0, 0);
@@ -7193,9 +8429,10 @@ export function initBlackHoleScene(
     spec.diskPoints.visible = c.showDisk ?? true;
     spec.lensingQuad.visible = c.showLensing ?? true;
     spec.photonTorus.visible = c.showLensing ?? true;
-    spec.dustPoints.visible = (c.showDustShroud ?? true) && c.dustDensity > 0.01;
+    spec.dustPoints.visible = (c.showDustShroud ?? false) && c.dustDensity > 0.01 && spec.lodLevel < 2;
+    const jetInt = THREE.MathUtils.clamp(c.jetIntensity ?? 1.0, 0.0, 3.0);
     if (spec.jetsGroup) {
-      spec.jetsGroup.visible = Boolean(c.showJets);
+      spec.jetsGroup.visible = Boolean(c.showJets) && jetInt > 0.01;
     }
 
     // Color channels
@@ -7247,18 +8484,19 @@ export function initBlackHoleScene(
     }
     spec.photonMat.opacity = Math.min(0.9, 0.42 * Math.pow(Math.max(c.lensingIntensity, 0.1), 0.65));
 
-    const rEff = spec.baseHorizonRadius * THREE.MathUtils.clamp(c.size, 0.35, 5.0);
+    const rEff = spec.baseHorizonRadius * THREE.MathUtils.clamp(c.size, 0.35, 5.0) * horScale;
     spec.pointLight.intensity = c.visible ? 120 * Math.max(c.diskBrightness, 0.1) * Math.max(c.glowIntensity, 0.1) : 0;
     spec.pointLight.distance = 155 * THREE.MathUtils.clamp(c.size, 0.35, 5.0) * Math.max(1.0, glowExt * 1.15);
 
     if (spec.jetSheathMat && spec.jetCoreMat && spec.jetSpineMat) {
       const jTint = c.diskGlowColor.toLowerCase() === '#ffffff' ? '#ffffff' : c.diskGlowColor;
+      const jetBri = c.diskBrightness * Math.max(c.glowIntensity, 0.45) * jetInt;
       spec.jetSheathMat.uniforms.uJetTint.value.set(jTint);
       spec.jetCoreMat.uniforms.uJetTint.value.set(jTint);
       spec.jetSpineMat.uniforms.uJetTint.value.set(jTint);
-      spec.jetSheathMat.uniforms.uBrightness.value = c.diskBrightness * Math.max(c.glowIntensity, 0.45);
-      spec.jetCoreMat.uniforms.uBrightness.value = c.diskBrightness * Math.max(c.glowIntensity, 0.45);
-      spec.jetSpineMat.uniforms.uBrightness.value = c.diskBrightness * Math.max(c.glowIntensity, 0.45);
+      spec.jetSheathMat.uniforms.uBrightness.value = jetBri;
+      spec.jetCoreMat.uniforms.uBrightness.value = jetBri;
+      spec.jetSpineMat.uniforms.uBrightness.value = jetBri;
       spec.jetSheathMat.uniforms.uSpinDir.value = spinSign;
       spec.jetCoreMat.uniforms.uSpinDir.value = spinSign;
       spec.jetSpineMat.uniforms.uSpinDir.value = spinSign;
@@ -7332,7 +8570,7 @@ export function initBlackHoleScene(
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
 
-    const baseHorR = horizonRadius;
+    const baseHorR = 2.56;
 
     // 1. Local Softly Feathered Cosmic Navy Backdrop
     const bgGeo = new THREE.PlaneGeometry(92, 92);
@@ -7352,7 +8590,7 @@ export function initBlackHoleScene(
     cGeos.push(horGeo);
     cMats.push(horMat);
 
-    const occGeo = new THREE.SphereGeometry(1.94, 48, 48);
+    const occGeo = new THREE.SphereGeometry(2.50, 48, 48);
     const occMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
     const occMesh = new THREE.Mesh(occGeo, occMat);
     occMesh.renderOrder = 7;
@@ -7370,7 +8608,7 @@ export function initBlackHoleScene(
     cMats.push(lensMat);
 
     // 4. Crisp Einstein Photon Torus Ring
-    const phGeo = new THREE.TorusGeometry(2.23, 0.048, 16, 120);
+    const phGeo = new THREE.TorusGeometry(2.63, 0.048, 16, 120);
     const phMat = new THREE.MeshBasicMaterial({
       color: 0xdbeafe,
       transparent: true,
@@ -7394,7 +8632,7 @@ export function initBlackHoleScene(
     tiltGroup.rotation.order = 'YXZ';
     rootGroup.add(tiltGroup);
 
-    const pGeo = buildFlaredPlasmaDiskGeometry(2.20, 35.0);
+    const pGeo = buildFlaredPlasmaDiskGeometry(2.62, 35.0);
     const pMat = createCinematicPlasmaDiskMaterial();
     const pDisk = new THREE.Mesh(pGeo, pMat);
     pDisk.renderOrder = 4;
@@ -7422,17 +8660,17 @@ export function initBlackHoleScene(
 
     for (let i = 0; i < partN; i++) {
       const u = rand3();
-      const r = 2.26 + Math.pow(u, 1.48) * 23.4;
+      const r = 2.68 + Math.pow(u, 1.48) * 23.4;
       const a = rand3() * Math.PI * 2;
       const sp = (1.72 / Math.pow(r, 1.14)) * (0.9 + rand3() * 0.2);
       const vSpread = (rand3() + rand3() + rand3()) / 3 - 0.5;
       const eqPuff = Math.exp(-Math.pow((r - 4.3) / 9.4, 2.0));
       const outerTaper = THREE.MathUtils.lerp(1.0, 0.28, THREE.MathUtils.smoothstep(r, 7.2, 25.0));
-      const innerPinch = THREE.MathUtils.smoothstep(r, 2.20, 3.0);
+      const innerPinch = THREE.MathUtils.smoothstep(r, 2.62, 3.42);
       const diskThick = (0.24 + (0.48 + 0.78 * eqPuff) * innerPinch) * outerTaper * (0.68 + rand3() * 0.64);
       const h = vSpread * diskThick * 2.0;
 
-      const tN = THREE.MathUtils.clamp((r - 2.26) / 22.4, 0, 1);
+      const tN = THREE.MathUtils.clamp((r - 2.68) / 22.4, 0, 1);
       if (tN < 0.11) tempColor.lerpColors(c3IceWhite, c3Champagne, tN / 0.11);
       else if (tN < 0.32) tempColor.lerpColors(c3Champagne, c3Orange, (tN - 0.11) / 0.21);
       else if (tN < 0.68) tempColor.lerpColors(c3Orange, c3Crimson, (tN - 0.32) / 0.36);
@@ -7491,11 +8729,11 @@ export function initBlackHoleScene(
     const cDustBlue = new THREE.Color('#3b5998');
 
     for (let i = 0; i < dustCount; i++) {
-      const r = 2.6 + Math.pow(rand3Dust(), 1.32) * 25.5;
+      const r = 2.95 + Math.pow(rand3Dust(), 1.32) * 25.5;
       const a = rand3Dust() * Math.PI * 2;
       const sp = (0.94 / Math.pow(r, 1.05)) * (0.85 + rand3Dust() * 0.35);
       const h = ((rand3Dust() + rand3Dust()) * 0.5 - 0.5) * (1.1 + r * 0.13);
-      const tN = THREE.MathUtils.clamp((r - 2.6) / 25.5, 0, 1);
+      const tN = THREE.MathUtils.clamp((r - 2.95) / 25.5, 0, 1);
       if (tN < 0.45) tempColor.lerpColors(cDustAmber, cDustRust, tN / 0.45);
       else tempColor.lerpColors(cDustRust, cDustBlue, (tN - 0.45) / 0.55);
 
@@ -7529,6 +8767,7 @@ export function initBlackHoleScene(
     const dstPoints = new THREE.Points(dstGeo, dstMat);
     dstPoints.frustumCulled = false;
     dstPoints.renderOrder = 4;
+    dstPoints.visible = false;
     tiltGroup.add(dstPoints);
     cGeos.push(dstGeo);
     cMats.push(dstMat);
@@ -7589,9 +8828,9 @@ export function initBlackHoleScene(
     // 8b. Bipolar Relativistic Polar Jets (toggled via showJets / "Tia cực")
     const cJetsGroup = new THREE.Group();
     tiltGroup.add(cJetsGroup);
-    const cJetOutGeo = buildParabolicJetGeometry(26.5, 0.24, 2.5, 40, 22, 1.84);
-    const cJetInGeo = buildParabolicJetGeometry(24.5, 0.13, 1.14, 32, 20, 1.86);
-    const cJetSpGeo = buildParabolicJetGeometry(22.0, 0.08, 0.42, 24, 18, 1.9);
+    const cJetOutGeo = buildParabolicJetGeometry(26.5, 0.24, 2.5, 40, 22, 2.18);
+    const cJetInGeo = buildParabolicJetGeometry(24.5, 0.13, 1.14, 32, 20, 2.20);
+    const cJetSpGeo = buildParabolicJetGeometry(22.0, 0.08, 0.42, 24, 18, 2.24);
     const cJetSheathMat = createQuasarPolarJetMaterial(0xffe7c2, 0xff7b1c);
     const cJetCoreMat = createQuasarPolarJetMaterial(0xfff7e6, 0xfbbf24);
     const cJetSpineMat = createQuasarPolarJetMaterial(0xffffff, 0xfde68a);
@@ -7617,7 +8856,7 @@ export function initBlackHoleScene(
     cMats.push(cJetSheathMat, cJetCoreMat, cJetSpineMat);
 
     // 9. Raycast Selection Proxy
-    const pGeo2 = new THREE.SphereGeometry(2.55, 16, 16);
+    const pGeo2 = new THREE.SphereGeometry(2.80, 16, 16);
     const pMesh2 = new THREE.Mesh(pGeo2, proxyMat);
     pMesh2.layers.set(1);
     pMesh2.userData.inspectId = id;
@@ -7631,7 +8870,9 @@ export function initBlackHoleScene(
       isPrimary,
       config: { ...cfgInput },
       pos: new THREE.Vector3(cfgInput.posX, cfgInput.posY, cfgInput.posZ),
+      vel: new THREE.Vector3(),
       baseHorizonRadius: baseHorR,
+      lodLevel: 0,
       simElapsed: 0,
       diskSimElapsed: 0,
       rootGroup,
@@ -7639,6 +8880,7 @@ export function initBlackHoleScene(
       backdropQuad: bgQuad,
       backdropMat: bgMat,
       horizonMesh: horMesh,
+      occMesh,
       horizonMat: horMat,
       occMat,
       lensingQuad: lensQuad,
@@ -7730,6 +8972,15 @@ export function initBlackHoleScene(
       posZ: Number((src.config.posZ + Math.sin(angle) * offsetR).toFixed(1)),
     };
     const clone = createCinematicBlackHoleInstance(newId, newLabel, false, cloneCfg);
+    const rel = clone.pos.clone().sub(bh1Pos);
+    const tangent = new THREE.Vector3(-rel.z, 0, rel.x);
+    if (tangent.lengthSq() < 0.001) tangent.set(0, 0, 1);
+    tangent.normalize();
+    const speedOrb = Math.sqrt(
+      (MU_GRAVITY * Math.pow(Math.max(currentBhScale, 0.5), 1.2) * (1.0 + cloneCfg.massRatio * 0.25)) /
+        Math.max(rel.length(), 6.0),
+    );
+    clone.vel.copy(tangent).multiplyScalar(speedOrb);
     cinematicBlackHoles.push(clone);
     notifyCustomCatalog();
     notifyCinematicBlackHoles();
@@ -7791,19 +9042,74 @@ export function initBlackHoleScene(
     config.pilotShipClass === 'fortress' ? playerFortressLevel : playerCruiserLevel;
   const getActivePlayerMaxLevel = () => 35;
   const getPlayerMaxHpForClass = (cls: PilotShipClass, lv: number) => {
-    const cLv = cls === 'fortress' ? Math.min(lv, 20) : Math.min(lv, 10);
-    return cls === 'fortress' ? 6500 + (cLv - 1) * 1100 : 2200 + (cLv - 1) * 480;
+    const cLv = Math.min(Math.max(1, lv), 35);
+    return cls === 'fortress' ? 24000 + (cLv - 1) * 3800 : 8500 + (cLv - 1) * 1650;
   };
   const getPlayerMaxHp = () =>
     config.pilotShipClass === 'fortress'
       ? getPlayerMaxHpForClass('fortress', playerFortressLevel)
       : getPlayerMaxHpForClass('cruiser', playerCruiserLevel);
-  let playerHp = 2200;
+  let playerHp = 8500;
   const activeFleets: SpaceFleet[] = [];
+
+  const PLAYER_SHIELD_MAX_LAYERS = 3;
+  const PLAYER_SHIELD_PANELS_PER_LAYER = 4;
+  interface PlayerShieldLayerState {
+    hp: number;
+    maxHp: number;
+    hitFlash: number;
+    interceptTimer: number;
+    interceptDir: THREE.Vector3;
+  }
+  const getPlayerShieldEvoTier = (lv: number) => Math.floor(Math.min(Math.max(1, lv), 35) / 5);
+  const getPlayerShieldLayerMaxHp = (cls: PilotShipClass, lv: number, layerIdx: number) => {
+    const cLv = Math.min(Math.max(1, lv), 35);
+    const evoTier = getPlayerShieldEvoTier(cLv);
+    const base = cls === 'fortress' ? 6200 + (cLv - 1) * 1150 : 2400 + (cLv - 1) * 520;
+    return Math.round(base * (1 + evoTier * 0.28) * (1 + layerIdx * 0.14));
+  };
+  const playerShieldLayersState: PlayerShieldLayerState[] = Array.from(
+    { length: PLAYER_SHIELD_MAX_LAYERS },
+    (_, li) => {
+      const mHp = getPlayerShieldLayerMaxHp(initialConfig.pilotShipClass ?? 'cruiser', 1, li);
+      return {
+        hp: mHp,
+        maxHp: mHp,
+        hitFlash: 0,
+        interceptTimer: 0,
+        interceptDir: new THREE.Vector3(0, 0, 1),
+      };
+    },
+  );
+  let playerShieldRechargeTimer = 0;
+  let playerCombatAlertTimer = 0;
+
+  function syncPlayerShieldStats(resetCharge = false, prevEvoTier?: number) {
+    const cls = config.pilotShipClass;
+    const lv = getActivePlayerLevel();
+    const nextEvoTier = getPlayerShieldEvoTier(lv);
+    const evolvedMilestone = prevEvoTier !== undefined && nextEvoTier > prevEvoTier;
+    for (let li = 0; li < PLAYER_SHIELD_MAX_LAYERS; li++) {
+      const st = playerShieldLayersState[li];
+      const nextMax = getPlayerShieldLayerMaxHp(cls, lv, li);
+      if (resetCharge || evolvedMilestone) {
+        st.maxHp = nextMax;
+        st.hp = nextMax;
+      } else {
+        const delta = Math.max(0, nextMax - st.maxHp);
+        st.maxHp = nextMax;
+        st.hp = Math.min(nextMax, st.hp + delta * 0.65);
+      }
+    }
+    if (resetCharge || evolvedMilestone) {
+      playerShieldRechargeTimer = 0;
+    }
+  }
 
   let shipUpgradeNoticeCounter = 0;
   let prevCruiserVisualTier = 0;
   let prevCruiserOverlordRank = 0;
+  let prevCruiserLeTierIdx = 0;
   let prevFortressVisualTier = 0;
   let prevFortressOverlordRank = 0;
 
@@ -7811,49 +9117,85 @@ export function initBlackHoleScene(
     const cInfo = getVisualTierForLevel(playerCruiserLevel);
     const fInfo = getVisualTierForLevel(playerFortressLevel);
 
+    const cruiserUseSpecial =
+      cruiserFighterSpecialRoot.visible || cruiserGunmetalSpecialRoot.visible;
+    const cruiserUseCustom =
+      cruiserUseSpecial ||
+      (cruiserCustomRoot.visible && cruiserCustomHandle !== null);
+    const fortressUseCustom = fortressCustomRoot.visible && fortressCustomHandle !== null;
+
     for (let i = 0; i < cruiserTierGroups.length; i++) {
-      cruiserTierGroups[i].visible = cInfo.tierIndex >= i + 1;
+      cruiserTierGroups[i].visible = !cruiserUseCustom && cInfo.tierIndex >= i + 1;
     }
     for (let i = 0; i < cruiserOverlordExtras.length; i++) {
-      cruiserOverlordExtras[i].visible = cInfo.overlordExtraRank >= i + 1;
+      cruiserOverlordExtras[i].visible = !cruiserUseCustom && cInfo.overlordExtraRank >= i + 1;
+    }
+    if (!cruiserUseSpecial) {
+      cruiserCustomHandle?.syncTierVisibility(cInfo.tierIndex, cInfo.overlordExtraRank);
+    }
+    if (cruiserGunmetalSpecialRoot.visible && gunmetalSpecialHandle) {
+      gunmetalSpecialHandle.setLevel(playerCruiserLevel, !triggerAssembly);
     }
 
     for (let i = 0; i < fortressTierGroups.length; i++) {
-      fortressTierGroups[i].visible = fInfo.tierIndex >= i + 1;
+      fortressTierGroups[i].visible = !fortressUseCustom && fInfo.tierIndex >= i + 1;
     }
     for (let i = 0; i < fortressOverlordExtras.length; i++) {
-      fortressOverlordExtras[i].visible = fInfo.overlordExtraRank >= i + 1;
+      fortressOverlordExtras[i].visible = !fortressUseCustom && fInfo.overlordExtraRank >= i + 1;
     }
+    fortressCustomHandle?.syncTierVisibility(fInfo.tierIndex, fInfo.overlordExtraRank);
 
     if (triggerAssembly) {
       if (config.pilotShipClass === 'cruiser') {
-        const tierUp = cInfo.tierIndex > prevCruiserVisualTier;
-        const rankUp = cInfo.overlordExtraRank > prevCruiserOverlordRank;
-        if (tierUp || rankUp) {
-          const targetGroup = tierUp
-            ? cruiserTierGroups[cInfo.tierIndex - 1]
-            : cruiserOverlordExtras[cInfo.overlordExtraRank - 1];
-          if (targetGroup && config.pilotMode) {
-            playerTierAnimator.triggerGroupAssembly(targetGroup, playerCruiserGroup, 0.95);
-          }
-          if (config.pilotMode) {
+        if (cruiserGunmetalSpecialRoot.visible) {
+          const leInfo = getLEEvolutionTierForLevel(playerCruiserLevel);
+          if (leInfo.tierIndex > prevCruiserLeTierIdx && config.pilotMode) {
             shipUpgradeNoticeCounter += 1;
             callbacks.onShipUpgradeNotice?.({
               id: shipUpgradeNoticeCounter,
-              shipLabel: 'Tuần Dương Hạm',
+              shipLabel: 'Chiến Cơ LE',
               level: playerCruiserLevel,
-              tierName: cInfo.fullName,
-              roman: cInfo.meta.roman,
+              tierName: `${leInfo.meta.name} (LV ${leInfo.meta.minLevel})`,
+              roman: leInfo.meta.roman,
             });
+          }
+        } else {
+          const tierUp = cInfo.tierIndex > prevCruiserVisualTier;
+          const rankUp = cInfo.overlordExtraRank > prevCruiserOverlordRank;
+          if (tierUp || rankUp) {
+            const targetGroup = cruiserUseCustom && cruiserCustomHandle
+              ? tierUp
+                ? cruiserCustomHandle.tierGroups[cInfo.tierIndex - 1]
+                : cruiserCustomHandle.overlordGroups[cInfo.overlordExtraRank - 1]
+              : tierUp
+                ? cruiserTierGroups[cInfo.tierIndex - 1]
+                : cruiserOverlordExtras[cInfo.overlordExtraRank - 1];
+            if (!cruiserUseSpecial && targetGroup && config.pilotMode) {
+              playerTierAnimator.triggerGroupAssembly(targetGroup, playerCruiserGroup, 0.95);
+            }
+            if (config.pilotMode) {
+              shipUpgradeNoticeCounter += 1;
+              callbacks.onShipUpgradeNotice?.({
+                id: shipUpgradeNoticeCounter,
+                shipLabel: 'Tuần Dương Hạm',
+                level: playerCruiserLevel,
+                tierName: cInfo.fullName,
+                roman: cInfo.meta.roman,
+              });
+            }
           }
         }
       } else {
         const tierUp = fInfo.tierIndex > prevFortressVisualTier;
         const rankUp = fInfo.overlordExtraRank > prevFortressOverlordRank;
         if (tierUp || rankUp) {
-          const targetGroup = tierUp
-            ? fortressTierGroups[fInfo.tierIndex - 1]
-            : fortressOverlordExtras[fInfo.overlordExtraRank - 1];
+          const targetGroup = fortressUseCustom && fortressCustomHandle
+            ? tierUp
+              ? fortressCustomHandle.tierGroups[fInfo.tierIndex - 1]
+              : fortressCustomHandle.overlordGroups[fInfo.overlordExtraRank - 1]
+            : tierUp
+              ? fortressTierGroups[fInfo.tierIndex - 1]
+              : fortressOverlordExtras[fInfo.overlordExtraRank - 1];
           if (targetGroup && config.pilotMode) {
             playerTierAnimator.triggerGroupAssembly(targetGroup, playerFortressGroup, 0.95);
           }
@@ -7873,22 +9215,43 @@ export function initBlackHoleScene(
 
     prevCruiserVisualTier = cInfo.tierIndex;
     prevCruiserOverlordRank = cInfo.overlordExtraRank;
+    prevCruiserLeTierIdx = getLEEvolutionTierForLevel(playerCruiserLevel).tierIndex;
     prevFortressVisualTier = fInfo.tierIndex;
     prevFortressOverlordRank = fInfo.overlordExtraRank;
   }
 
   function syncFortressEscortsForLevel(spawnImmediate = false) {
-    const targetCount = getFortressEscortCount(playerFortressLevel);
-    const escortMaxHp = 380 + Math.min(20, playerFortressLevel) * 75;
+    if (!config.pilotEscortsEnabled) {
+      for (let i = 0; i < playerEscorts.length; i++) {
+        playerEscorts[i].mesh.visible = false;
+        playerEscorts[i].state = 'formation';
+        playerEscorts[i].targetShip = null;
+      }
+      return;
+    }
+    const isFortress = config.pilotShipClass === 'fortress';
+    const activeLv = isFortress ? playerFortressLevel : playerCruiserLevel;
+    const formation: PilotEscortFormation = config.pilotEscortFormation ?? 'arrow';
+    const targetCount = getEscortCountForClass(config.pilotShipClass, activeLv);
+    const escortMaxHp = (isFortress ? 760 : 420) + Math.min(35, activeLv) * (isFortress ? 125 : 65);
+    const escortScaleMult = isFortress ? 1.0 : 0.44;
     while (playerEscorts.length < targetCount) {
       const idx = playerEscorts.length;
       const spec = ESCORT_CLASS_ROTATION[idx % ESCORT_CLASS_ROTATION.length];
       const eMesh = buildFleetShipMesh(spec.cls, spec.sc, false, playerEscortBundle);
+      const spinRing = enhanceEscortShipMesh(
+        eMesh,
+        brightEscortPalette,
+        escortAccentGeos,
+        idx,
+        spec.sc,
+      );
       eMesh.visible = false;
       scene.add(eMesh);
       const loc = new THREE.Vector3();
-      computeEscortLocalOffset(idx, targetCount, playerFortressLevel, loc);
+      computeEscortLocalOffset(idx, targetCount, isFortress, activeLv, formation, loc);
       const worldPos = loc.clone().applyQuaternion(playerShipGroup.quaternion).add(playerPos);
+      const indivEscortMaxHp = Math.round(escortMaxHp * (0.9 + ((idx * 29 + targetCount * 7) % 23) * 0.01));
       playerEscorts.push({
         mesh: eMesh,
         pos: worldPos,
@@ -7896,25 +9259,34 @@ export function initBlackHoleScene(
         localOffset: loc,
         fireCooldown: (idx % 5) * 0.14,
         phase: idx * 0.72,
-        hp: escortMaxHp,
-        maxHp: escortMaxHp,
+        hp: indivEscortMaxHp,
+        maxHp: indivEscortMaxHp,
         alive: true,
         respawnTimer: 0,
         radius: spec.sc * 1.45,
+        state: 'formation',
+        targetShip: null,
+        orbitPhase: idx * 1.17,
+        spinRing,
       });
     }
     for (let i = 0; i < targetCount; i++) {
       const esc = playerEscorts[i];
-      computeEscortLocalOffset(i, targetCount, playerFortressLevel, esc.localOffset);
-      if (esc.maxHp !== escortMaxHp) {
+      const indivEscortMaxHp = Math.round(escortMaxHp * (0.9 + ((i * 29 + targetCount * 7) % 23) * 0.01));
+      esc.mesh.scale.setScalar(escortScaleMult);
+      esc.radius = ESCORT_CLASS_ROTATION[i % ESCORT_CLASS_ROTATION.length].sc * 1.45 * escortScaleMult;
+      computeEscortLocalOffset(i, targetCount, isFortress, activeLv, formation, esc.localOffset);
+      if (esc.maxHp !== indivEscortMaxHp) {
         const ratio = esc.maxHp > 0 ? esc.hp / esc.maxHp : 1;
-        esc.maxHp = escortMaxHp;
-        esc.hp = Math.max(1, Math.round(escortMaxHp * ratio));
+        esc.maxHp = indivEscortMaxHp;
+        esc.hp = Math.max(1, Math.round(indivEscortMaxHp * ratio));
       }
       if (spawnImmediate) {
         esc.alive = true;
-        esc.hp = escortMaxHp;
+        esc.hp = indivEscortMaxHp;
         esc.respawnTimer = 0;
+        esc.state = 'formation';
+        esc.targetShip = null;
         esc.pos.copy(esc.localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
         esc.mesh.position.copy(esc.pos);
       }
@@ -7932,6 +9304,9 @@ export function initBlackHoleScene(
     dreadnought: 'Thiết giáp hạm',
     stealth_wing: 'Tàng hình',
     ring_ark: 'Hạm Vòng Ark',
+    support: 'Tàu hỗ trợ',
+    transport: 'Tàu vận tải',
+    recon: 'Tàu trinh sát',
   };
 
   const FLEET_WEAPON_LABELS: Record<PilotWeaponMode, string> = {
@@ -7940,6 +9315,7 @@ export function initBlackHoleScene(
     ion_beam: 'Tia Ion',
     nova_bomb: 'Bom Nova',
     black_hole_orb: 'Hố Đen Mini',
+    magnetic_sphere: 'Pháo Từ Trường',
   };
 
   function emitFleetsSummary(immediate = true) {
@@ -7958,6 +9334,7 @@ export function initBlackHoleScene(
       const baseClass = SHIP_CLASS_VI_LABELS[fl.shipClass] ?? fl.shipClass;
       const modeTag = FLEET_WEAPON_LABELS[fl.currentAttackMode];
       const antiGravTag = fl.civLevel >= 6 ? ' · Kháng hấp dẫn' : '';
+      const mergedTag = fl.mergedCount > 0 ? ` · Hợp nhất x${fl.mergedCount + 1}` : '';
       return {
         id: fl.id,
         factionName: fl.factionName,
@@ -7965,8 +9342,8 @@ export function initBlackHoleScene(
         shipCount: fl.ships.length,
         shipClassLabel:
           fl.upgradeTier > 0
-            ? `Cấp ${fl.civLevel} · ${baseClass} · Bậc ${fl.upgradeTier} · ${modeTag}${antiGravTag}`
-            : `Cấp ${fl.civLevel} · ${baseClass} · ${modeTag}${antiGravTag}`,
+            ? `Cấp ${fl.civLevel} · ${baseClass} · Bậc ${fl.upgradeTier} · ${modeTag}${antiGravTag}${mergedTag}`
+            : `Cấp ${fl.civLevel} · ${baseClass} · ${modeTag}${antiGravTag}${mergedTag}`,
         targetLabel:
           tgt && tgt.group.visible && !tgt.permanentlyAbsorbed ? tgt.label : 'Tuần tra không gian',
         civLevel: fl.civLevel,
@@ -7996,14 +9373,31 @@ export function initBlackHoleScene(
       if (b.civilization && !b.permanentlyAbsorbed) civCount += 1;
     }
     let escortsAlive = 0;
-    const escortsMax =
-      config.pilotShipClass === 'fortress' ? getFortressEscortCount(playerFortressLevel) : 0;
+    let escortsEngaging = 0;
+    const escortsMax = config.pilotEscortsEnabled
+      ? getEscortCountForClass(config.pilotShipClass, getActivePlayerLevel())
+      : 0;
     if (escortsMax > 0) {
       for (let i = 0; i < escortsMax && i < playerEscorts.length; i++) {
-        if (playerEscorts[i].alive) escortsAlive += 1;
+        if (playerEscorts[i].alive) {
+          escortsAlive += 1;
+          if (playerEscorts[i].state === 'engaging') escortsEngaging += 1;
+        }
       }
     }
+    const activeLayersCount = THREE.MathUtils.clamp(config.pilotShieldLayers ?? 2, 1, PLAYER_SHIELD_MAX_LAYERS);
+    let shieldHpSum = 0;
+    let shieldMaxHpSum = 0;
+    for (let li = 0; li < activeLayersCount; li++) {
+      shieldHpSum += Math.max(0, playerShieldLayersState[li].hp);
+      shieldMaxHpSum += playerShieldLayersState[li].maxHp;
+    }
     const activeTierInfo = getVisualTierForLevel(getActivePlayerLevel());
+    const useLeEvoBadge =
+      config.pilotShipClass !== 'fortress' && cruiserGunmetalSpecialRoot.visible;
+    const leTierInfo = useLeEvoBadge
+      ? getLEEvolutionTierForLevel(getActivePlayerLevel())
+      : null;
     callbacks.onPhysicsStats?.(
       absorbedTotal,
       collisionTotal,
@@ -8020,8 +9414,13 @@ export function initBlackHoleScene(
       getActivePlayerMaxLevel(),
       escortsAlive,
       escortsMax,
-      activeTierInfo.fullName,
-      activeTierInfo.meta.roman,
+      leTierInfo ? `${leTierInfo.meta.name} (LV ${leTierInfo.meta.minLevel})` : activeTierInfo.fullName,
+      leTierInfo ? leTierInfo.meta.roman : activeTierInfo.meta.roman,
+      Math.round(shieldHpSum),
+      Math.round(shieldMaxHpSum),
+      getPlayerShieldEvoTier(getActivePlayerLevel()) + 1,
+      playerShieldRechargeTimer > 0,
+      escortsEngaging,
     );
   }
 
@@ -8032,16 +9431,26 @@ export function initBlackHoleScene(
       return body.preferredBranch;
     }
     const tag = body.archetypeTag;
-    if (tag === 'cyber_aurora' || tag === 'neon_storm_giant') {
+    if (tag === 'cyber_aurora' || tag === 'neon_storm_giant' || tag === 'ecumenopolis') {
       return 'pulsar_forge';
     }
-    if (tag === 'emerald_jungle' || tag === 'jade_archipelago') {
+    if (
+      tag === 'emerald_jungle' ||
+      tag === 'jade_archipelago' ||
+      tag === 'earth_prime' ||
+      tag === 'bioluminescent_abyss'
+    ) {
       return 'bio_gaia';
     }
     if (tag === 'bismuth_prism' || tag === 'amethyst_geode') {
       return 'prism_matrix';
     }
-    if (tag === 'crimson_basalt' || tag === 'ruby_crystalline') {
+    if (
+      tag === 'crimson_basalt' ||
+      tag === 'ruby_crystalline' ||
+      tag === 'molten_slag' ||
+      tag === 'shattered_tectonic'
+    ) {
       return 'crimson_titan';
     }
     if (
@@ -8060,7 +9469,12 @@ export function initBlackHoleScene(
     if (tag === 'obsidian_core' || tag === 'iron_core_world') {
       return 'void';
     }
-    if (tag === 'violet_storm' || tag === 'magenta_nebula_gas' || body.key === 'violet_gas') {
+    if (
+      tag === 'violet_storm' ||
+      tag === 'magenta_nebula_gas' ||
+      tag === 'storm_super_jupiter' ||
+      body.key === 'violet_gas'
+    ) {
       return 'nebula';
     }
     if (tag === 'golden_dune_ring' || tag === 'desert_dune') {
@@ -8514,7 +9928,10 @@ export function initBlackHoleScene(
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     evTexs.push(tex);
@@ -9677,22 +11094,6 @@ export function initBlackHoleScene(
     const orbiters: Array<{ obj: THREE.Object3D; speed: number; axis?: 'x' | 'y' | 'z' }> = [];
 
     const r = body.radius;
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    let newSpinMesh: THREE.Object3D = new THREE.Group();
-
-    interface BranchPaletteTheme {
-      lowCore: number;
-      lowMid: number;
-      lowRim: number;
-      midCore: number;
-      midMid: number;
-      midRim: number;
-      highCore: number;
-      highMid: number;
-      highRim: number;
-      jetA: number;
-      jetB: number;
-    }
 
     const themes: Record<ConcreteEvolutionBranch, BranchPaletteTheme> = {
       star: {
@@ -9847,2463 +11248,36 @@ export function initBlackHoleScene(
     const stageFullTitle = BRANCH_STAGE_NAMES[branch][stage] ?? `Cấp ${stage}`;
     const shortStageTitle = stageFullTitle.replace(/\s*\(Cấp \d+\)$/, '');
 
-    // Helper: picks branch-matched planetary CanvasTexture set from pre-baked bank
-    const pickBranchPlanetSet = (variant: 'rocky' | 'ocean' | 'gas' | 'crystal') => {
-      let arch: RandomPlanetArchetype = 'volcanic';
-      if (variant === 'rocky') {
-        arch =
-          branch === 'crystal'
-            ? 'crystal_icy'
-            : branch === 'void'
-              ? 'obsidian_core'
-              : branch === 'nebula'
-                ? 'amethyst_geode'
-                : branch === 'chronos'
-                  ? 'golden_dune_ring'
-                  : branch === 'solar_forge'
-                    ? 'crimson_basalt'
-                    : branch === 'pulsar_forge'
-                      ? 'iron_core_world'
-                      : branch === 'bio_gaia'
-                        ? 'emerald_jungle'
-                        : branch === 'prism_matrix'
-                          ? 'bismuth_prism'
-                          : branch === 'crimson_titan'
-                            ? 'crimson_basalt'
-                            : 'volcanic';
-      } else if (variant === 'ocean') {
-        arch =
-          branch === 'crystal'
-            ? 'arctic_glacier'
-            : branch === 'void'
-              ? 'cyber_aurora'
-              : branch === 'nebula'
-                ? 'jade_archipelago'
-                : branch === 'chronos'
-                  ? 'emerald_jungle'
-                  : branch === 'solar_forge'
-                    ? 'tidal_eyeball'
-                    : branch === 'pulsar_forge'
-                      ? 'cyber_aurora'
-                      : branch === 'bio_gaia'
-                        ? 'jade_archipelago'
-                        : branch === 'prism_matrix'
-                          ? 'bismuth_prism'
-                          : branch === 'crimson_titan'
-                            ? 'volcanic'
-                            : 'oceanic';
-      } else if (variant === 'gas') {
-        arch =
-          branch === 'crystal'
-            ? 'ringed_ice'
-            : branch === 'void'
-              ? 'violet_storm'
-              : branch === 'nebula'
-                ? 'magenta_nebula_gas'
-                : branch === 'chronos'
-                  ? 'gas_amber'
-                  : branch === 'solar_forge'
-                    ? 'toxic_sulfur'
-                    : branch === 'pulsar_forge'
-                      ? 'neon_storm_giant'
-                      : branch === 'bio_gaia'
-                        ? 'emerald_moon'
-                        : branch === 'prism_matrix'
-                          ? 'magenta_nebula_gas'
-                          : branch === 'crimson_titan'
-                            ? 'ruby_crystalline'
-                            : 'neon_storm_giant';
-      } else {
-        arch =
-          branch === 'crystal'
-            ? 'crystal_icy'
-            : branch === 'void'
-              ? 'amethyst_geode'
-              : branch === 'nebula'
-                ? 'bismuth_prism'
-                : branch === 'chronos'
-                  ? 'golden_dune_ring'
-                  : branch === 'solar_forge'
-                    ? 'ruby_crystalline'
-                    : branch === 'pulsar_forge'
-                      ? 'cyber_aurora'
-                      : branch === 'bio_gaia'
-                        ? 'emerald_jungle'
-                        : branch === 'prism_matrix'
-                          ? 'bismuth_prism'
-                          : branch === 'crimson_titan'
-                            ? 'ruby_crystalline'
-                            : 'bismuth_prism';
-      }
-      return texBank.archetypes[arch];
-    };
-
-    // Helper to build a crisp, un-obscured star core (subtle rim, no blinding white fog sprite)
-    const addStarCoreBundle = (
-      coreRad: number,
-      spotDark: number,
-      flareStr: number,
-      granScale: number,
-      coronaScale = 1.13,
-      haloOpacity = 0.28,
-      lightPower = 38 + stage * 4.5,
-    ): THREE.Group => {
-      const bundleSpin = new THREE.Group();
-      const sGeo = new THREE.SphereGeometry(coreRad, 64, 64);
-      const sMat = createHighDefStarMaterial({
-        coreColor: colCore.getHex(),
-        midColor: colMid.getHex(),
-        rimColor: colRim.getHex(),
-        spotDarkness: spotDark,
-        flareStrength: flareStr,
-        granuleScale: granScale,
-      });
-      const coreMesh = new THREE.Mesh(sGeo, sMat);
-      bundleSpin.add(coreMesh);
-      evGroup.add(bundleSpin);
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-      timeMats.push(sMat);
-
-      const corGeo = new THREE.SphereGeometry(coreRad * coronaScale, 40, 40);
-      const corMat = createPlanetAtmosphereMaterial(colRim.getHex(), 1.05 + stageNorm * 0.3, 2.65);
-      evGroup.add(new THREE.Mesh(corGeo, corMat));
-      evGeos.push(corGeo);
-      evMats.push(corMat);
-
-      if (haloOpacity > 0.02) {
-        const haloMat = new THREE.SpriteMaterial({
-          map: softSprite,
-          color: colRim.getHex(),
-          transparent: true,
-          opacity: haloOpacity,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const haloSpr = new THREE.Sprite(haloMat);
-        haloSpr.scale.set(coreRad * 2.55, coreRad * 2.55, 1);
-        evGroup.add(haloSpr);
-        evMats.push(haloMat);
-      }
-
-      return bundleSpin;
-    };
-
     const stageTechTex = makeEngravedTechTexture(th.jetA, colRim.getHex(), evTexs);
-
-    if (
-      branch === 'pulsar_forge' ||
-      branch === 'bio_gaia' ||
-      branch === 'prism_matrix' ||
-      branch === 'crimson_titan'
-    ) {
-      const glowHex = colRim.getHex();
-      const midHex = colMid.getHex();
-      const coreHex = colCore.getHex();
-      const coreScale = 0.72 + stageNorm * 0.42;
-
-      if (branch === 'pulsar_forge') {
-        // Sao Neutron Từ Trường: Dipole Flux Arches, Helmholtz Gyro Coils, Tilted Lighthouse Cones
-        if (stage <= 2) {
-          const texSet = pickBranchPlanetSet('rocky');
-          const sGeo = new THREE.SphereGeometry(r * 0.96, 56, 56);
-          const sMat = new THREE.MeshStandardMaterial({
-            map: texSet.map,
-            bumpMap: texSet.bumpMap,
-            bumpScale: 0.125,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.65 + stage * 0.25,
-            metalness: 0.72,
-            roughness: 0.28,
-          });
-          newSpinMesh = new THREE.Mesh(sGeo, sMat);
-          evGroup.add(newSpinMesh);
-          evGeos.push(sGeo);
-          evMats.push(sMat);
-        } else {
-          newSpinMesh = addStarCoreBundle(
-            r * coreScale * 0.86,
-            0.08,
-            1.35 + stageNorm * 0.5,
-            7.2,
-            1.14,
-            0.26,
-          );
-        }
-
-        // Magnetic dipole flux meridian arcs sweeping from North pole to South pole
-        const arcCount = Math.min(12, 3 + Math.floor(stage * 0.55));
-        const arcMat = createEnergyFilamentShaderMaterial(th.jetA, coreHex, 2.2 + stageNorm * 1.4, 0.82);
-        evMats.push(arcMat);
-        timeMats.push(arcMat);
-        const arcPivot = new THREE.Group();
-        const arcR = r * (1.28 + stageNorm * 0.62);
-        for (let k = 0; k < arcCount; k++) {
-          const ang = (k / arcCount) * Math.PI * 2;
-          const pts: THREE.Vector3[] = [];
-          for (let j = 0; j <= 18; j++) {
-            const t = (j / 18) * Math.PI;
-            const sinT = Math.sin(t);
-            const rDip = r * 0.7 + arcR * sinT * sinT;
-            const x = Math.cos(ang) * rDip * sinT;
-            const z = Math.sin(ang) * rDip * sinT;
-            const y = rDip * Math.cos(t) * 0.92;
-            pts.push(new THREE.Vector3(x, y, z));
-          }
-          const curve = new THREE.CatmullRomCurve3(pts);
-          const tGeo = new THREE.TubeGeometry(curve, 24, r * (0.022 + stageNorm * 0.015), 7, false);
-          evGeos.push(tGeo);
-          arcPivot.add(new THREE.Mesh(tGeo, arcMat));
-        }
-        evGroup.add(arcPivot);
-        orbiters.push({ obj: arcPivot, speed: 0.55 + stageNorm * 0.35, axis: 'y' });
-
-        // Multi-axis Helmholtz capacitor rings (stages 3+)
-        if (stage >= 3) {
-          const coilCount = stage >= 14 ? 3 : stage >= 7 ? 2 : 1;
-          const coilMat = new THREE.MeshStandardMaterial({
-            map: stageTechTex,
-            color: th.jetB,
-            emissive: new THREE.Color(th.jetA),
-            emissiveIntensity: 0.72,
-            metalness: 0.85,
-            roughness: 0.22,
-          });
-          evMats.push(coilMat);
-          for (let c = 0; c < coilCount; c++) {
-            const cGeo = new THREE.TorusGeometry(r * (1.42 + c * 0.38), r * 0.048, 12, 56);
-            const cMesh = new THREE.Mesh(cGeo, coilMat);
-            const cPivot = new THREE.Group();
-            cPivot.rotation.set(c === 0 ? Math.PI * 0.5 : c * 0.78, c * 0.62, 0.35 * c);
-            cPivot.add(cMesh);
-            evGroup.add(cPivot);
-            evGeos.push(cGeo);
-            orbiters.push({
-              obj: cPivot,
-              speed: (c % 2 === 0 ? 1 : -1) * (0.65 + c * 0.28),
-              axis: c === 1 ? 'x' : 'z',
-            });
-          }
-        }
-
-        // Tilted Relativistic Pulsar Lighthouse Cones (stages 5+)
-        if (stage >= 5) {
-          const beamLen = r * (2.6 + stageNorm * 3.2);
-          const coneGeo = new THREE.ConeGeometry(r * (0.28 + stageNorm * 0.24), beamLen, 24, 1, true);
-          const coneMat = createPolarJetMaterial(th.jetA);
-          evGeos.push(coneGeo);
-          evMats.push(coneMat);
-          timeMats.push(coneMat);
-
-          const beamPivot = new THREE.Group();
-          beamPivot.rotation.z = 0.68; // Magnetic axis tilted relative to spin!
-          const northCone = new THREE.Mesh(coneGeo, coneMat);
-          northCone.rotation.x = Math.PI;
-          northCone.position.y = r * 0.75 + beamLen * 0.5;
-          const southCone = new THREE.Mesh(coneGeo, coneMat);
-          southCone.position.y = -(r * 0.75 + beamLen * 0.5);
-          beamPivot.add(northCone, southCone);
-          evGroup.add(beamPivot);
-          orbiters.push({ obj: beamPivot, speed: 1.45, axis: 'y' });
-        }
-
-        // Orbiting dynamo capacitor nodes & synchrotron disk at higher tiers
-        if (stage >= 8) {
-          const satPivot = new THREE.Group();
-          const satCount = Math.min(8, 2 + Math.floor((stage - 6) / 2));
-          const satGeo = new THREE.OctahedronGeometry(r * 0.16, 0);
-          const satMat = new THREE.MeshStandardMaterial({
-            color: coreHex,
-            emissive: new THREE.Color(th.jetA),
-            emissiveIntensity: 1.15,
-            metalness: 0.7,
-            roughness: 0.2,
-          });
-          evGeos.push(satGeo);
-          evMats.push(satMat);
-          for (let i = 0; i < satCount; i++) {
-            const a = (i / satCount) * Math.PI * 2;
-            const m = new THREE.Mesh(satGeo, satMat);
-            m.position.set(Math.cos(a) * r * 1.95, Math.sin(a * 2) * r * 0.22, Math.sin(a) * r * 1.95);
-            satPivot.add(m);
-          }
-          evGroup.add(satPivot);
-          orbiters.push({ obj: satPivot, speed: -0.82, axis: 'y' });
-        }
-
-        if (stage >= 10) {
-          buildStageParticleRing(
-            evGroup,
-            460 + stage * 42,
-            r * 1.35,
-            r * (2.6 + stageNorm * 1.3),
-            r * 0.26,
-            th.jetA,
-            glowHex,
-            stage >= 15 ? 'spiral_3arm' : 'spiral_arms',
-            0.52,
-            1.6,
-            0.22,
-            -0.18,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-        if (stage >= 16) {
-          buildDualPoleJetPlume(
-            evGroup,
-            r * 0.65,
-            r * 5.6,
-            th.jetA,
-            th.jetB,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-      } else if (branch === 'bio_gaia') {
-        // Cổ Thụ Sinh Quyển: Living Vine Trellises, Blooming Lotus Petal Crown, Giant DNA Double Helix & Spore Halo
-        if (stage <= 2) {
-          const texSet = pickBranchPlanetSet('ocean');
-          const sGeo = new THREE.SphereGeometry(r, 56, 56);
-          const sMat = new THREE.MeshStandardMaterial({
-            map: texSet.map,
-            bumpMap: texSet.bumpMap,
-            bumpScale: 0.125,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.52 + stage * 0.22,
-            roughness: 0.45,
-            metalness: 0.14,
-          });
-          newSpinMesh = new THREE.Mesh(sGeo, sMat);
-          evGroup.add(newSpinMesh);
-          evGeos.push(sGeo);
-          evMats.push(sMat);
-        } else {
-          newSpinMesh = addStarCoreBundle(
-            r * coreScale * 0.9,
-            0.12,
-            1.1 + stageNorm * 0.4,
-            5.8,
-            1.15,
-            0.28,
-          );
-        }
-
-        // Woven living bioluminescent root/vine trellises wrapping the biosphere
-        const vineCount = Math.min(8, 3 + Math.floor(stage / 3));
-        const vineMat = createEnergyFilamentShaderMaterial(th.jetA, th.jetB, 1.35, 0.85);
-        evMats.push(vineMat);
-        timeMats.push(vineMat);
-        const vinePivot = new THREE.Group();
-        for (let v = 0; v < vineCount; v++) {
-          const basePhase = (v / vineCount) * Math.PI * 2;
-          const pts: THREE.Vector3[] = [];
-          for (let j = 0; j <= 28; j++) {
-            const t = (j / 28) * Math.PI;
-            const twist = basePhase + t * 2.4;
-            const rad = r * (1.06 + Math.sin(t * 3) * 0.16 + stageNorm * 0.24);
-            pts.push(
-              new THREE.Vector3(
-                Math.cos(twist) * Math.sin(t) * rad,
-                Math.cos(t) * rad * 1.15,
-                Math.sin(twist) * Math.sin(t) * rad,
-              ),
-            );
-          }
-          const tGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, r * 0.032, 7, false);
-          evGeos.push(tGeo);
-          vinePivot.add(new THREE.Mesh(tGeo, vineMat));
-        }
-        evGroup.add(vinePivot);
-        orbiters.push({ obj: vinePivot, speed: 0.34, axis: 'y' });
-
-        // Blooming Lotus Petal Crown Arcs (stages 3+)
-        if (stage >= 3) {
-          const petalCount = Math.min(12, 4 + Math.floor(stage * 0.45));
-          const petalMat = new THREE.MeshStandardMaterial({
-            color: midHex,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.65,
-            roughness: 0.32,
-            metalness: 0.25,
-            side: THREE.DoubleSide,
-          });
-          evMats.push(petalMat);
-          const lotusCrown = new THREE.Group();
-          const petalGeo = new THREE.SphereGeometry(r * 0.48, 16, 12);
-          petalGeo.scale(0.45, 1.65, 0.14);
-          evGeos.push(petalGeo);
-          for (let p = 0; p < petalCount; p++) {
-            const a = (p / petalCount) * Math.PI * 2;
-            const petal = new THREE.Mesh(petalGeo, petalMat);
-            const distP = r * (1.25 + stageNorm * 0.45);
-            petal.position.set(Math.cos(a) * distP, 0, Math.sin(a) * distP);
-            petal.rotation.y = -a + Math.PI * 0.5;
-            petal.rotation.x = 0.58;
-            lotusCrown.add(petal);
-          }
-          evGroup.add(lotusCrown);
-          orbiters.push({ obj: lotusCrown, speed: -0.42, axis: 'y' });
-        }
-
-        // Giant Double-Helix Botanical Orbital Rings (stages 7+)
-        if (stage >= 7) {
-          const helixPivot = new THREE.Group();
-          helixPivot.rotation.set(0.32, 0, -0.24);
-          const helixMat = new THREE.MeshStandardMaterial({
-            color: th.jetB,
-            emissive: new THREE.Color(th.jetA),
-            emissiveIntensity: 0.82,
-            roughness: 0.28,
-            metalness: 0.3,
-          });
-          evMats.push(helixMat);
-          const helixR = r * (1.85 + stageNorm * 0.55);
-          for (let strand = 0; strand < 2; strand++) {
-            const pts: THREE.Vector3[] = [];
-            const steps = 48;
-            for (let j = 0; j <= steps; j++) {
-              const a = (j / steps) * Math.PI * 2;
-              const wave = Math.sin(a * 6 + strand * Math.PI) * r * 0.22;
-              const rad = helixR + Math.cos(a * 6 + strand * Math.PI) * r * 0.16;
-              pts.push(new THREE.Vector3(Math.cos(a) * rad, wave, Math.sin(a) * rad));
-            }
-            const hGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 64, r * 0.036, 8, true);
-            evGeos.push(hGeo);
-            helixPivot.add(new THREE.Mesh(hGeo, helixMat));
-          }
-          evGroup.add(helixPivot);
-          orbiters.push({ obj: helixPivot, speed: 0.48, axis: 'y' });
-        }
-
-        // Floating Bioluminescent Spore Pods & 4-Arm Pollen Galaxy (stages 11+)
-        if (stage >= 11) {
-          const podGeo = new THREE.IcosahedronGeometry(r * 0.18, 1);
-          const podMat = createVolumetricNebulaShellMaterial(th.jetA, th.jetB, 0.85);
-          evGeos.push(podGeo);
-          evMats.push(podMat);
-          timeMats.push(podMat);
-          const podGroup = new THREE.Group();
-          const podCount = 6 + Math.floor((stage - 10) / 2);
-          for (let i = 0; i < podCount; i++) {
-            const a = (i / podCount) * Math.PI * 2;
-            const pod = new THREE.Mesh(podGeo, podMat);
-            pod.position.set(
-              Math.cos(a) * r * 2.25,
-              Math.sin(a * 3) * r * 0.55,
-              Math.sin(a) * r * 2.25,
-            );
-            podGroup.add(pod);
-          }
-          evGroup.add(podGroup);
-          orbiters.push({ obj: podGroup, speed: 0.36, axis: 'y' });
-
-          buildStageParticleRing(
-            evGroup,
-            520 + stage * 45,
-            r * 1.4,
-            r * (2.8 + stageNorm * 1.2),
-            r * 0.45,
-            glowHex,
-            th.jetB,
-            stage >= 16 ? 'spiral_4arm' : 'spiral_arms',
-            0.56,
-            1.05,
-            0.28,
-            0.2,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-        if (stage >= 15) {
-          const cageGeo = new THREE.IcosahedronGeometry(r * 1.65, 1);
-          buildEdgeCageTubes(evGroup, cageGeo, r * 0.025, 1.12, th.jetA, th.jetB, 1.4, 0.72, evGeos, evMats, timeMats);
-          cageGeo.dispose();
-        }
-      } else if (branch === 'prism_matrix') {
-        // Ma Trận Lăng Kính: Faceted Mirror Crystal Core, Nested Platonic Antiprisms, Laser Lattice & Diffraction Halos
-        if (stage <= 2) {
-          const coreGeo = new THREE.OctahedronGeometry(r * 1.02, 0);
-          const coreMat = new THREE.MeshPhysicalMaterial({
-            color: coreHex,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.55 + stage * 0.2,
-            metalness: 0.35,
-            roughness: 0.08,
-            clearcoat: 1.0,
-            flatShading: true,
-          });
-          newSpinMesh = new THREE.Mesh(coreGeo, coreMat);
-          evGroup.add(newSpinMesh);
-          evGeos.push(coreGeo);
-          evMats.push(coreMat);
-        } else {
-          newSpinMesh = addStarCoreBundle(
-            r * coreScale * 0.78,
-            0.06,
-            1.45 + stageNorm * 0.5,
-            6.5,
-            1.15,
-            0.3,
-          );
-          // Faceted crystal prism jacket around the star heart
-          const prismJacketGeo = new THREE.IcosahedronGeometry(r * (1.02 + stageNorm * 0.18), 0);
-          const prismJacketMat = new THREE.MeshPhysicalMaterial({
-            color: glowHex,
-            emissive: new THREE.Color(midHex),
-            emissiveIntensity: 0.42,
-            transparent: true,
-            opacity: 0.45,
-            metalness: 0.2,
-            roughness: 0.06,
-            flatShading: true,
-          });
-          const jacket = new THREE.Mesh(prismJacketGeo, prismJacketMat);
-          newSpinMesh.add(jacket);
-          evGeos.push(prismJacketGeo);
-          evMats.push(prismJacketMat);
-        }
-
-        // Counter-rotating Triangular/Hexagonal Diffraction Frame Rings
-        const frameCount = Math.min(4, 1 + Math.floor(stage / 5));
-        const frameMat = createEnergyFilamentShaderMaterial(th.jetA, th.jetB, 2.4, 0.88);
-        evMats.push(frameMat);
-        timeMats.push(frameMat);
-        for (let f = 0; f < frameCount; f++) {
-          const segs = f % 2 === 0 ? 3 : 6;
-          const fGeo = new THREE.TorusGeometry(r * (1.45 + f * 0.36), r * 0.036, 4, segs);
-          const fMesh = new THREE.Mesh(fGeo, frameMat);
-          const fPivot = new THREE.Group();
-          fPivot.rotation.set(f * 0.65, f * 0.45, f * 0.72);
-          fPivot.add(fMesh);
-          evGroup.add(fPivot);
-          evGeos.push(fGeo);
-          orbiters.push({ obj: fPivot, speed: (f % 2 === 0 ? 1 : -1) * (0.7 + f * 0.2), axis: f % 2 === 0 ? 'y' : 'x' });
-        }
-
-        // Floating Mirror-Shard Pyramids & Refraction Laser Spokes (stages 4+)
-        if (stage >= 4) {
-          const shardCount = Math.min(10, 4 + Math.floor(stage * 0.35));
-          const shardGeo = new THREE.TetrahedronGeometry(r * 0.24, 0);
-          const shardMat = new THREE.MeshStandardMaterial({
-            color: coreHex,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.9,
-            metalness: 0.92,
-            roughness: 0.1,
-            flatShading: true,
-          });
-          const laserGeo = new THREE.CylinderGeometry(r * 0.014, r * 0.014, r * 1.65, 6);
-          const laserMat = new THREE.MeshBasicMaterial({
-            color: th.jetB,
-            transparent: true,
-            opacity: 0.75,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          evGeos.push(shardGeo, laserGeo);
-          evMats.push(shardMat, laserMat);
-
-          const shardPivot = new THREE.Group();
-          for (let i = 0; i < shardCount; i++) {
-            const a = (i / shardCount) * Math.PI * 2;
-            const yOff = ((i % 3) - 1) * r * 0.48;
-            const distS = r * (1.75 + stageNorm * 0.45);
-            const shard = new THREE.Mesh(shardGeo, shardMat);
-            shard.position.set(Math.cos(a) * distS, yOff, Math.sin(a) * distS);
-            shard.lookAt(0, 0, 0);
-            shardPivot.add(shard);
-
-            const beam = new THREE.Mesh(laserGeo, laserMat);
-            beam.position.copy(shard.position).multiplyScalar(0.5);
-            beam.quaternion.setFromUnitVectors(_unitY, shard.position.clone().normalize());
-            shardPivot.add(beam);
-          }
-          evGroup.add(shardPivot);
-          orbiters.push({ obj: shardPivot, speed: -0.58, axis: 'y' });
-        }
-
-        // Nested Tesseract Wire Cage & Diffraction Particle Halo (stages 10+)
-        if (stage >= 10) {
-          const cubeGeo = new THREE.BoxGeometry(r * 2.1, r * 2.1, r * 2.1);
-          const cageA = buildEdgeCageTubes(evGroup, cubeGeo, r * 0.024, 1.06, th.jetA, coreHex, 1.8, 0.8, evGeos, evMats, timeMats);
-          cubeGeo.dispose();
-          orbiters.push({ obj: cageA, speed: 0.44, axis: 'x' });
-
-          buildStageParticleRing(
-            evGroup,
-            500 + stage * 42,
-            r * 1.3,
-            r * (2.9 + stageNorm * 1.1),
-            r * 0.35,
-            th.jetA,
-            th.jetB,
-            stage >= 15 ? 'figure_eight' : 'spiral_3arm',
-            0.52,
-            1.4,
-            0.32,
-            -0.24,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-        if (stage >= 16) {
-          buildDualPoleJetPlume(
-            evGroup,
-            r * 0.62,
-            r * 5.8,
-            th.jetA,
-            th.jetB,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-      } else {
-        // crimson_titan — Huyết Tinh Phản Vật Chất: Serrated Spiked Armor Belts, Counter-Rotating Saw Blades, Siege Pylons & Antimatter Jets
-        if (stage <= 2) {
-          const texSet = pickBranchPlanetSet('rocky');
-          const sGeo = new THREE.SphereGeometry(r, 56, 56);
-          const sMat = new THREE.MeshStandardMaterial({
-            map: texSet.map,
-            bumpMap: texSet.bumpMap,
-            bumpScale: 0.16,
-            emissive: new THREE.Color(glowHex),
-            emissiveIntensity: 0.72 + stage * 0.28,
-            metalness: 0.58,
-            roughness: 0.38,
-          });
-          newSpinMesh = new THREE.Mesh(sGeo, sMat);
-          evGroup.add(newSpinMesh);
-          evGeos.push(sGeo);
-          evMats.push(sMat);
-        } else {
-          newSpinMesh = addStarCoreBundle(
-            r * coreScale * 0.88,
-            0.22,
-            1.65 + stageNorm * 0.55,
-            8.2,
-            1.14,
-            0.32,
-          );
-        }
-
-        // Heavy Serrated Iron/Obsidian Saw-Blade Armor Rings
-        const ringTiers = stage >= 12 ? 2 : 1;
-        const armorSteelMat = new THREE.MeshStandardMaterial({
-          map: stageTechTex,
-          color: 0x1e1b2e,
-          emissive: new THREE.Color(glowHex),
-          emissiveIntensity: 0.45 + stageNorm * 0.45,
-          metalness: 0.88,
-          roughness: 0.28,
-        });
-        const spikeMat = new THREE.MeshStandardMaterial({
-          color: th.jetB,
-          emissive: new THREE.Color(th.jetA),
-          emissiveIntensity: 0.95,
-          metalness: 0.72,
-          roughness: 0.22,
-        });
-        evMats.push(armorSteelMat, spikeMat);
-
-        const spikeCount = Math.min(18, 6 + stage);
-        const spikeGeo = new THREE.ConeGeometry(r * 0.13, r * (0.48 + stageNorm * 0.35), 4);
-        evGeos.push(spikeGeo);
-
-        for (let rt = 0; rt < ringTiers; rt++) {
-          const sawR = r * (1.42 + rt * 0.54);
-          const sawBeltGeo = new THREE.TorusGeometry(sawR, r * 0.08, 8, 42);
-          evGeos.push(sawBeltGeo);
-          const sawPivot = new THREE.Group();
-          sawPivot.rotation.set(rt === 0 ? 0.22 : -0.45, 0, rt === 0 ? -0.18 : 0.38);
-          const beltMesh = new THREE.Mesh(sawBeltGeo, armorSteelMat);
-          beltMesh.rotation.x = Math.PI * 0.5;
-          sawPivot.add(beltMesh);
-
-          for (let sp = 0; sp < spikeCount; sp++) {
-            const a = (sp / spikeCount) * Math.PI * 2;
-            const tooth = new THREE.Mesh(spikeGeo, spikeMat);
-            tooth.position.set(Math.cos(a) * (sawR + r * 0.18), 0, Math.sin(a) * (sawR + r * 0.18));
-            tooth.rotation.z = -Math.PI * 0.5;
-            tooth.rotation.y = -a;
-            sawPivot.add(tooth);
-          }
-          evGroup.add(sawPivot);
-          orbiters.push({ obj: sawPivot, speed: (rt % 2 === 0 ? 1 : -1) * (0.68 + rt * 0.25), axis: 'y' });
-        }
-
-        // Orbiting Siege Bastion Monolith Towers (stages 6+)
-        if (stage >= 6) {
-          const pylonCount = Math.min(8, 3 + Math.floor((stage - 4) / 2));
-          const pylonGeo = new THREE.BoxGeometry(r * 0.2, r * (0.95 + stageNorm * 0.55), r * 0.2);
-          evGeos.push(pylonGeo);
-          const bastionPivot = new THREE.Group();
-          for (let p = 0; p < pylonCount; p++) {
-            const a = (p / pylonCount) * Math.PI * 2;
-            const pylon = new THREE.Mesh(pylonGeo, armorSteelMat);
-            pylon.position.set(Math.cos(a) * r * 1.95, 0, Math.sin(a) * r * 1.95);
-            pylon.rotation.y = -a;
-            pylon.rotation.z = 0.28;
-            bastionPivot.add(pylon);
-          }
-          evGroup.add(bastionPivot);
-          orbiters.push({ obj: bastionPivot, speed: -0.46, axis: 'y' });
-        }
-
-        // Violent Antimatter Accretion Maelstrom & Twin Polar Lances (stages 10+)
-        if (stage >= 10) {
-          buildVolumetricPlasmaBelt(
-            evGroup,
-            r * 1.15,
-            r * (3.1 + stageNorm * 0.9),
-            r * 0.22,
-            th.jetA,
-            midHex,
-            4,
-            0.78,
-            1.7,
-            0.18,
-            0.14,
-            evGeos,
-            evMats,
-            timeMats,
-            orbiters,
-          );
-          buildStageParticleRing(
-            evGroup,
-            560 + stage * 45,
-            r * 1.25,
-            r * (3.2 + stageNorm * 1.1),
-            r * 0.36,
-            glowHex,
-            th.jetB,
-            stage >= 15 ? 'spiral_4arm' : 'spiral_arms',
-            0.56,
-            1.5,
-            0.18,
-            0.14,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-        if (stage >= 15) {
-          buildDualPoleJetPlume(
-            evGroup,
-            r * 0.72,
-            r * 6.4,
-            th.jetA,
-            th.jetB,
-            evGeos,
-            evMats,
-            timeMats,
-            pixelMats,
-            orbiters,
-          );
-        }
-      }
-    } else if (stage === 1) {
-      // CẤP 1: Địa Cầu Rạn Nứt & Đai Mảnh Thiên Thạch Kép
-      const texSet = pickBranchPlanetSet('rocky');
-      const glowHex = colRim.getHex();
-
-      const sGeo = new THREE.SphereGeometry(r, 64, 64);
-      const sMat = new THREE.MeshStandardMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.145,
-        emissiveMap: texSet.emissiveMap ?? null,
-        emissive: new THREE.Color(glowHex),
-        emissiveIntensity: texSet.emissiveMap ? 2.1 : 0.42,
-        roughness: 0.68,
-        metalness: 0.16,
-      });
-      newSpinMesh = new THREE.Mesh(sGeo, sMat);
-      evGroup.add(newSpinMesh);
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-
-      const atGeo = new THREE.SphereGeometry(r * 1.09, 40, 40);
-      const atMat = createPlanetAtmosphereMaterial(glowHex, 1.1, 2.8);
-      evGroup.add(new THREE.Mesh(atGeo, atMat));
-      evGeos.push(atGeo);
-      evMats.push(atMat);
-
-      const rockPivotA = new THREE.Group();
-      rockPivotA.rotation.set(0.24, 0, -0.18);
-      const rockPivotB = new THREE.Group();
-      rockPivotB.rotation.set(-0.36, 0.5, 0.28);
-      const rockGeo = createSculptedAsteroidGeometry(stage + body.id.length * 7, 1.25, 0.72, 1.08);
-      const rockMat = new THREE.MeshStandardMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.105,
-        color: branch === 'crystal' ? 0xa5f3fc : 0xb8b2ac,
-        emissive: new THREE.Color(glowHex),
-        emissiveIntensity: 0.52,
-        roughness: 0.52,
-        metalness: 0.34,
-      });
-      evGeos.push(rockGeo);
-      evMats.push(rockMat);
-      for (let k = 0; k < 14; k++) {
-        const ang = (k / 14) * Math.PI * 2;
-        const m = new THREE.Mesh(rockGeo, rockMat);
-        const dist = r * (1.42 + (k % 3) * 0.2);
-        m.scale.setScalar(r * (0.11 + (k % 3) * 0.036));
-        m.position.set(Math.cos(ang) * dist, ((k % 3) - 1) * r * 0.14, Math.sin(ang) * dist);
-        m.rotation.set(k * 0.8, k * 1.1, 0.3);
-        if (k % 2 === 0) rockPivotA.add(m);
-        else rockPivotB.add(m);
-      }
-      evGroup.add(rockPivotA, rockPivotB);
-      orbiters.push({ obj: rockPivotA, speed: 1.35 }, { obj: rockPivotB, speed: -1.05 });
-
-      buildStageParticleRing(
-        evGroup,
-        360,
-        r * 1.32,
-        r * 2.15,
-        r * 0.28,
-        glowHex,
-        th.jetA,
-        'flat_disk',
-        0.38,
-        1.45,
-        0.24,
-        -0.18,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 2) {
-      // CẤP 2: Thế Giới Đại Dương Bóng Gương, Vỏ Mây Xoáy & Cực Quang 3D Hai Đầu
-      const texSet = pickBranchPlanetSet('ocean');
-      const glowHex = colRim.getHex();
-
-      const spinGroup = new THREE.Group();
-      const sGeo = new THREE.SphereGeometry(r, 64, 64);
-      const sMat = new THREE.MeshPhysicalMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.092,
-        emissiveMap: texSet.emissiveMap ?? null,
-        emissive: new THREE.Color(glowHex),
-        emissiveIntensity: texSet.emissiveMap ? 1.2 : 0.25,
-        roughness: 0.24,
-        metalness: 0.08,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.14,
-      });
-      spinGroup.add(new THREE.Mesh(sGeo, sMat));
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-
-      // Procedural swirling hurricane cloud shell
-      const cloudCanvas = document.createElement('canvas');
-      cloudCanvas.width = 512;
-      cloudCanvas.height = 256;
-      const cCtx = cloudCanvas.getContext('2d')!;
-      cCtx.clearRect(0, 0, 512, 256);
-      for (let i = 0; i < 42; i++) {
-        const cx = (i * 97) % 512;
-        const cy = 28 + ((i * 61) % 200);
-        const rw = 26 + (i % 5) * 16;
-        const rh = 7 + (i % 4) * 4;
-        const g = cCtx.createRadialGradient(cx, cy, 1, cx, cy, rw);
-        g.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-        g.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
-        cCtx.fillStyle = g;
-        cCtx.beginPath();
-        cCtx.ellipse(cx, cy, rw, rh, 0.25, 0, Math.PI * 2);
-        cCtx.fill();
-      }
-      const cloudTex = new THREE.CanvasTexture(cloudCanvas);
-      cloudTex.colorSpace = THREE.SRGBColorSpace;
-      cloudTex.anisotropy = maxAniso;
-      cloudTex.wrapS = THREE.RepeatWrapping;
-      evTexs.push(cloudTex);
-
-      const cloudGeo = new THREE.SphereGeometry(r * 1.06, 48, 48);
-      const cloudMat = new THREE.MeshStandardMaterial({
-        map: cloudTex,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-        roughness: 0.85,
-      });
-      const cloudSpin = new THREE.Mesh(cloudGeo, cloudMat);
-      evGroup.add(cloudSpin);
-      evGeos.push(cloudGeo);
-      evMats.push(cloudMat);
-      orbiters.push({ obj: cloudSpin, speed: 0.75, axis: 'y' });
-
-      // Animated rippling 3D magnetic polar aurora curtains (replaces flat cylinder)
-      const auroraGeo = new THREE.CylinderGeometry(r * 0.88, r * 0.44, r * 0.56, 48, 12, true);
-      const auroraMat = createAuroraCurtainShaderMaterial(th.jetA, glowHex);
-      evGeos.push(auroraGeo);
-      evMats.push(auroraMat);
-      timeMats.push(auroraMat);
-      for (const sign of [1, -1]) {
-        const crown = new THREE.Mesh(auroraGeo, auroraMat);
-        crown.position.y = sign * r * 1.06;
-        if (sign < 0) crown.rotation.x = Math.PI;
-        evGroup.add(crown);
-      }
-
-      // 2 Detailed Icy Moons + delicate 3D ice-dust halo belt
-      const moonPivot = new THREE.Group();
-      const moonGeo = new THREE.SphereGeometry(r * 0.145, 24, 24);
-      const moonMat = new THREE.MeshPhysicalMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.092,
-        color: 0xe2e8f0,
-        emissive: new THREE.Color(glowHex),
-        emissiveIntensity: 0.42,
-        roughness: 0.24,
-        clearcoat: 0.7,
-      });
-      evGeos.push(moonGeo);
-      evMats.push(moonMat);
-      for (let m = 0; m < 2; m++) {
-        const moon = new THREE.Mesh(moonGeo, moonMat);
-        const a = m * Math.PI + 0.4;
-        moon.position.set(
-          Math.cos(a) * r * (1.72 + m * 0.35),
-          (m === 0 ? 1 : -1) * r * 0.22,
-          Math.sin(a) * r * (1.72 + m * 0.35),
-        );
-        moonPivot.add(moon);
-      }
-      evGroup.add(moonPivot);
-      orbiters.push({ obj: moonPivot, speed: -1.15, axis: 'y' });
-
-      buildStageParticleRing(
-        evGroup,
-        300,
-        r * 1.48,
-        r * 2.24,
-        r * 0.24,
-        th.jetA,
-        glowHex,
-        'flat_disk',
-        0.32,
-        1.15,
-        0.12,
-        -0.08,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 3) {
-      // CẤP 3: Khí Khổng Lồ Dẹt Vành Đai Thể Tích Kép 3D & 3 Mặt Trăng Dẫn Đường
-      const isIce = branch === 'crystal';
-      const bodyMap = pickBranchPlanetSet('gas').map;
-      const atmoHex = colRim.getHex();
-
-      const sGeo = new THREE.SphereGeometry(r, 64, 64);
-      const sMat = new THREE.MeshStandardMaterial({
-        map: bodyMap,
-        roughness: isIce ? 0.34 : 0.52,
-        metalness: 0.12,
-        emissive: new THREE.Color(atmoHex),
-        emissiveIntensity: 0.38,
-      });
-      const gasBody = new THREE.Mesh(sGeo, sMat);
-      gasBody.scale.set(1.12, 0.88, 1.12);
-      newSpinMesh = gasBody;
-      evGroup.add(gasBody);
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-
-      const atGeo = new THREE.SphereGeometry(r * 1.09, 40, 40);
-      const atMat = createPlanetAtmosphereMaterial(atmoHex, 0.95, 2.9);
-      const atMesh = new THREE.Mesh(atGeo, atMat);
-      atMesh.scale.set(1.12, 0.88, 1.12);
-      evGroup.add(atMesh);
-      evGeos.push(atGeo);
-      evMats.push(atMat);
-
-      // Replace flat RingGeometry with twin volumetric 3D biconvex Lathe plasma/ice belts + 3D ice-chunk vortex
-      buildVolumetricPlasmaBelt(
-        evGroup,
-        r * 1.32,
-        r * 2.18,
-        r * 0.095,
-        atmoHex,
-        colCore.getHex(),
-        0,
-        0.74,
-        1.55,
-        -0.36,
-        0.22,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-      buildVolumetricPlasmaBelt(
-        evGroup,
-        r * 2.26,
-        r * 3.02,
-        r * 0.115,
-        th.jetA,
-        atmoHex,
-        0,
-        0.62,
-        -1.15,
-        0.44,
-        -0.3,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        evGroup,
-        1050,
-        r * 1.34,
-        r * 3.05,
-        r * 0.26,
-        colCore.getHex(),
-        atmoHex,
-        'flat_disk',
-        0.4,
-        1.8,
-        -0.36,
-        0.22,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-
-      const moonPivot = new THREE.Group();
-      const moonGeo = createSculptedAsteroidGeometry(31 + stage * 3, 1.05, 0.9, 1.02);
-      const moonMat = new THREE.MeshStandardMaterial({
-        map: bodyMap,
-        color: colCore.getHex(),
-        emissive: new THREE.Color(atmoHex),
-        emissiveIntensity: 0.55,
-        roughness: 0.36,
-      });
-      evGeos.push(moonGeo);
-      evMats.push(moonMat);
-      for (let m = 0; m < 3; m++) {
-        const moon = new THREE.Mesh(moonGeo, moonMat);
-        const ang = (m / 3) * Math.PI * 2;
-        const d = r * (2.15 + m * 0.42);
-        moon.scale.setScalar(r * 0.14);
-        moon.position.set(Math.cos(ang) * d, (m % 2 === 0 ? 1 : -1) * r * 0.2, Math.sin(ang) * d);
-        moonPivot.add(moon);
-      }
-      evGroup.add(moonPivot);
-      orbiters.push({ obj: moonPivot, speed: -1.15 });
-    } else if (stage === 4) {
-      // CẤP 4: Tinh Cầu Pha Lê Đa Diện, Lồng Năng Lượng Ống Cong & 8 Gai Tinh Thể
-      const spinGroup = new THREE.Group();
-      const innerGeo = new THREE.SphereGeometry(r * 0.72, 32, 32);
-      const innerMat = new THREE.MeshStandardMaterial({
-        color: colCore.getHex(),
-        emissive: colRim.getHex(),
-        emissiveIntensity: 1.45,
-        roughness: 0.2,
-      });
-      spinGroup.add(new THREE.Mesh(innerGeo, innerMat));
-      evGeos.push(innerGeo);
-      evMats.push(innerMat);
-
-      const shellGeo = new THREE.IcosahedronGeometry(r * 1.04, 1);
-      const shellMat = new THREE.MeshPhysicalMaterial({
-        color: colMid.getHex(),
-        emissiveMap: stageTechTex,
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: 0.55,
-        flatShading: true,
-        roughness: 0.12,
-        metalness: 0.72,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.08,
-        iridescence: 0.88,
-        transparent: true,
-        opacity: 0.9,
-      });
-      spinGroup.add(new THREE.Mesh(shellGeo, shellMat));
-      evGeos.push(shellGeo);
-      evMats.push(shellMat);
-
-      // Curved 3D TubeGeometry plasma lattice cage instead of flat wireframe
-      const wireBaseGeo = new THREE.IcosahedronGeometry(r * 1.26, 0);
-      const cageSpin = buildEdgeCageTubes(
-        spinGroup,
-        wireBaseGeo,
-        r * 0.022,
-        1.07,
-        colCore.getHex(),
-        th.jetA,
-        2.5,
-        0.86,
-        evGeos,
-        evMats,
-        timeMats,
-      );
-      wireBaseGeo.dispose();
-      orbiters.push({ obj: cageSpin, speed: -0.75, axis: 'y' });
-
-      const auraGeo4 = new THREE.SphereGeometry(r * 1.32, 36, 36);
-      const auraMat4 = createPlanetAtmosphereMaterial(th.jetA, 0.95, 2.25);
-      evGroup.add(new THREE.Mesh(auraGeo4, auraMat4));
-      evGeos.push(auraGeo4);
-      evMats.push(auraMat4);
-
-      const spireGeo = new THREE.ConeGeometry(r * 0.17, r * 0.92, 6);
-      const spireMat = new THREE.MeshPhysicalMaterial({
-        color: colCore.getHex(),
-        emissiveMap: stageTechTex,
-        emissive: new THREE.Color(th.jetA),
-        emissiveIntensity: 0.92,
-        flatShading: true,
-        roughness: 0.1,
-        metalness: 0.74,
-        clearcoat: 1.0,
-        iridescence: 0.9,
-      });
-      evGeos.push(spireGeo);
-      evMats.push(spireMat);
-
-      for (const sx of [-1, 1]) {
-        for (const sy of [-1, 1]) {
-          for (const sz of [-1, 1]) {
-            _vec3A.set(sx, sy, sz).normalize();
-            const spire = new THREE.Mesh(spireGeo, spireMat);
-            spire.position.copy(_vec3A).multiplyScalar(r * 1.22);
-            spire.quaternion.setFromUnitVectors(_unitY, _vec3A);
-            spinGroup.add(spire);
-          }
-        }
-      }
-
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-
-      buildStageParticleRing(
-        evGroup,
-        540,
-        r * 1.35,
-        r * 2.45,
-        r * 0.45,
-        colCore.getHex(),
-        th.jetA,
-        'flat_disk',
-        0.38,
-        1.45,
-        0.22,
-        -0.18,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 5) {
-      // CẤP 5: Thế Giới Xuyến Synestia (Hành tinh hình Bánh Vòng Donus Vũ Trụ + Lõi Plasma & Mây Khí Nóng)
-      const texSet = pickBranchPlanetSet('rocky');
-      const spinGroup = new THREE.Group();
-      spinGroup.rotation.set(0.32, 0, -0.2);
-
-      const torusGeo = new THREE.TorusGeometry(r * 0.96, r * 0.44, 36, 72);
-      const torusMat = new THREE.MeshStandardMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.125,
-        emissiveMap: texSet.emissiveMap ?? null,
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: texSet.emissiveMap ? 1.85 : 0.45,
-        roughness: 0.46,
-        metalness: 0.24,
-      });
-      const torusBody = new THREE.Mesh(torusGeo, torusMat);
-      torusBody.rotation.x = Math.PI / 2;
-      spinGroup.add(torusBody);
-      evGeos.push(torusGeo);
-      evMats.push(torusMat);
-
-      // Animated high-def star ember inside the donut hole + plasma belt
-      const centerGeo = new THREE.SphereGeometry(r * 0.3, 36, 36);
-      const centerMat = createHighDefStarMaterial({
-        coreColor: colCore.getHex(),
-        midColor: colMid.getHex(),
-        rimColor: th.jetA,
-        spotDarkness: 0.14,
-        flareStrength: 1.4,
-        granuleScale: 10.0,
-      });
-      spinGroup.add(new THREE.Mesh(centerGeo, centerMat));
-      evGeos.push(centerGeo);
-      evMats.push(centerMat);
-      timeMats.push(centerMat);
-
-      const innerBandGeo = new THREE.TorusGeometry(r * 0.46, r * 0.032, 12, 48);
-      const innerBandMat = createEnergyFilamentShaderMaterial(th.jetA, colCore.getHex(), 3.2, 0.88);
-      const innerBand = new THREE.Mesh(innerBandGeo, innerBandMat);
-      innerBand.rotation.x = Math.PI / 2;
-      spinGroup.add(innerBand);
-      evGeos.push(innerBandGeo);
-      evMats.push(innerBandMat);
-      timeMats.push(innerBandMat);
-
-      // Volumetric swirling vapor envelope around the synestia torus
-      const rimGeo = new THREE.TorusGeometry(r * 0.96, r * 0.54, 28, 64);
-      const rimMat = createVolumetricNebulaShellMaterial(th.jetA, colRim.getHex(), 0.46);
-      const rimMesh = new THREE.Mesh(rimGeo, rimMat);
-      rimMesh.rotation.x = Math.PI / 2;
-      spinGroup.add(rimMesh);
-      evGeos.push(rimGeo);
-      evMats.push(rimMat);
-      timeMats.push(rimMat);
-
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-
-      buildStageParticleRing(
-        evGroup,
-        780,
-        r * 1.38,
-        r * 2.9,
-        r * 0.38,
-        colRim.getHex(),
-        th.jetA,
-        'spiral_arms',
-        0.5,
-        1.95,
-        0.32,
-        -0.2,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 6) {
-      // CẤP 6: Hành Tinh Vỏ Tách Đôi Lộ Lõi Nóng Chảy + Mạch Magma Phun Trào 3D
-      const texSet = pickBranchPlanetSet('rocky');
-      const coreSpin = addStarCoreBundle(r * 0.62, 0.2, 1.35, 9.5, 1.14, 0.24, 52);
-      newSpinMesh = coreSpin;
-
-      const shellPivot = new THREE.Group();
-      const plateMat = new THREE.MeshStandardMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.145,
-        emissive: new THREE.Color(colMid.getHex()),
-        emissiveIntensity: 0.42,
-        roughness: 0.62,
-        metalness: 0.22,
-        side: THREE.DoubleSide,
-      });
-      const tendonMat = createEnergyFilamentShaderMaterial(colRim.getHex(), th.jetB, 3.2, 0.9);
-      evMats.push(plateMat, tendonMat);
-      timeMats.push(tendonMat);
-
-      // 3 curved separated continental crust segments + arched glowing magma tendrils connecting to core
-      const chunkConfigs = [
-        { phiS: 0.15, phiL: 1.55, thetaS: 0.28, thetaL: 1.45, ox: 0.26, oy: 0.15, oz: 0.18 },
-        { phiS: 2.25, phiL: 1.6, thetaS: 0.55, thetaL: 1.5, ox: -0.28, oy: 0.06, oz: 0.22 },
-        { phiS: 4.35, phiL: 1.5, thetaS: 1.05, thetaL: 1.4, ox: 0.09, oy: -0.25, oz: -0.25 },
-      ];
-      for (let i = 0; i < chunkConfigs.length; i++) {
-        const ck = chunkConfigs[i];
-        const pGeo = new THREE.SphereGeometry(r * 1.16, 28, 28, ck.phiS, ck.phiL, ck.thetaS, ck.thetaL);
-        const plate = new THREE.Mesh(pGeo, plateMat);
-        plate.position.set(ck.ox * r, ck.oy * r, ck.oz * r);
-        shellPivot.add(plate);
-        evGeos.push(pGeo);
-
-        const dir = new THREE.Vector3(ck.ox, ck.oy, ck.oz).normalize();
-        const mid = dir.clone().multiplyScalar(r * 0.92).add(new THREE.Vector3(0, r * 0.18 * (i % 2 === 0 ? 1 : -1), 0));
-        const tendonCurve = new THREE.CatmullRomCurve3([
-          dir.clone().multiplyScalar(r * 0.54),
-          mid,
-          dir.clone().multiplyScalar(r * 1.24),
-        ]);
-        const tendonGeo = new THREE.TubeGeometry(tendonCurve, 20, r * 0.055, 8, false);
-        evGeos.push(tendonGeo);
-        shellPivot.add(new THREE.Mesh(tendonGeo, tendonMat));
-      }
-
-      evGroup.add(shellPivot);
-      orbiters.push({ obj: shellPivot, speed: -0.78, axis: 'y' });
-
-      buildStageParticleRing(
-        evGroup,
-        640,
-        r * 0.88,
-        r * 2.55,
-        r * 0.52,
-        colRim.getHex(),
-        th.jetB,
-        'spiral_arms',
-        0.44,
-        1.55,
-        0.2,
-        -0.14,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 7) {
-      // CẤP 7: Song Tinh Khóa Triều & Cầu Xoắn Plasma Kép + Bầu Khí Quyển Chung
-      const texA = pickBranchPlanetSet('rocky');
-      const texB = pickBranchPlanetSet('crystal');
-      const binarySpin = new THREE.Group();
-      evGroup.add(binarySpin);
-      newSpinMesh = binarySpin;
-
-      const sep = r * 1.05;
-      const aGeo = new THREE.SphereGeometry(r * 0.7, 48, 48);
-      const aMat = new THREE.MeshStandardMaterial({
-        map: texA.map,
-        bumpMap: texA.bumpMap,
-        bumpScale: 0.125,
-        emissiveMap: texA.emissiveMap ?? null,
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: texA.emissiveMap ? 1.8 : 0.4,
-        roughness: 0.5,
-        metalness: 0.2,
-      });
-      const planetA = new THREE.Mesh(aGeo, aMat);
-      planetA.position.set(sep, 0, 0);
-      binarySpin.add(planetA);
-
-      const bGeo = new THREE.SphereGeometry(r * 0.54, 48, 48);
-      const bMat = new THREE.MeshStandardMaterial({
-        map: texB.map,
-        bumpMap: texB.bumpMap,
-        bumpScale: 0.105,
-        emissive: new THREE.Color(th.jetA),
-        emissiveIntensity: 0.55,
-        roughness: 0.25,
-        metalness: 0.45,
-      });
-      const planetB = new THREE.Mesh(bGeo, bMat);
-      planetB.position.set(-sep * 1.15, 0, 0);
-      binarySpin.add(planetB);
-
-      // Twin helical glowing plasma siphon bridges linking the binary planets
-      const bridgeCurveA = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sep * 0.55, 0, 0),
-        new THREE.Vector3(0, r * 0.24, r * 0.16),
-        new THREE.Vector3(-sep * 0.72, 0, 0),
-      ]);
-      const bridgeCurveB = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sep * 0.55, 0, 0),
-        new THREE.Vector3(0, -r * 0.24, -r * 0.16),
-        new THREE.Vector3(-sep * 0.72, 0, 0),
-      ]);
-      const bridgeGeoA = new THREE.TubeGeometry(bridgeCurveA, 28, r * 0.09, 12, false);
-      const bridgeGeoB = new THREE.TubeGeometry(bridgeCurveB, 28, r * 0.07, 12, false);
-      const bridgeMat = createEnergyFilamentShaderMaterial(th.jetA, colCore.getHex(), 3.6, 0.92);
-      binarySpin.add(new THREE.Mesh(bridgeGeoA, bridgeMat), new THREE.Mesh(bridgeGeoB, bridgeMat));
-      timeMats.push(bridgeMat);
-
-      // Shared translucent volumetric tidal gas envelope
-      const envGeo = new THREE.SphereGeometry(r * 1.75, 36, 36);
-      const envMat = createVolumetricNebulaShellMaterial(colRim.getHex(), th.jetA, 0.24);
-      const envMesh = new THREE.Mesh(envGeo, envMat);
-      envMesh.scale.set(1.38, 0.76, 0.85);
-      binarySpin.add(envMesh);
-      timeMats.push(envMat);
-
-      evGeos.push(aGeo, bGeo, bridgeGeoA, bridgeGeoB, envGeo);
-      evMats.push(aMat, bMat, bridgeMat, envMat);
-
-      buildStageParticleRing(
-        binarySpin,
-        640,
-        r * 0.65,
-        r * 2.45,
-        r * 0.34,
-        colRim.getHex(),
-        th.jetA,
-        'figure_eight',
-        0.48,
-        0.0,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-      orbiters.push({ obj: binarySpin, speed: 1.75, axis: 'y' });
-    } else if (stage === 8) {
-      // CẤP 8: Khối Lập Phương Vũ Trụ & Khung Ống Dẫn Lượng Tử 3D
-      const spinGroup = new THREE.Group();
-      const boxGeo = new THREE.BoxGeometry(r * 1.48, r * 1.48, r * 1.48);
-      const boxMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 1.15,
-        metalness: 0.78,
-        roughness: 0.22,
-      });
-      spinGroup.add(new THREE.Mesh(boxGeo, boxMat));
-      evGeos.push(boxGeo);
-      evMats.push(boxMat);
-
-      // Replace wireframe BoxGeometry with real 3D curved TubeGeometry quantum struts
-      const outerBaseGeo = new THREE.BoxGeometry(r * 2.02, r * 2.02, r * 2.02);
-      const cageSpin = buildEdgeCageTubes(
-        spinGroup,
-        outerBaseGeo,
-        r * 0.032,
-        1.05,
-        th.jetB,
-        th.jetA,
-        2.6,
-        0.9,
-        evGeos,
-        evMats,
-        timeMats,
-      );
-      outerBaseGeo.dispose();
-      orbiters.push({ obj: cageSpin, speed: -0.9, axis: 'x' });
-
-      // Translucent holographic force-field sphere
-      const fieldGeo8 = new THREE.SphereGeometry(r * 1.42, 36, 36);
-      const fieldMat8 = createPlanetAtmosphereMaterial(th.jetB, 0.95, 2.35);
-      evGroup.add(new THREE.Mesh(fieldGeo8, fieldMat8));
-      evGeos.push(fieldGeo8);
-      evMats.push(fieldMat8);
-
-      // 8 Textured glowing corner quantum nodes
-      const cornerGeo = new THREE.OctahedronGeometry(r * 0.2, 0);
-      const cornerMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        emissive: new THREE.Color(colCore.getHex()),
-        emissiveIntensity: 1.5,
-        metalness: 0.86,
-        roughness: 0.16,
-      });
-      evGeos.push(cornerGeo);
-      evMats.push(cornerMat);
-      for (const sx of [-1, 1]) {
-        for (const sy of [-1, 1]) {
-          for (const sz of [-1, 1]) {
-            const corner = new THREE.Mesh(cornerGeo, cornerMat);
-            corner.position.set(sx * r * 1.01, sy * r * 1.01, sz * r * 1.01);
-            cageSpin.add(corner);
-          }
-        }
-      }
-
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-
-      buildStageParticleRing(
-        evGroup,
-        560,
-        r * 1.38,
-        r * 2.75,
-        r * 0.44,
-        th.jetA,
-        th.jetB,
-        'flat_disk',
-        0.4,
-        1.35,
-        0.28,
-        -0.24,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 9) {
-      // CẤP 9: Tiền Sao & Đĩa Bồi Tụ Thể Tích Xoắn Ốc 3D Rộng
-      const tiltGroup = new THREE.Group();
-      tiltGroup.rotation.set(0.42, 0, -0.28);
-      evGroup.add(tiltGroup);
-
-      const spinGroup = addStarCoreBundle(r * 0.56, 0.22, 1.35, 10.2, 1.14, 0.26, 62);
-      newSpinMesh = spinGroup;
-
-      buildVolumetricPlasmaBelt(
-        tiltGroup,
-        r * 0.92,
-        r * 3.25,
-        r * 0.18,
-        colCore.getHex(),
-        th.jetA,
-        2,
-        0.72,
-        1.9,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        tiltGroup,
-        1150,
-        r * 0.95,
-        r * 3.6,
-        r * 0.36,
-        colCore.getHex(),
-        th.jetA,
-        'spiral_arms',
-        0.56,
-        2.35,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 10) {
-      // CẤP 10: Hằng Tinh Quang Cầu & 6 Vòng Lửa Từ Trường Chảy Động
-      const spinGroup = addStarCoreBundle(r * 0.94, 0.42, 1.35, 9.4, 1.13, 0.24, 66);
-      newSpinMesh = spinGroup;
-
-      const archGeo = new THREE.TorusGeometry(r * 0.56, r * 0.068, 16, 48, Math.PI);
-      const archMat = createEnergyFilamentShaderMaterial(th.jetB, colRim.getHex(), 3.4, 0.92);
-      evGeos.push(archGeo);
-      evMats.push(archMat);
-      timeMats.push(archMat);
-      for (let k = 0; k < 6; k++) {
-        const ang = (k / 6) * Math.PI * 2;
-        const arch = new THREE.Mesh(archGeo, archMat);
-        arch.position.set(Math.cos(ang) * r * 0.92, (k % 2 === 0 ? 1 : -1) * r * 0.26, Math.sin(ang) * r * 0.92);
-        arch.rotation.set(k * 0.52, -ang, Math.PI * 0.14);
-        spinGroup.add(arch);
-      }
-
-      buildStageParticleRing(
-        evGroup,
-        680,
-        r * 1.18,
-        r * 2.65,
-        r * 0.42,
-        th.jetB,
-        colRim.getHex(),
-        'spiral_arms',
-        0.46,
-        1.75,
-        0.22,
-        -0.16,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 11) {
-      // CẤP 11: Sao Xung Pulsar Nghiêng, Vòng Lực Từ Động & Tia Cực Hyperbolic
-      const tiltWrap = new THREE.Group();
-      tiltWrap.rotation.set(0.54, 0, -0.34);
-      evGroup.add(tiltWrap);
-
-      const corePivot = new THREE.Group();
-      const sGeo = new THREE.SphereGeometry(r * 0.54, 56, 56);
-      const sMat = createHighDefStarMaterial({
-        coreColor: 0xffffff,
-        midColor: th.jetA,
-        rimColor: colRim.getHex(),
-        spotDarkness: 0.26,
-        flareStrength: 1.5,
-        granuleScale: 11.5,
-      });
-      corePivot.add(new THREE.Mesh(sGeo, sMat));
-      tiltWrap.add(corePivot);
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-      timeMats.push(sMat);
-
-      // 3 Animated magnetic dipole plasma field lobes
-      const fieldGeo = new THREE.TorusGeometry(r * 1.14, r * 0.042, 14, 72);
-      const fieldMat = createEnergyFilamentShaderMaterial(colRim.getHex(), th.jetB, 3.6, 0.86);
-      evGeos.push(fieldGeo);
-      evMats.push(fieldMat);
-      timeMats.push(fieldMat);
-      for (let k = 0; k < 3; k++) {
-        const ang = (k / 3) * Math.PI;
-        const loop = new THREE.Mesh(fieldGeo, fieldMat);
-        loop.rotation.y = ang;
-        loop.position.set(Math.cos(ang) * r * 0.58, 0, -Math.sin(ang) * r * 0.58);
-        corePivot.add(loop);
-      }
-
-      buildVolumetricPlasmaBelt(
-        tiltWrap,
-        r * 0.88,
-        r * 2.08,
-        r * 0.11,
-        th.jetA,
-        colRim.getHex(),
-        2,
-        0.6,
-        2.5,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        tiltWrap,
-        720,
-        r * 0.92,
-        r * 2.4,
-        r * 0.34,
-        th.jetA,
-        th.jetB,
-        'spiral_arms',
-        0.44,
-        2.8,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-
-      buildDualPoleJetPlume(
-        corePivot,
-        r * 0.54,
-        r * 6.2,
-        th.jetA,
-        th.jetB,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-
-      newSpinMesh = corePivot;
-    } else if (stage === 12) {
-      // CẤP 12: Siêu Khổng Lồ Dẹt & Vành Đai Dung Nham Thể Tích 3D
-      const texSet = pickBranchPlanetSet('rocky');
-      const spinGroup = new THREE.Group();
-      const sGeo = new THREE.SphereGeometry(r, 64, 64);
-      const sMat = createHighDefStarMaterial({
-        coreColor: colCore.getHex(),
-        midColor: colMid.getHex(),
-        rimColor: colRim.getHex(),
-        spotDarkness: 0.24,
-        flareStrength: 1.25,
-        granuleScale: 9.8,
-      });
-      const oblateMesh = new THREE.Mesh(sGeo, sMat);
-      oblateMesh.scale.set(1.42, 0.54, 1.42);
-      spinGroup.add(oblateMesh);
-      evGeos.push(sGeo);
-      evMats.push(sMat);
-      timeMats.push(sMat);
-
-      const corGeo = new THREE.SphereGeometry(r * 1.12, 40, 40);
-      const corMat = createPlanetAtmosphereMaterial(colRim.getHex(), 1.15, 2.5);
-      const corMesh = new THREE.Mesh(corGeo, corMat);
-      corMesh.scale.set(1.42, 0.54, 1.42);
-      spinGroup.add(corMesh);
-      evGeos.push(corGeo);
-      evMats.push(corMat);
-
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-
-      const rockPivot = new THREE.Group();
-      rockPivot.rotation.set(0.14, 0, -0.1);
-      const rockGeo = createSculptedAsteroidGeometry(12 + stage * 5, 1.2, 0.75, 1.1);
-      const rockMat = new THREE.MeshStandardMaterial({
-        map: texSet.map,
-        bumpMap: texSet.bumpMap,
-        bumpScale: 0.125,
-        color: colMid.getHex(),
-        emissiveMap: texSet.emissiveMap ?? null,
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: 0.95,
-        roughness: 0.42,
-        metalness: 0.36,
-      });
-      evGeos.push(rockGeo);
-      evMats.push(rockMat);
-      for (let k = 0; k < 16; k++) {
-        const ang = (k / 16) * Math.PI * 2;
-        const dist = r * (1.72 + (k % 3) * 0.28);
-        const rock = new THREE.Mesh(rockGeo, rockMat);
-        rock.scale.setScalar(r * (0.12 + (k % 3) * 0.04));
-        rock.position.set(Math.cos(ang) * dist, ((k % 3) - 1) * r * 0.12, Math.sin(ang) * dist);
-        rock.rotation.set(k * 0.7, k * 1.3, 0.4);
-        rockPivot.add(rock);
-      }
-      evGroup.add(rockPivot);
-      orbiters.push({ obj: rockPivot, speed: 1.95, axis: 'y' });
-
-      buildVolumetricPlasmaBelt(
-        evGroup,
-        r * 1.46,
-        r * 2.85,
-        r * 0.13,
-        colRim.getHex(),
-        th.jetA,
-        2,
-        0.64,
-        2.1,
-        0.14,
-        -0.1,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        evGroup,
-        820,
-        r * 1.42,
-        r * 3.15,
-        r * 0.3,
-        colRim.getHex(),
-        th.jetA,
-        'spiral_arms',
-        0.52,
-        2.3,
-        0.14,
-        -0.1,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 13) {
-      // CẤP 13: Tinh Vân Bướm Hai Cực (Volumetric FBM Hourglass Nebula Shells)
-      const tiltGroup = new THREE.Group();
-      tiltGroup.rotation.set(0.36, 0, -0.24);
-      evGroup.add(tiltGroup);
-
-      const coreGeo = new THREE.SphereGeometry(r * 0.38, 44, 44);
-      const coreMat = createHighDefStarMaterial({
-        coreColor: 0xffffff,
-        midColor: th.jetA,
-        rimColor: colRim.getHex(),
-        spotDarkness: 0.12,
-        flareStrength: 1.5,
-        granuleScale: 12.0,
-      });
-      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-      tiltGroup.add(coreMesh);
-      newSpinMesh = coreMesh;
-      evGeos.push(coreGeo);
-      evMats.push(coreMat);
-      timeMats.push(coreMat);
-
-      // Multi-layered volumetric FBM hourglass/butterfly nebula lobes
-      const pts: THREE.Vector2[] = [];
-      for (let i = 0; i <= 18; i++) {
-        const t = i / 18;
-        const y = t * r * 2.55;
-        const rad = r * (0.18 + Math.sin(t * Math.PI * 0.92) * 1.35 + t * 0.25);
-        pts.push(new THREE.Vector2(rad, y));
-      }
-      const lobeGeo = new THREE.LatheGeometry(pts, 44);
-      const lobeMatOuterA = createVolumetricNebulaShellMaterial(th.jetA, colRim.getHex(), 0.58);
-      const lobeMatOuterB = createVolumetricNebulaShellMaterial(colRim.getHex(), th.jetB, 0.58);
-      const lobeMatInner = createVolumetricNebulaShellMaterial(th.jetB, th.jetA, 0.42);
-
-      const northOuter = new THREE.Mesh(lobeGeo, lobeMatOuterA);
-      const northInner = new THREE.Mesh(lobeGeo, lobeMatInner);
-      northInner.scale.set(0.74, 0.92, 0.74);
-      const southOuter = new THREE.Mesh(lobeGeo, lobeMatOuterB);
-      southOuter.rotation.x = Math.PI;
-      const southInner = new THREE.Mesh(lobeGeo, lobeMatInner);
-      southInner.rotation.x = Math.PI;
-      southInner.scale.set(0.74, 0.92, 0.74);
-      tiltGroup.add(northOuter, northInner, southOuter, southInner);
-      evGeos.push(lobeGeo);
-      evMats.push(lobeMatOuterA, lobeMatOuterB, lobeMatInner);
-      timeMats.push(lobeMatOuterA, lobeMatOuterB, lobeMatInner);
-
-      // Animated glowing plasma equatorial waist ring
-      const waistGeo = new THREE.TorusGeometry(r * 1.18, r * 0.085, 18, 84);
-      const waistMat = createEnergyFilamentShaderMaterial(th.jetB, th.jetA, 2.8, 0.9);
-      const waist = new THREE.Mesh(waistGeo, waistMat);
-      waist.rotation.x = Math.PI / 2;
-      tiltGroup.add(waist);
-      evGeos.push(waistGeo);
-      evMats.push(waistMat);
-      timeMats.push(waistMat);
-
-      buildStageParticleRing(
-        tiltGroup,
-        920,
-        r * 0.4,
-        r * 2.45,
-        r * 2.25,
-        th.jetA,
-        colRim.getHex(),
-        'flat_disk',
-        0.58,
-        1.15,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 14) {
-      // CẤP 14: Quả Cầu Dyson Cơ Khí Khắc Mạch & 12 Tia Truyền Năng Lượng
-      const spinGroup = addStarCoreBundle(r * 0.64, 0.16, 1.4, 12.0, 1.13, 0.22, 68);
-      newSpinMesh = spinGroup;
-
-      const metalMatA = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: colCore.getHex(),
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: 0.78,
-        metalness: 0.88,
-        roughness: 0.16,
-      });
-      const metalMatB = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: th.jetA,
-        emissive: new THREE.Color(th.jetB),
-        emissiveIntensity: 0.85,
-        metalness: 0.84,
-        roughness: 0.2,
-      });
-      const beamMat14 = createEnergyFilamentShaderMaterial(th.jetB, th.jetA, 3.5, 0.88);
-      evMats.push(metalMatA, metalMatB, beamMat14);
-      timeMats.push(beamMat14);
-
-      const gimbalConfigs: Array<{
-        rad: number;
-        tube: number;
-        tx: number;
-        tz: number;
-        spd: number;
-        axis: 'x' | 'y' | 'z';
-      }> = [
-        { rad: 1.48, tube: 0.068, tx: 0.25, tz: 0.1, spd: 1.4, axis: 'y' },
-        { rad: 1.84, tube: 0.062, tx: 1.22, tz: -0.42, spd: -1.65, axis: 'x' },
-        { rad: 2.2, tube: 0.056, tx: -0.68, tz: 0.88, spd: 1.2, axis: 'z' },
-      ];
-      for (let i = 0; i < gimbalConfigs.length; i++) {
-        const gc = gimbalConfigs[i];
-        const gGeo = new THREE.TorusGeometry(r * gc.rad, r * gc.tube, 14, 64);
-        const pivot = new THREE.Group();
-        pivot.rotation.set(gc.tx, 0, gc.tz);
-        const mesh = new THREE.Mesh(gGeo, i % 2 === 0 ? metalMatA : metalMatB);
-        if (i === 0) mesh.rotation.x = Math.PI / 2;
-        pivot.add(mesh);
-        evGroup.add(pivot);
-        evGeos.push(gGeo);
-        orbiters.push({ obj: pivot, speed: gc.spd, axis: gc.axis });
-      }
-
-      // 12 Textured Hexagonal solar collector panels + radial plasma power conduits into core
-      const plateSwarm = new THREE.Group();
-      const plateGeo = new THREE.CylinderGeometry(r * 0.28, r * 0.28, r * 0.06, 6);
-      evGeos.push(plateGeo);
-      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-      for (let k = 0; k < 12; k++) {
-        const y = 1 - (k / 11) * 2;
-        const radAtY = Math.sqrt(Math.max(0, 1 - y * y));
-        const theta = goldenAngle * k;
-        _vec3A.set(Math.cos(theta) * radAtY, y, Math.sin(theta) * radAtY).normalize();
-        const plate = new THREE.Mesh(plateGeo, metalMatB);
-        plate.position.copy(_vec3A).multiplyScalar(r * 2.02);
-        plate.quaternion.setFromUnitVectors(_unitY, _vec3A);
-        plateSwarm.add(plate);
-
-        const beamCurve = new THREE.CatmullRomCurve3([
-          _vec3A.clone().multiplyScalar(r * 0.68),
-          _vec3A.clone().multiplyScalar(r * 1.34),
-          _vec3A.clone().multiplyScalar(r * 1.98),
-        ]);
-        const beamGeo = new THREE.TubeGeometry(beamCurve, 12, r * 0.022, 6, false);
-        evGeos.push(beamGeo);
-        plateSwarm.add(new THREE.Mesh(beamGeo, beamMat14));
-      }
-      evGroup.add(plateSwarm);
-      orbiters.push({ obj: plateSwarm, speed: 0.85, axis: 'y' });
-
-      buildStageParticleRing(
-        evGroup,
-        640,
-        r * 1.35,
-        r * 2.75,
-        r * 0.5,
-        th.jetA,
-        th.jetB,
-        'flat_disk',
-        0.4,
-        1.25,
-        0.2,
-        -0.14,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 15) {
-      // CẤP 15: Tháp Tinh Thể Bát Diện Đôi Khắc Cổ Ngữ & Vành Trường Hấp Dẫn 3D
-      const monoSpin = new THREE.Group();
-      const topGeo = new THREE.ConeGeometry(r * 0.96, r * 1.62, 4);
-      const monoMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: colMid.getHex(),
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: 0.88,
-        flatShading: true,
-        metalness: 0.84,
-        roughness: 0.14,
-      });
-      const topPy = new THREE.Mesh(topGeo, monoMat);
-      topPy.position.y = r * 0.81;
-      const botPy = new THREE.Mesh(topGeo, monoMat);
-      botPy.rotation.x = Math.PI;
-      botPy.position.y = -r * 0.81;
-      monoSpin.add(topPy, botPy);
-      evGeos.push(topGeo);
-      evMats.push(monoMat);
-
-      // Animated glowing equatorial plasma seam
-      const waistGeo = new THREE.TorusGeometry(r * 1.24, r * 0.062, 12, 4);
-      const waistMat = createEnergyFilamentShaderMaterial(th.jetB, colRim.getHex(), 3.2, 0.92);
-      const waist = new THREE.Mesh(waistGeo, waistMat);
-      waist.rotation.x = Math.PI / 2;
-      waist.rotation.z = Math.PI / 4;
-      monoSpin.add(waist);
-      evGeos.push(waistGeo);
-      evMats.push(waistMat);
-      timeMats.push(waistMat);
-
-      evGroup.add(monoSpin);
-      newSpinMesh = monoSpin;
-
-      // 6 Textured Orbiting crystal obelisks
-      const obPivot = new THREE.Group();
-      const obGeo = new THREE.OctahedronGeometry(r * 0.22, 0);
-      const obMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: colCore.getHex(),
-        emissive: new THREE.Color(th.jetA),
-        emissiveIntensity: 1.15,
-        metalness: 0.82,
-        roughness: 0.15,
-      });
-      evGeos.push(obGeo);
-      evMats.push(obMat);
-      for (let k = 0; k < 6; k++) {
-        const a = (k / 6) * Math.PI * 2;
-        const ob = new THREE.Mesh(obGeo, obMat);
-        ob.scale.set(0.7, 1.85, 0.7);
-        ob.position.set(Math.cos(a) * r * 2.05, Math.sin(a * 2) * r * 0.35, Math.sin(a) * r * 2.05);
-        obPivot.add(ob);
-      }
-      evGroup.add(obPivot);
-      orbiters.push({ obj: obPivot, speed: -1.45, axis: 'y' });
-
-      buildVolumetricPlasmaBelt(
-        evGroup,
-        r * 1.35,
-        r * 2.55,
-        r * 0.13,
-        th.jetA,
-        colRim.getHex(),
-        4,
-        0.62,
-        1.65,
-        0.16,
-        -0.12,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-      buildStageParticleRing(
-        evGroup,
-        620,
-        r * 1.25,
-        r * 2.75,
-        r * 0.46,
-        th.jetB,
-        th.jetA,
-        'spiral_4arm',
-        0.44,
-        1.45,
-        0.16,
-        -0.12,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 16) {
-      // CẤP 16: Lò Xoắn Kép Ba Trục Magnetar (Animated Plasma Torus-Knot + Tri-Axis Gyroscope)
-      const spinGroup = addStarCoreBundle(r * 0.58, 0.16, 1.65, 13.8, 1.14, 0.24, 72);
-      newSpinMesh = spinGroup;
-
-      const knotPivot = new THREE.Group();
-      const knotGeo = new THREE.TorusKnotGeometry(r * 1.42, r * 0.092, 128, 16, 2, 3);
-      const knotMat = createEnergyFilamentShaderMaterial(th.jetA, colCore.getHex(), 3.2, 0.9);
-      knotPivot.add(new THREE.Mesh(knotGeo, knotMat));
-      evGroup.add(knotPivot);
-      evGeos.push(knotGeo);
-      evMats.push(knotMat);
-      timeMats.push(knotMat);
-      orbiters.push({ obj: knotPivot, speed: 1.45, axis: 'y' });
-
-      const axes: Array<'y' | 'x' | 'z'> = ['y', 'x', 'z'];
-      const radii = [1.85, 2.08, 2.3];
-      const speeds = [-1.75, 2.05, -2.35];
-      const colors = [colRim.getHex(), th.jetA, th.jetB];
-      const nodeGeo = new THREE.OctahedronGeometry(r * 0.14, 0);
-      const nodeMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        emissive: new THREE.Color(colCore.getHex()),
-        emissiveIntensity: 1.45,
-        metalness: 0.86,
-        roughness: 0.16,
-      });
-      evGeos.push(nodeGeo);
-      evMats.push(nodeMat);
-
-      for (let i = 0; i < 3; i++) {
-        const ringPivot = new THREE.Group();
-        const rGeo = new THREE.TorusGeometry(r * radii[i], r * 0.048, 14, 88);
-        const rMat = createEnergyFilamentShaderMaterial(colors[i], colors[(i + 1) % 3], 2.8 + i * 0.35, 0.86);
-        const rMesh = new THREE.Mesh(rGeo, rMat);
-        if (i === 0) rMesh.rotation.x = Math.PI / 2;
-        if (i === 1) rMesh.rotation.y = Math.PI / 2;
-        ringPivot.add(rMesh);
-
-        for (let n = 0; n < 2; n++) {
-          const sign = n === 0 ? 1 : -1;
-          const node = new THREE.Mesh(nodeGeo, nodeMat);
-          if (i === 2) node.position.set(sign * r * radii[i], 0, 0);
-          else node.position.set(0, 0, sign * r * radii[i]);
-          ringPivot.add(node);
-        }
-        evGroup.add(ringPivot);
-        evGeos.push(rGeo);
-        evMats.push(rMat);
-        timeMats.push(rMat);
-        orbiters.push({ obj: ringPivot, speed: speeds[i], axis: axes[i] });
-      }
-
-      buildStageParticleRing(
-        evGroup,
-        760,
-        r * 1.15,
-        r * 2.85,
-        r * 0.48,
-        th.jetA,
-        th.jetB,
-        'spiral_3arm',
-        0.48,
-        1.9,
-        0.18,
-        -0.14,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 17) {
-      // CẤP 17: Chuẩn Tinh Đĩa Thể Tích Kép Chữ Thập X & Tia Cực Hyperbolic
-      const spinGroup = addStarCoreBundle(r * 0.64, 0.14, 1.72, 14.5, 1.16, 0.25, 80);
-      newSpinMesh = spinGroup;
-
-      const tilts = [
-        { tx: 0.78, tz: 0.34, spd: 2.3, hex: colRim.getHex() },
-        { tx: -0.78, tz: -0.34, spd: -2.3, hex: th.jetA },
-      ];
-      for (const td of tilts) {
-        buildVolumetricPlasmaBelt(
-          evGroup,
-          r * 1.05,
-          r * 3.15,
-          r * 0.15,
-          td.hex,
-          th.jetB,
-          2,
-          0.7,
-          td.spd * 0.85,
-          td.tx,
-          td.tz,
-          evGeos,
-          evMats,
-          timeMats,
-          orbiters,
-        );
-        buildStageParticleRing(
-          evGroup,
-          760,
-          r * 1.1,
-          r * 3.45,
-          r * 0.34,
-          td.hex,
-          th.jetB,
-          'spiral_arms',
-          0.54,
-          td.spd,
-          td.tx,
-          td.tz,
-          evGeos,
-          evMats,
-          timeMats,
-          pixelMats,
-          orbiters,
-        );
-      }
-
-      buildDualPoleJetPlume(
-        spinGroup,
-        r * 0.64,
-        r * 6.8,
-        th.jetA,
-        th.jetB,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 18) {
-      // CẤP 18: Pháo Đài Lục Giác 6 Trụ Khắc Mạch & 6 Cổng Vòm Năng Lượng 3D
-      const spinGroup = addStarCoreBundle(r * 0.68, 0.15, 1.7, 14.8, 1.16, 0.24, 84);
-      newSpinMesh = spinGroup;
-
-      const pylonPivot = new THREE.Group();
-      const halfConeGeo = new THREE.ConeGeometry(r * 0.22, r * 0.98, 4);
-      const pylonMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: colCore.getHex(),
-        emissive: new THREE.Color(th.jetA),
-        emissiveIntensity: 1.2,
-        flatShading: true,
-        roughness: 0.15,
-        metalness: 0.82,
-      });
-      const arcMat18 = createEnergyFilamentShaderMaterial(th.jetB, th.jetA, 3.2, 0.9);
-      evGeos.push(halfConeGeo);
-      evMats.push(pylonMat, arcMat18);
-      timeMats.push(arcMat18);
-
-      const pylonRadius = r * 2.15;
-      for (let k = 0; k < 6; k++) {
-        const ang = (k / 6) * Math.PI * 2;
-        const nextAng = ((k + 1) / 6) * Math.PI * 2;
-        const pylon = new THREE.Group();
-        const topC = new THREE.Mesh(halfConeGeo, pylonMat);
-        topC.position.y = r * 0.49;
-        const botC = new THREE.Mesh(halfConeGeo, pylonMat);
-        botC.rotation.x = Math.PI;
-        botC.position.y = -r * 0.49;
-        pylon.add(topC, botC);
-        pylon.position.set(Math.cos(ang) * pylonRadius, 0, Math.sin(ang) * pylonRadius);
-        pylon.rotation.y = -ang;
-        pylonPivot.add(pylon);
-
-        // Curved glowing 3D energy bridge spanning adjacent pylons
-        const p0 = new THREE.Vector3(Math.cos(ang) * pylonRadius, 0, Math.sin(ang) * pylonRadius);
-        const p1 = new THREE.Vector3(Math.cos(nextAng) * pylonRadius, 0, Math.sin(nextAng) * pylonRadius);
-        const midAng = (ang + nextAng) * 0.5;
-        const pMid = new THREE.Vector3(
-          Math.cos(midAng) * pylonRadius * 1.12,
-          (k % 2 === 0 ? 1 : -1) * r * 0.36,
-          Math.sin(midAng) * pylonRadius * 1.12,
-        );
-        const arcCurve = new THREE.CatmullRomCurve3([p0, pMid, p1]);
-        const arcGeo = new THREE.TubeGeometry(arcCurve, 18, r * 0.048, 8, false);
-        evGeos.push(arcGeo);
-        pylonPivot.add(new THREE.Mesh(arcGeo, arcMat18));
-      }
-
-      evGroup.add(pylonPivot);
-      orbiters.push({ obj: pylonPivot, speed: 1.25, axis: 'y' });
-
-      buildStageParticleRing(
-        evGroup,
-        780,
-        r * 1.05,
-        r * 2.85,
-        r * 0.44,
-        th.jetA,
-        th.jetB,
-        'spiral_3arm',
-        0.5,
-        1.65,
-        0.14,
-        -0.1,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-    } else if (stage === 19) {
-      // CẤP 19: Thiên Hà Xoắn Ốc 4 Nhánh Thu Nhỏ (Đĩa Thể Tích 4 Nhánh + Vành Hạt 3D + 8 Cụm Sao)
-      const tiltGroup = new THREE.Group();
-      tiltGroup.rotation.set(0.32, 0, -0.2);
-      evGroup.add(tiltGroup);
-
-      const bulgeGeo = new THREE.SphereGeometry(r * 0.48, 48, 48);
-      const bulgeMat = createHighDefStarMaterial({
-        coreColor: 0xffffff,
-        midColor: colCore.getHex(),
-        rimColor: colRim.getHex(),
-        spotDarkness: 0.1,
-        flareStrength: 1.5,
-        granuleScale: 12.0,
-      });
-      const bulge = new THREE.Mesh(bulgeGeo, bulgeMat);
-      bulge.scale.set(1.25, 0.72, 1.25);
-      tiltGroup.add(bulge);
-      newSpinMesh = bulge;
-      evGeos.push(bulgeGeo);
-      evMats.push(bulgeMat);
-      timeMats.push(bulgeMat);
-
-      buildVolumetricPlasmaBelt(
-        tiltGroup,
-        r * 0.72,
-        r * 3.95,
-        r * 0.2,
-        colCore.getHex(),
-        th.jetA,
-        4,
-        0.66,
-        1.55,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        tiltGroup,
-        1750,
-        r * 0.68,
-        r * 4.25,
-        r * 0.42,
-        colCore.getHex(),
-        th.jetA,
-        'spiral_4arm',
-        0.64,
-        1.75,
-        0,
-        0,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-
-      // Outer halo of 8 glowing star-cluster globes with volumetric Fresnel coronas
-      const clusterPivot = new THREE.Group();
-      const clusterGeo = new THREE.SphereGeometry(r * 0.13, 18, 18);
-      const clusterMat = createHighDefStarMaterial({
-        coreColor: 0xffffff,
-        midColor: th.jetB,
-        rimColor: th.jetA,
-        spotDarkness: 0.08,
-        flareStrength: 1.3,
-        granuleScale: 8.0,
-      });
-      const clusterHaloGeo = new THREE.SphereGeometry(r * 0.22, 16, 16);
-      const clusterHaloMat = createPlanetAtmosphereMaterial(th.jetB, 1.1, 2.2);
-      evGeos.push(clusterGeo, clusterHaloGeo);
-      evMats.push(clusterMat, clusterHaloMat);
-      timeMats.push(clusterMat);
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        const cx = Math.cos(a) * r * 3.1;
-        const cy = (k % 2 === 0 ? 1 : -1) * r * 0.55;
-        const cz = Math.sin(a) * r * 3.1;
-        const c = new THREE.Mesh(clusterGeo, clusterMat);
-        c.position.set(cx, cy, cz);
-        const h = new THREE.Mesh(clusterHaloGeo, clusterHaloMat);
-        h.position.set(cx, cy, cz);
-        clusterPivot.add(c, h);
-      }
-      tiltGroup.add(clusterPivot);
-      orbiters.push({ obj: clusterPivot, speed: -0.9, axis: 'y' });
-    } else {
-      // CẤP 20: Thần Tích Tiền Kỳ Dị (Lõi Hư Vô + Đĩa Thể Tích + Vòng Xoắn Plasma + 10 Cổ Vật + Tia Cực)
-      const spinGroup = new THREE.Group();
-      const voidGeo = new THREE.SphereGeometry(r * 0.78, 56, 56);
-      const voidMat = createEventHorizonMaterial();
-      voidMat.uniforms.uRimColor.value.setHex(th.jetB);
-      spinGroup.add(new THREE.Mesh(voidGeo, voidMat));
-      evGeos.push(voidGeo);
-      evMats.push(voidMat);
-
-      const preSingGeo = new THREE.SphereGeometry(r * 0.96, 48, 48);
-      const preSingMat = createPlanetAtmosphereMaterial(th.jetA, 1.55, 3.2);
-      spinGroup.add(new THREE.Mesh(preSingGeo, preSingMat));
-      evGeos.push(preSingGeo);
-      evMats.push(preSingMat);
-
-      evGroup.add(spinGroup);
-      newSpinMesh = spinGroup;
-
-      const knot1Pivot = new THREE.Group();
-      const knot1Geo = new THREE.TorusKnotGeometry(r * 1.58, r * 0.068, 128, 14, 2, 3);
-      const knot1Mat = createEnergyFilamentShaderMaterial(th.jetA, th.jetB, 3.0, 0.88);
-      knot1Pivot.add(new THREE.Mesh(knot1Geo, knot1Mat));
-      evGroup.add(knot1Pivot);
-      evGeos.push(knot1Geo);
-      evMats.push(knot1Mat);
-      timeMats.push(knot1Mat);
-      orbiters.push({ obj: knot1Pivot, speed: 1.65, axis: 'y' });
-
-      const crownGeo = new THREE.TorusGeometry(r * 2.55, r * 0.056, 16, 96);
-      const crownMat = createEnergyFilamentShaderMaterial(0xffffff, th.jetB, 2.6, 0.86);
-      const crownTilt = new THREE.Group();
-      crownTilt.rotation.set(0.42, 0.25, -0.35);
-      const crownSpin = new THREE.Group();
-      const crownMesh = new THREE.Mesh(crownGeo, crownMat);
-      crownMesh.rotation.x = Math.PI / 2;
-      crownSpin.add(crownMesh);
-      crownTilt.add(crownSpin);
-      evGroup.add(crownTilt);
-      evGeos.push(crownGeo);
-      evMats.push(crownMat);
-      timeMats.push(crownMat);
-      orbiters.push({ obj: crownSpin, speed: 2.35, axis: 'y' });
-
-      const crysPivot = new THREE.Group();
-      const cGeo = new THREE.OctahedronGeometry(r * 0.17, 0);
-      const cMat = new THREE.MeshStandardMaterial({
-        map: stageTechTex,
-        emissiveMap: stageTechTex,
-        color: colCore.getHex(),
-        emissive: new THREE.Color(colRim.getHex()),
-        emissiveIntensity: 1.4,
-        roughness: 0.12,
-        metalness: 0.82,
-      });
-      evGeos.push(cGeo);
-      evMats.push(cMat);
-      for (let k = 0; k < 10; k++) {
-        const ang = (k / 10) * Math.PI * 2;
-        const m = new THREE.Mesh(cGeo, cMat);
-        const distC = r * (2.25 + (k % 2) * 0.42);
-        m.position.set(Math.cos(ang) * distC, Math.sin(ang * 2) * r * 0.38, Math.sin(ang) * distC);
-        crysPivot.add(m);
-      }
-      evGroup.add(crysPivot);
-      orbiters.push({ obj: crysPivot, speed: -1.35, axis: 'y' });
-
-      buildVolumetricPlasmaBelt(
-        evGroup,
-        r * 1.15,
-        r * 3.7,
-        r * 0.22,
-        colRim.getHex(),
-        th.jetA,
-        2,
-        0.72,
-        1.85,
-        0.22,
-        -0.16,
-        evGeos,
-        evMats,
-        timeMats,
-        orbiters,
-      );
-
-      buildStageParticleRing(
-        evGroup,
-        1250,
-        r * 1.25,
-        r * 3.85,
-        r * 0.5,
-        colRim.getHex(),
-        th.jetA,
-        'spiral_arms',
-        0.58,
-        2.15,
-        0.22,
-        -0.16,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
-
-      buildDualPoleJetPlume(
-        spinGroup,
-        r * 0.78,
-        r * 7.6,
-        th.jetA,
-        th.jetB,
-        evGeos,
-        evMats,
-        timeMats,
-        pixelMats,
-        orbiters,
-      );
+    let bodyIdSeed = 17;
+    for (let ci = 0; ci < body.id.length; ci++) {
+      bodyIdSeed = (bodyIdSeed * 31 + body.id.charCodeAt(ci)) | 0;
     }
+
+    const newSpinMesh = buildBranchEvolutionModel(branch, {
+      renderer,
+      radius: r,
+      stage,
+      bodyIdSeed: Math.abs(bodyIdSeed),
+      theme: th,
+      colCore,
+      colMid,
+      colRim,
+      evGroup,
+      evGeos,
+      evMats,
+      evTexs,
+      timeMats,
+      pixelMats,
+      orbiters,
+      stageTechTex,
+      createSculptedAsteroidGeometry,
+      buildVolumetricPlasmaBelt,
+      buildEdgeCageTubes,
+      buildDualPoleJetPlume,
+      buildStageParticleRing,
+      softSprite,
+    });
 
     if (stage >= 3) {
       body.isHostStar = true;
@@ -12494,13 +11468,47 @@ export function initBlackHoleScene(
       body.localResources.materials.forEach((m) => m.dispose());
       body.localResources.textures.forEach((t) => t.dispose());
     }
+    dynamicBodyMap.delete(body.id);
     delete customCatalog[body.id];
   };
+
+  function finalizeDestroyedBody(body: DynamicBodySpec, respawnDelaySec: number, idxHint?: number) {
+    if (followBodyId === body.id) stopFollowing();
+
+    // Custom/click-spawned planets & star-system bodies are destroyed permanently so they never loop-respawn
+    if (config.respawnOnAbsorb && !body.isCustom) {
+      body.absorbedTimer = respawnDelaySec;
+      body.group.visible = false;
+      body.trailLine.visible = false;
+      body.localOrbitRing.visible = false;
+      body.hostStarId = null;
+      refreshBodyCatalogInfo(body);
+      return;
+    }
+
+    body.permanentlyAbsorbed = true;
+    body.absorbedTimer = 0;
+    body.group.visible = false;
+    body.trailLine.visible = false;
+    body.localOrbitRing.visible = false;
+    body.hostStarId = null;
+    if (body.isCustom) {
+      if (idxHint !== undefined && dynamicBodies[idxHint] === body) {
+        dynamicBodies.splice(idxHint, 1);
+      } else {
+        const bIdx = dynamicBodies.indexOf(body);
+        if (bIdx >= 0) dynamicBodies.splice(bIdx, 1);
+      }
+      disposeCustomBody(body);
+    } else {
+      refreshBodyCatalogInfo(body);
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Deep-Space Unconstrained Spawn Helpers, Civilizations (20%), & 3D Fleets
   // ---------------------------------------------------------------------------
-  function pickDeepSpaceSpawnPos(minR = 26, maxR = 820, ySpread = 90): THREE.Vector3 {
+  function pickDeepSpaceSpawnPos(minR = 30, maxR = 1480, ySpread = 180): THREE.Vector3 {
     const ang = Math.random() * Math.PI * 2;
     const t = Math.pow(Math.random(), 0.58); // broad scatter across near, mid, far & outer-rim space
     const rad = minR + t * (maxR - minR);
@@ -12626,6 +11634,142 @@ export function initBlackHoleScene(
   let fleetCounter = 0;
   const factionDiplomacy = new Map<string, 'ally' | 'hostile'>();
 
+  function getFleetShieldTier(civLevel: number): number {
+    return Math.floor(Math.max(0, civLevel) / 10);
+  }
+
+  function computeFleetShieldMaxBlocks(isMothership: boolean, shieldTier: number): number {
+    return isMothership ? 5 + shieldTier * 3 : 3 + shieldTier * 2;
+  }
+
+  function computeFleetShieldRechargeDuration(shieldTier: number): number {
+    return THREE.MathUtils.clamp(
+      8.5 - shieldTier * 1.15 + (Math.random() - 0.5) * 2.2,
+      5.0,
+      10.0,
+    );
+  }
+
+  function createUniqueFleetShieldColorHex(counterId: number): number {
+    const hue = (counterId * 0.61803398875 + 0.08) % 1.0;
+    const sat = 0.88 + (counterId % 3) * 0.04;
+    const light = 0.58 + (counterId % 2) * 0.06;
+    _shieldColorTmp.setHSL(hue, sat, light);
+    return _shieldColorTmp.getHex();
+  }
+
+  function attachFleetShipHexShield(
+    ship: FleetShip,
+    shieldColorHex: number,
+    shieldTier: number,
+    fleetMaterials: THREE.Material[],
+  ) {
+    const shieldMat = createFleetHexShieldMaterial(shieldColorHex);
+    shieldMat.uniforms.uTier.value = shieldTier;
+    fleetMaterials.push(shieldMat);
+    const shieldMesh = new THREE.Mesh(shipGeoCache.fleetHexShieldGeo, shieldMat);
+    shieldMesh.visible = false;
+    shieldMesh.renderOrder = 8;
+    shieldMesh.frustumCulled = false;
+    scene.add(shieldMesh);
+    ship.shieldMat = shieldMat;
+    ship.shieldMesh = shieldMesh;
+  }
+
+  function tryAbsorbFleetShieldHit(
+    ship: FleetShip,
+    attackOriginPos: THREE.Vector3,
+    kind: 'ion' | 'missile' | 'plasma',
+    fromPlayer = false,
+  ): boolean {
+    if (!ship.hasShield || ship.shieldRechargeTimer > 0 || ship.shieldBlocks <= 0) {
+      return false;
+    }
+
+    ship.shieldActive = true;
+    ship.shieldAlertTimer = Math.max(ship.shieldAlertTimer, 6.0);
+    ship.shieldInterceptTimer = Math.max(ship.shieldInterceptTimer, 1.25);
+    ship.shieldHitFlash = 1.0;
+
+    _shieldDirTmp.copy(attackOriginPos).sub(ship.pos);
+    if (_shieldDirTmp.lengthSq() > 0.0001) {
+      _shieldDirTmp.normalize();
+      ship.shieldGoalDir.copy(_shieldDirTmp);
+      if (fromPlayer) {
+        // Immediately face the shield panel toward incoming player fire so hit VFX never locks at an old angle
+        ship.shieldDir.copy(_shieldDirTmp);
+        _shieldRightTmp.crossVectors(_unitY, _shieldDirTmp);
+        if (_shieldRightTmp.lengthSq() < 0.0001) _shieldRightTmp.set(1, 0, 0);
+        _shieldRightTmp.normalize();
+        _shieldUpTmp.crossVectors(_shieldDirTmp, _shieldRightTmp).normalize();
+        _shieldBasisMat4.makeBasis(_shieldRightTmp, _shieldUpTmp, _shieldDirTmp);
+        ship.shieldQuat.setFromRotationMatrix(_shieldBasisMat4);
+        ship.shieldOrbitAngle = Math.atan2(_shieldDirTmp.z, _shieldDirTmp.x);
+      }
+    }
+
+    const standOff = ship.radius * (ship.isMothership ? 2.45 : 2.35);
+    _shieldBurstVec.copy(ship.pos).addScaledVector(
+      _shieldDirTmp.lengthSq() > 0.0001 ? _shieldDirTmp : ship.shieldDir,
+      standOff,
+    );
+    _shieldColorTmp.setHex(ship.shieldColorHex);
+
+    let consumedHit = false;
+    if (fromPlayer || kind === 'missile') {
+      // Every player projectile/beam hit and every missile reliably removes 1 shield block
+      // instead of being swallowed indefinitely by shared shieldIonBlockCooldown
+      ship.shieldBlocks -= 1;
+      consumedHit = true;
+    } else if (kind === 'plasma') {
+      if (ship.shieldIonBlockCooldown <= 0) {
+        ship.shieldBlocks -= 1;
+        ship.shieldIonBlockCooldown = 0.14;
+        consumedHit = true;
+      }
+    } else if (ship.shieldIonBlockCooldown <= 0) {
+      ship.shieldBlocks -= 1;
+      ship.shieldIonBlockCooldown = 0.24;
+      consumedHit = true;
+    }
+
+    emitCollisionBurst(
+      _shieldBurstVec,
+      _shieldColorTmp.r,
+      _shieldColorTmp.g,
+      _shieldColorTmp.b,
+      kind === 'missile' ? 18 : 10,
+      kind === 'missile' ? 3.2 : 2.4,
+      0.34,
+    );
+
+    if (consumedHit && ship.shieldBlocks <= 0) {
+      ship.shieldBlocks = 0;
+      ship.shieldActive = false;
+      ship.shieldRechargeTimer = ship.shieldRechargeDuration;
+      if (ship.shieldMesh) {
+        ship.shieldMesh.visible = false;
+      }
+      triggerShockwave(
+        _shieldBurstVec,
+        ship.shieldColorHex,
+        Math.max(ship.radius * 5.2, 0.75),
+        0.38,
+      );
+      emitCollisionBurst(
+        _shieldBurstVec,
+        _shieldColorTmp.r,
+        _shieldColorTmp.g,
+        _shieldColorTmp.b,
+        24,
+        4.2,
+        0.46,
+      );
+    }
+
+    return true;
+  }
+
   function diplomacyKey(fA: string, fB: string): string {
     return fA < fB ? `${fA}::${fB}` : `${fB}::${fA}`;
   }
@@ -12643,8 +11787,11 @@ export function initBlackHoleScene(
     if (!factionA || !factionB) return false;
     if (factionA === factionB) return true;
     if (homeA && homeB && homeA === homeB) return true;
-    if (sysA && sysB && sysA === sysB) return true;
-    if (hostA && hostB && hostA === hostB) return true;
+    // Different home planets roll the 10% ally / 90% hostile diplomacy even in the same star system
+    void sysA;
+    void sysB;
+    void hostA;
+    void hostB;
     return factionDiplomacy.get(diplomacyKey(factionA, factionB)) === 'ally';
   }
 
@@ -12740,14 +11887,15 @@ export function initBlackHoleScene(
       const killCredit = wasMothership ? 2 : 1;
       attackerFleet.combatKills += killCredit;
       attackerFleet.basePower += wasMothership ? 95 : 42;
-      attackerFleet.maxAge = Math.min(260, attackerFleet.maxAge + (wasMothership ? 10 : 4));
+      attackerFleet.maxAge = Math.min(900, attackerFleet.maxAge + (wasMothership ? 28 : 12));
 
       for (let i = 0; i < attackerFleet.ships.length; i++) {
         const sh = attackerFleet.ships[i];
-        const hpBonus = sh.maxHp * (wasMothership ? 0.14 : 0.06);
-        sh.maxHp += hpBonus;
-        sh.hp = Math.min(sh.maxHp, sh.hp + hpBonus * 1.45);
-        sh.power *= wasMothership ? 1.12 : 1.05;
+        const hpCap = sh.isMothership ? 9500 : 4200;
+        const hpBonus = sh.maxHp * (wasMothership ? 0.045 : 0.02);
+        sh.maxHp = Math.min(hpCap, sh.maxHp + hpBonus);
+        sh.hp = Math.min(sh.maxHp, sh.hp + hpBonus * 0.75);
+        sh.power = Math.min(sh.isMothership ? 650 : 320, sh.power * (wasMothership ? 1.06 : 1.025));
       }
 
       if (attackerFleet.upgradeTier < 9 && attackerFleet.combatKills % 3 === 0) {
@@ -12895,7 +12043,9 @@ export function initBlackHoleScene(
 
   function disposeFleet(fleet: SpaceFleet) {
     for (let i = 0; i < fleet.ships.length; i++) {
-      scene.remove(fleet.ships[i].mesh);
+      const sh = fleet.ships[i];
+      scene.remove(sh.mesh);
+      if (sh.shieldMesh) scene.remove(sh.shieldMesh);
     }
     fleet.ships.length = 0;
     for (let i = 0; i < fleet.materials.length; i++) {
@@ -12917,6 +12067,7 @@ export function initBlackHoleScene(
     for (let i = 0; i < MISSILE_POOL_SIZE; i++) {
       homingMissilePool[i].active = false;
       homingMissilePool[i].ownerFleetId = null;
+      homingMissilePool[i].targetShip = null;
       homingMissilePool[i].mesh.visible = false;
     }
     for (let i = 0; i < NOVA_POOL_SIZE; i++) {
@@ -12992,7 +12143,7 @@ export function initBlackHoleScene(
     const homeCiv = homeBody.civilization;
     if (!homeCiv) return null;
     const upgradeTier = Math.min(9, Math.floor(homeCiv.level / 2));
-    const maxRange = 850 + upgradeTier * 240; // Broad galactic reach across outer sectors
+    const maxRange = 1550 + upgradeTier * 320; // Broad galactic reach across wide outer cosmos
     const bhSafeR = Math.max(28.0, DISK_THERMAL_RADIUS * currentBhScale * 1.9);
     const bh2SafeR =
       config.binaryBlackHole && !binaryMerged
@@ -13062,8 +12213,20 @@ export function initBlackHoleScene(
             : fleet.shipClass === 'saucer'
               ? ['saucer', 'interceptor']
               : [fleet.shipClass, 'corvette', 'interceptor'];
+    if (fleet.diverseDesigns) {
+      escortChoices.push(...getFactionArchitecture(fleet.factionName).auxRoles);
+    }
     const daughterClass = escortChoices[Math.floor(Math.random() * escortChoices.length)];
-    const mesh = buildFleetShipMesh(daughterClass, escScale, false, fleet.bundle, fleet.upgradeTier);
+    const mesh = buildFleetShipMesh(
+      daughterClass,
+      escScale,
+      false,
+      fleet.bundle,
+      fleet.upgradeTier,
+      fleet.diverseDesigns && fleet.designStyle
+        ? { style: fleet.designStyle, variantSeed: fleet.ships.length }
+        : undefined,
+    );
     const angle = Math.random() * Math.PI * 2;
     const spawnOffsetR = Math.max(0.45, fleet.fleetScale * (2.6 + fleet.upgradeTier * 0.16));
     const spawnPos = mothership.pos
@@ -13074,10 +12237,17 @@ export function initBlackHoleScene(
 
     const maxHp = Math.max(140, mothership.maxHp * 0.42);
     const maxColHits = Math.max(6, Math.round(mothership.maxCollisionHits * 0.56));
-    // Fill at most 1 open specialist role if one of the 4 specialist ships fell; otherwise normal laser escort
     const openSpecialistMode =
       FLEET_ATTACK_MODES.find((m) => !fleet.ships.some((sh) => sh.specialMode === m)) ?? null;
-    fleet.ships.push({
+    const shieldedEscortCount = fleet.ships.reduce(
+      (acc, sh) => acc + (!sh.isMothership && sh.hasShield ? 1 : 0),
+      0,
+    );
+    const grantShield = shieldedEscortCount < 3;
+    const maxShieldBlocks = grantShield ? computeFleetShieldMaxBlocks(false, fleet.shieldTier) : 0;
+    const shieldDir = mothership.vel.lengthSq() > 0.001 ? mothership.vel.clone().normalize() : new THREE.Vector3(0, 0, 1);
+    const orbitInit = angle;
+    const newShip: FleetShip = {
       mesh,
       pos: spawnPos,
       vel: mothership.vel.clone(),
@@ -13096,11 +12266,39 @@ export function initBlackHoleScene(
       maxCollisionHits: maxColHits,
       dustExposure: 0,
       hitCooldown: 0.4,
-      fireCooldown: 1.0 + Math.random() * 0.65,
+      fireCooldown: 0.45 + Math.random() * 2.15,
       ionCooldown: openSpecialistMode === 'ion_beam' ? 2.4 + Math.random() * 1.4 : 0,
       strafeSign: Math.random() < 0.5 ? 1 : -1,
       specialMode: openSpecialistMode,
-    });
+      plumes: (mesh.userData.plumes as FleetPlumeRef[] | undefined) ?? undefined,
+      upgradeRings: (mesh.userData.upgradeRings as THREE.Object3D[] | undefined) ?? undefined,
+      plumePhase: Math.random() * Math.PI * 2,
+      hasShield: grantShield,
+      shieldActive: false,
+      shieldBlocks: maxShieldBlocks,
+      shieldMaxBlocks: maxShieldBlocks,
+      shieldRechargeTimer: 0,
+      shieldRechargeDuration: grantShield ? computeFleetShieldRechargeDuration(fleet.shieldTier) : 7.5,
+      shieldHitFlash: 0,
+      shieldDeployLerp: 0,
+      shieldIonBlockCooldown: 0,
+      shieldAlertTimer: 0,
+      shieldInterceptTimer: 0,
+      shieldOrbitAngle: orbitInit,
+      shieldSpinAngle: Math.random() * Math.PI * 2,
+      shieldColorHex: fleet.shieldColorHex,
+      shieldDir,
+      shieldGoalDir: shieldDir.clone(),
+      shieldQuat: new THREE.Quaternion().setFromUnitVectors(_shipForward, shieldDir),
+      squadId: -1,
+      squadRole: 'none',
+      squadState: 'formation',
+      squadTargetFleetId: null,
+    };
+    if (grantShield) {
+      attachFleetShipHexShield(newShip, fleet.shieldColorHex, fleet.shieldTier, fleet.materials);
+    }
+    fleet.ships.push(newShip);
     emitCollisionBurst(mothership.pos, 0.55, 0.88, 1.0, 10, 2.2, 0.3);
   }
 
@@ -13108,21 +12306,32 @@ export function initBlackHoleScene(
     const civ = homeBody.civilization;
     if (!civ || !config.spawnFleetsEnabled || activeFleets.length >= MAX_ACTIVE_FLEETS) return false;
     const ownActive = activeFleets.filter((f) => f.homeBodyId === homeBody.id).length;
-    if (ownActive >= 3) return false;
+    if (ownActive >= 5) return false;
 
     const target = findFleetTarget(homeBody);
-    if (!target) return false;
+    const stationAssaultFallback = !target && stationSystem.isDeployed();
+    if (!target && !stationAssaultFallback) return false;
+    const launchAimPos = target ? target.pos : stationSystem.getPosition();
 
     fleetCounter += 1;
     // Upgrade fleet hardware, ship count, range & strike power every 2 civ levels up to Tier 9 (Lv 18+)
     const upgradeTier = Math.min(9, Math.floor(civ.level / 2));
+    const shieldTier = getFleetShieldTier(civ.level);
+    // One uniform, cohesive shield color per faction/home planet (never rainbow across merged ships)
+    _shieldColorTmp.setHex(civ.colorHex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    _shieldColorTmp.getHSL(hsl);
+    _shieldColorTmp.setHSL(hsl.h, Math.max(0.78, Math.min(0.98, hsl.s)), Math.max(0.56, Math.min(0.7, hsl.l + 0.08)));
+    const shieldColorHex = _shieldColorTmp.getHex();
+    void createUniqueFleetShieldColorHex;
+    const fleetMaterials: THREE.Material[] = [];
     const shipClass =
       Math.random() < 0.48
         ? civ.preferredShipClass
         : SHIP_CLASSES[Math.floor(Math.random() * SHIP_CLASSES.length)];
     const shipCount = Math.min(
-      24,
-      5 + upgradeTier * 2 + Math.floor(Math.random() * (3 + Math.floor(upgradeTier / 2))),
+      MAX_FLEET_SHIPS,
+      10 + upgradeTier * 2 + Math.floor(Math.random() * (4 + Math.floor(upgradeTier / 3))),
     );
 
     const hostStarRef = homeBody.isHostStar
@@ -13133,49 +12342,110 @@ export function initBlackHoleScene(
     const hostStarRadius = hostStarRef?.radius ?? 1.24;
     const fleetScale = THREE.MathUtils.clamp(0.14 + hostStarRadius * 0.04, 0.16, 0.22);
 
-    // 6-material Ultra-Realistic PBR bundle per fleet with crisp normal paneling & controlled bloom
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: civ.trimHex,
-      map: gfxTextures.hullAlbedoMap,
-      normalMap: gfxTextures.hullNormalMap,
-      normalScale: new THREE.Vector2(1.12, 1.12),
-      roughnessMap: gfxTextures.hullRoughnessMap,
-      metalnessMap: gfxTextures.hullMetalnessMap,
-      metalness: 0.82,
-      roughness: 0.34,
-      envMapIntensity: 0.54,
-    });
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: civ.armorHex,
-      normalMap: gfxTextures.hullNormalMap,
-      normalScale: new THREE.Vector2(0.92, 0.92),
-      roughnessMap: gfxTextures.hullRoughnessMap,
-      metalness: 0.78,
-      roughness: 0.48,
-      envMapIntensity: 0.42,
-    });
+    const useDiverseDesigns = config.fleetDiverseDesignsEnabled !== false;
+    const factionArch = getFactionArchitecture(civ.factionName, fleetCounter);
+    const factionTexPack = useDiverseDesigns
+      ? getShipTexturePack(factionArch.textureKind, isSoftwareGl)
+      : null;
+
+    // 6-material Ultra-Realistic PBR bundle + Per-Fleet Fiery Thruster Plume Shaders
+    const hullMat = new THREE.MeshStandardMaterial(
+      factionTexPack
+        ? {
+            color: civ.trimHex,
+            bumpMap: factionTexPack.bumpMap,
+            bumpScale: 0.025,
+            roughnessMap: factionTexPack.roughnessMap,
+            metalness: factionArch.metalness,
+            roughness: factionArch.roughness,
+            envMapIntensity: 0.72,
+          }
+        : {
+            color: civ.trimHex,
+            map: gfxTextures.hullAlbedoMap,
+            normalMap: gfxTextures.hullNormalMap,
+            normalScale: new THREE.Vector2(1.18, 1.18),
+            roughnessMap: gfxTextures.hullRoughnessMap,
+            metalnessMap: gfxTextures.hullMetalnessMap,
+            metalness: 0.86,
+            roughness: 0.28,
+            envMapIntensity: 0.72,
+          },
+    );
+    const armorMat = new THREE.MeshStandardMaterial(
+      factionTexPack
+        ? {
+            color: civ.armorHex,
+            bumpMap: factionTexPack.bumpMap,
+            bumpScale: 0.02,
+            roughnessMap: factionTexPack.roughnessMap,
+            metalness: Math.min(0.92, factionArch.metalness + 0.05),
+            roughness: Math.min(0.68, factionArch.roughness + 0.12),
+            envMapIntensity: 0.56,
+          }
+        : {
+            color: civ.armorHex,
+            normalMap: gfxTextures.hullNormalMap,
+            normalScale: new THREE.Vector2(0.98, 0.98),
+            roughnessMap: gfxTextures.hullRoughnessMap,
+            metalness: 0.82,
+            roughness: 0.42,
+            envMapIntensity: 0.54,
+          },
+    );
     const stripeMat = new THREE.MeshStandardMaterial({
       color: civ.colorHex,
-      metalness: 0.46,
-      roughness: 0.44,
+      metalness: 0.5,
+      roughness: 0.36,
       emissive: new THREE.Color(civ.colorHex),
-      emissiveIntensity: 0.22 + upgradeTier * 0.04,
-      envMapIntensity: 0.48,
+      emissiveIntensity: 0.28 + upgradeTier * 0.045,
+      envMapIntensity: 0.6,
     });
     const canopyMat = new THREE.MeshStandardMaterial({
       color: civ.canopyHex,
-      metalness: 0.88,
-      roughness: 0.1,
+      metalness: 0.9,
+      roughness: 0.08,
       emissive: new THREE.Color(civ.canopyHex),
-      emissiveIntensity: 0.36 + upgradeTier * 0.04,
-      envMapIntensity: 0.85,
+      emissiveIntensity: 0.42 + upgradeTier * 0.04,
+      envMapIntensity: 0.92,
     });
     const reactorMat = new THREE.MeshBasicMaterial({
       color: civ.accentHex,
     });
     const thrusterMat = new THREE.MeshBasicMaterial({
-      color: civ.canopyHex,
+      color: new THREE.Color(0xffe6a8).lerp(new THREE.Color(civ.canopyHex), 0.32),
     });
+    const plumeMat = createThrusterPlumeShaderMaterial();
+    plumeMat.uniforms.uColorOuter.value.setHex(0xff5e14).lerp(new THREE.Color(civ.accentHex), 0.34);
+    plumeMat.uniforms.uColorCore.value.setHex(0xfff4c2);
+    plumeMat.uniforms.uIntensity.value = 1.08 + upgradeTier * 0.03;
+    plumeMat.uniforms.uTier.value = 0.7 + upgradeTier * 0.18;
+
+    const plumeHaloMat = createThrusterHaloShaderMaterial();
+    plumeHaloMat.uniforms.uColorOuter.value.copy(plumeMat.uniforms.uColorOuter.value);
+    plumeHaloMat.uniforms.uIntensity.value = 0.88 + upgradeTier * 0.03;
+    plumeHaloMat.uniforms.uTier.value = 0.7 + upgradeTier * 0.18;
+
+    const saberCoreMat = createLightsaberRingCoreMaterial(civ.accentHex, 1.08);
+    const saberAuraMat = createLightsaberRingAuraMaterial(civ.accentHex, 0.42);
+    const saberAltColor = new THREE.Color(civ.accentHex).lerp(new THREE.Color(civ.canopyHex), 0.45);
+    const saberCoreAltMat = createLightsaberRingCoreMaterial(saberAltColor.getHex(), 1.08);
+    const saberAuraAltMat = createLightsaberRingAuraMaterial(saberAltColor.getHex(), 0.4);
+
+    fleetMaterials.push(
+      hullMat,
+      armorMat,
+      stripeMat,
+      canopyMat,
+      reactorMat,
+      thrusterMat,
+      plumeMat,
+      plumeHaloMat,
+      saberCoreMat,
+      saberAuraMat,
+      saberCoreAltMat,
+      saberAuraAltMat,
+    );
 
     const bundle: FleetMaterialBundle = {
       hullMat,
@@ -13184,9 +12454,15 @@ export function initBlackHoleScene(
       canopyMat,
       reactorMat,
       thrusterMat,
+      plumeMat,
+      plumeHaloMat,
+      saberCoreMat,
+      saberAuraMat,
+      saberCoreAltMat,
+      saberAuraAltMat,
     };
 
-    const formationType = fleetCounter % 4;
+    const formationType = fleetCounter % 14;
     const classHpMult =
       shipClass === 'dreadnought' || shipClass === 'carrier'
         ? 1.58
@@ -13204,9 +12480,15 @@ export function initBlackHoleScene(
           ? 2
           : 1;
 
-    _fleetVecA.copy(target.pos).sub(homeBody.pos);
+    _fleetVecA.copy(launchAimPos).sub(homeBody.pos);
     if (_fleetVecA.lengthSq() < 0.01) _fleetVecA.set(1, 0, 0);
     _fleetVecA.normalize();
+
+    _fleetFwd.copy(_fleetVecA);
+    _fleetRight.crossVectors(_fleetFwd, _unitY);
+    if (_fleetRight.lengthSq() < 0.001) _fleetRight.set(1, 0, 0);
+    _fleetRight.normalize();
+    _fleetUp.crossVectors(_fleetRight, _fleetFwd).normalize();
 
     const fleetShips: FleetShip[] = [];
     const totalPower =
@@ -13228,6 +12510,12 @@ export function initBlackHoleScene(
               : shipClass === 'saucer'
                 ? ['saucer', 'stealth_wing']
                 : [shipClass, 'corvette', 'interceptor'];
+    if (useDiverseDesigns) {
+      escortSubClasses.push(...factionArch.auxRoles);
+    }
+
+    const spawnSpacing = Math.max(0.55, fleetScale * (3.2 + upgradeTier * 0.14));
+    _shipQuat.setFromUnitVectors(_shipForward, _fleetFwd);
 
     for (let s = 0; s < shipCount; s++) {
       const isMothership = s === 0;
@@ -13237,46 +12525,84 @@ export function initBlackHoleScene(
       const daughterClass: ShipClass = isMothership
         ? shipClass
         : escortSubClasses[(s - 1) % escortSubClasses.length];
-      const mesh = buildFleetShipMesh(daughterClass, individualScale, isMothership, bundle, upgradeTier);
+      const mesh = buildFleetShipMesh(
+        daughterClass,
+        individualScale,
+        isMothership,
+        bundle,
+        upgradeTier,
+        useDiverseDesigns ? { style: factionArch.style, variantSeed: fleetCounter * 7 + s } : undefined,
+      );
 
       const offset = new THREE.Vector3();
-      const spread = Math.max(0.32, fleetScale * (2.25 + upgradeTier * 0.12 + Math.random() * 0.2));
-      if (isMothership) {
-        offset.set(0, 0.08, 0);
-      } else if (formationType === 0) {
-        // Grand Swept V-Wing Chevron
-        const row = Math.ceil(s / 2);
-        const side = s % 2 === 1 ? -1 : 1;
-        offset.set(side * row * spread * 1.1, ((s % 5) - 2) * 0.14, -row * spread * 0.88);
-      } else if (formationType === 1) {
-        // Wide Crescent Broadside Wall
-        const col = s - (shipCount - 1) * 0.5;
-        offset.set(col * spread * 1.0, ((s % 3) - 1) * 0.16, -Math.abs(col) * spread * 0.34);
-      } else if (formationType === 2) {
-        // Dual-Ring 3D Orbital Armada
-        const a = ((s - 1) / Math.max(shipCount - 1, 1)) * Math.PI * 2;
-        const ringScale = s % 2 === 0 ? 1.1 : 1.7;
-        offset.set(Math.cos(a) * spread * ringScale, Math.sin(a * 2) * spread * 0.42, Math.sin(a) * spread * ringScale * 0.65 - 0.25);
-      } else {
-        // Multi-Echelon Staggered Assault Columns
-        const lane = (s % 4) - 1.5;
-        const depth = Math.floor((s - 1) / 4);
-        offset.set(lane * spread * 1.0, ((s % 3) - 1) * 0.16, -(depth + 1) * spread * 0.92);
+      if (!isMothership) {
+        const rank = s - 1;
+        let lx = 0;
+        let ly = 0;
+        let lz = 0;
+        if (formationType === 0) {
+          const row = Math.floor(rank / 2) + 1;
+          const side = rank % 2 === 0 ? -1 : 1;
+          lx = side * row * spawnSpacing * 1.16;
+          lz = -row * spawnSpacing * 0.96;
+          ly = ((row % 2 === 0 ? 1 : -1) * 0.18) * spawnSpacing;
+        } else if (formationType === 1) {
+          const layer = rank % 2 === 0 ? 1 : -1;
+          const pair = Math.floor(rank / 2);
+          const row = Math.floor(pair / 2) + 1;
+          const side = pair % 2 === 0 ? -1 : 1;
+          lx = side * row * spawnSpacing * 1.12;
+          lz = -row * spawnSpacing * 0.9 - (layer < 0 ? spawnSpacing * 0.42 : 0);
+          ly = layer * spawnSpacing * 0.42;
+        } else if (formationType === 2) {
+          const ring = Math.floor(rank / 4) + 1;
+          const quad = rank % 4;
+          if (quad === 0) {
+            lx = -ring * spawnSpacing * 1.18;
+            lz = -ring * spawnSpacing * 0.68;
+            ly = 0.16 * spawnSpacing;
+          } else if (quad === 1) {
+            lx = ring * spawnSpacing * 1.18;
+            lz = -ring * spawnSpacing * 0.68;
+            ly = -0.16 * spawnSpacing;
+          } else if (quad === 2) {
+            lx = 0;
+            lz = -ring * spawnSpacing * 1.42;
+            ly = ring * 0.42 * spawnSpacing;
+          } else {
+            lx = 0;
+            lz = -ring * spawnSpacing * 1.42;
+            ly = -ring * 0.42 * spawnSpacing;
+          }
+        } else {
+          const col = rank % 2 === 0 ? -1 : 1;
+          const depth = Math.floor(rank / 2) + 1;
+          lx = col * spawnSpacing * (1.05 + (depth % 2) * 0.42);
+          lz = -depth * spawnSpacing * 1.04;
+          ly = (col * 0.14 + ((depth % 3) - 1) * 0.2) * spawnSpacing;
+        }
+        offset
+          .addScaledVector(_fleetRight, lx)
+          .addScaledVector(_fleetUp, ly)
+          .addScaledVector(_fleetFwd, lz);
       }
 
       const startPos = homeBody.pos
         .clone()
-        .addScaledVector(_fleetVecA, homeBody.radius + 0.48 + individualScale * 1.1)
+        .addScaledVector(_fleetVecA, homeBody.radius + 0.55 + individualScale * 1.2)
         .add(offset);
       mesh.position.copy(startPos);
+      mesh.quaternion.copy(_shipQuat);
       scene.add(mesh);
 
+      const indivHpVariance = 0.88 + ((s * 37 + fleetCounter * 13) % 25) * 0.01;
       const maxHp =
-        (220 + civ.level * 68) *
+        (165 + civ.level * 48) *
         classHpMult *
-        (1.05 + fleetScale * 0.5) *
-        (1 + upgradeTier * 0.34) *
-        (isMothership ? 3.2 : 1.0);
+        (0.95 + fleetScale * 0.42) *
+        (1 + upgradeTier * 0.24) *
+        (isMothership ? 2.35 : 1.0) *
+        indivHpVariance;
       const maxColHits = Math.max(
         8,
         Math.round((8 + classHitsBonus + upgradeTier * 1.4) * (isMothership ? 2.1 : 1.0)),
@@ -13291,7 +12617,10 @@ export function initBlackHoleScene(
             ]
           : null;
 
-      fleetShips.push({
+      // Mothership (s === 0) + 3 escort ships (s === 1, 2, 3) carry high-tech flat hexagonal shields
+      const hasShield = isMothership || (s >= 1 && s <= 3);
+      const maxShieldBlocks = hasShield ? computeFleetShieldMaxBlocks(isMothership, shieldTier) : 0;
+      const shipRecord: FleetShip = {
         mesh,
         pos: startPos,
         vel: _fleetVecA.clone().multiplyScalar(2.6 + upgradeTier * 0.32 + (isMothership ? 0 : 0.2)),
@@ -13306,11 +12635,39 @@ export function initBlackHoleScene(
         maxCollisionHits: maxColHits,
         dustExposure: 0,
         hitCooldown: 0.4,
-        fireCooldown: 0.95 + Math.random() * 0.85,
+        fireCooldown: 0.35 + ((s * 0.37) % 1.95) + Math.random() * 1.45,
         ionCooldown: specialMode === 'ion_beam' ? 1.2 + Math.random() * 1.5 : 0,
         strafeSign: s % 2 === 0 ? 1 : -1,
         specialMode,
-      });
+        plumes: (mesh.userData.plumes as FleetPlumeRef[] | undefined) ?? undefined,
+        upgradeRings: (mesh.userData.upgradeRings as THREE.Object3D[] | undefined) ?? undefined,
+        plumePhase: s * 0.93 + Math.random() * Math.PI,
+        hasShield,
+        shieldActive: false,
+        shieldBlocks: maxShieldBlocks,
+        shieldMaxBlocks: maxShieldBlocks,
+        shieldRechargeTimer: 0,
+        shieldRechargeDuration: hasShield ? computeFleetShieldRechargeDuration(shieldTier) : 7.5,
+        shieldHitFlash: 0,
+        shieldDeployLerp: 0,
+        shieldIonBlockCooldown: 0,
+        shieldAlertTimer: 0,
+        shieldInterceptTimer: 0,
+        shieldOrbitAngle: s * 1.57 + Math.random() * 0.6,
+        shieldSpinAngle: s * 1.1,
+        shieldColorHex,
+        shieldDir: _fleetVecA.clone(),
+        shieldGoalDir: _fleetVecA.clone(),
+        shieldQuat: _shipQuat.clone(),
+        squadId: -1,
+        squadRole: 'none',
+        squadState: 'formation',
+        squadTargetFleetId: null,
+      };
+      if (hasShield) {
+        attachFleetShipHexShield(shipRecord, shieldColorHex, shieldTier, fleetMaterials);
+      }
+      fleetShips.push(shipRecord);
     }
 
     const startAttackMode = fleetShips[0]?.specialMode ?? 'plasma_cannon';
@@ -13323,30 +12680,38 @@ export function initBlackHoleScene(
       homeBodyId: homeBody.id,
       homeStarSystemId: homeBody.starSystemId,
       homeHostStarId: homeBody.hostStarId,
-      targetBodyId: target.id,
-      primaryTargetBodyId: target.id,
+      targetBodyId: target ? target.id : null,
+      primaryTargetBodyId: target ? target.id : null,
       ignoredOpportunisticId: null,
       opportunisticCooldown: 1.5,
       combatKills: 0,
       allyFleetId: null,
       allyFactionName: null,
       shipClass,
+      designStyle: factionArch.style,
+      diverseDesigns: useDiverseDesigns,
       civLevel: civ.level,
       upgradeTier,
+      shieldTier,
+      shieldColorHex,
       currentAttackMode: startAttackMode,
       modeSwitchTimer: 999,
+      formationType,
+      mergedCount: 0,
       fleetScale,
       colorHex: civ.colorHex,
       accentHex: civ.accentHex,
       basePower: totalPower,
       ships: fleetShips,
       bundle,
-      materials: [hullMat, armorMat, stripeMat, canopyMat, reactorMat, thrusterMat],
+      materials: fleetMaterials,
       age: 0,
-      maxAge: 120.0 + upgradeTier * 30.0,
+      maxAge: 420.0 + upgradeTier * 90.0,
       retargetCooldown: 0,
       droneSpawnCooldown: Math.max(5.5, 10.5 - upgradeTier * 0.85),
       patrolDir: _fleetVecA.clone().normalize(),
+      patrolGoalDir: _fleetVecA.clone().normalize(),
+      formationForward: _fleetVecA.clone().normalize(),
       patrolTimer: 6.0 + Math.random() * 5.0,
       center: homeBody.pos.clone(),
       boundRadius: 8.0,
@@ -13358,45 +12723,35 @@ export function initBlackHoleScene(
     return true;
   }
 
-  function destroyBodyFromFleetCombat(victim: DynamicBodySpec, attackerHomeBodyId?: string | null) {
+  function destroyBodyFromFleetCombat(
+    victim: DynamicBodySpec,
+    attackerHomeBodyId?: string | null,
+    attackerFleetId?: string | null,
+  ) {
     if (victim.permanentlyAbsorbed || victim.absorbedTimer > 0) return;
 
     if (victim.isHostStar) {
       ejectHostSatellites(victim);
     }
-    triggerExplosion(victim.pos, Math.max(victim.radius * 1.85, 1.25), {
-      coreHex: 0xfff7d6,
-      midHex: 0xff6b1a,
-      edgeHex: 0x6b1108,
-      shockHex: 0xff9f43,
-      debrisCount: 34,
-      sparkCount: 220,
-      flashPower: 155,
-      duration: 1.3,
-    });
-    emitCosmicDustCloud(victim.pos, victim.vel, 1, 28, Math.max(victim.radius * 0.9, 0.42), 2.1, 0.28);
+    planetExplosionSystem.emitPlanetDestructionExplosion(
+      victim.pos,
+      victim.vel,
+      victim.radius,
+      getBodyExplosionTintHex(victim),
+      victim.isHostStar ? 1.45 : 1.05,
+    );
 
-    if (followBodyId === victim.id) stopFollowing();
+    finalizeDestroyedBody(victim, 2.6);
 
-    if (config.respawnOnAbsorb && !victim.isCustom) {
-      victim.absorbedTimer = 2.6;
-      victim.group.visible = false;
-      victim.trailLine.visible = false;
-      victim.localOrbitRing.visible = false;
-      victim.hostStarId = null;
-      refreshBodyCatalogInfo(victim);
-    } else {
-      victim.permanentlyAbsorbed = true;
-      victim.group.visible = false;
-      victim.trailLine.visible = false;
-      victim.localOrbitRing.visible = false;
-      victim.hostStarId = null;
-      if (victim.isCustom) {
-        const vIdx = dynamicBodies.indexOf(victim);
-        if (vIdx >= 0) dynamicBodies.splice(vIdx, 1);
-        disposeCustomBody(victim);
-      } else {
-        refreshBodyCatalogInfo(victim);
+    // Mark any surviving fleets whose home planet was just destroyed so they actively hunt the killer or assault the Space Station
+    for (let fi = 0; fi < activeFleets.length; fi++) {
+      const fl = activeFleets[fi];
+      if (fl.homeBodyId === victim.id) {
+        fl.killerHomeBodyId = attackerHomeBodyId ?? null;
+        fl.killerFleetId = attackerFleetId ?? null;
+        fl.targetBodyId = null;
+        fl.primaryTargetBodyId = null;
+        fl.retargetCooldown = 0;
       }
     }
 
@@ -13443,6 +12798,14 @@ export function initBlackHoleScene(
     });
     emitCosmicDustCloud(ship.pos, ship.vel, 4, ship.isMothership ? 16 : 8, 0.28, 1.4, 0.22);
     scene.remove(ship.mesh);
+    if (ship.shieldMesh) {
+      scene.remove(ship.shieldMesh);
+    }
+    if (ship.shieldMat) {
+      const mIdx = fleet.materials.indexOf(ship.shieldMat);
+      if (mIdx >= 0) fleet.materials.splice(mIdx, 1);
+      ship.shieldMat.dispose();
+    }
     fleet.ships.splice(shipIdx, 1);
     emitFleetsSummary(false);
   }
@@ -13461,11 +12824,11 @@ export function initBlackHoleScene(
     targetSpeed: number,
   ): boolean {
     const rangeFrac = THREE.MathUtils.clamp(dist / Math.max(maxRange, 1), 0, 1);
-    const speedPenalty = THREE.MathUtils.clamp(targetSpeed * 0.015, 0, 0.22);
+    const speedPenalty = THREE.MathUtils.clamp(targetSpeed * 0.01, 0, 0.16);
     const acc = THREE.MathUtils.clamp(
-      0.68 - rangeFrac * 0.36 + upgradeTier * 0.015 - speedPenalty,
-      0.24,
-      0.74,
+      0.84 - rangeFrac * 0.28 + upgradeTier * 0.02 - speedPenalty,
+      0.42,
+      0.92,
     );
     return Math.random() < acc;
   }
@@ -13505,7 +12868,7 @@ export function initBlackHoleScene(
           6.2,
           (ship.isMothership ? 7.2 : 8.5 + Math.random() * 2.5) - tierBoost * 0.14,
         );
-        ship.fireCooldown = beamDuration + 1.15;
+        ship.fireCooldown = beamDuration + 0.95 + Math.random() * 1.25;
         beam.active = true;
         beam.age = 0;
         beam.maxAge = beamDuration;
@@ -13549,10 +12912,8 @@ export function initBlackHoleScene(
     if (mode === 'nova_bomb') {
       const nb = novaBombPool.find((item) => !item.active);
       if (nb) {
-        ship.fireCooldown = Math.max(
-          2.15,
-          (ship.isMothership ? 2.95 : 3.35 + Math.random() * 0.75) - tierBoost * 0.06,
-        );
+        ship.fireCooldown =
+          Math.max(2.15, (ship.isMothership ? 2.75 : 3.05) - tierBoost * 0.06) + Math.random() * 1.45;
         nb.active = true;
         nb.age = 0;
         nb.maxAge = Math.min(2.25, dist / 15.0 + 0.65);
@@ -13590,6 +12951,7 @@ export function initBlackHoleScene(
         fMissile.ownerType = 'fleet';
         fMissile.ownerFleetId = fleet.id;
         fMissile.targetBodyId = targetBody ? targetBody.id : null;
+        fMissile.targetShip = targetEnemyShip;
         fMissile.hostileFactionId = fleet.factionId;
         fMissile.ownerHomeBodyId = fleet.homeBodyId;
         fMissile.ownerStarSystemId = fleet.homeStarSystemId;
@@ -13612,10 +12974,8 @@ export function initBlackHoleScene(
         launched += 1;
       }
       if (launched > 0) {
-        ship.fireCooldown = Math.max(
-          1.85,
-          (ship.isMothership ? 2.35 : 2.75 + Math.random() * 0.65) - tierBoost * 0.055,
-        );
+        ship.fireCooldown =
+          Math.max(1.85, (ship.isMothership ? 2.15 : 2.45) - tierBoost * 0.055) + Math.random() * 1.35;
         return 'missile_salvo';
       }
       mode = 'normal_laser';
@@ -13623,10 +12983,8 @@ export function initBlackHoleScene(
 
     if (mode === 'plasma_cannon') {
       // Dedicated Plasma Rapid Multi-Barrel Specialist
-      ship.fireCooldown = Math.max(
-        0.55,
-        (ship.isMothership ? 0.72 : 0.88 + Math.random() * 0.28) - tierBoost * 0.025,
-      );
+      ship.fireCooldown =
+        Math.max(0.55, (ship.isMothership ? 0.72 : 0.88) - tierBoost * 0.025) + Math.random() * 0.85;
       const barrelOffsets =
         ship.isMothership || tierBoost >= 4 ? [-0.42, -0.14, 0.14, 0.42] : [-0.22, 0.22];
       const boltSpeed = (ship.isMothership ? 27.0 : 24.0) + tierBoost * 1.4;
@@ -13651,7 +13009,7 @@ export function initBlackHoleScene(
     }
 
     // Standard Non-Specialist Escort Ship: single normal laser shot at measured pace
-    ship.fireCooldown = Math.max(1.05, 1.35 + Math.random() * 0.55 - tierBoost * 0.035);
+    ship.fireCooldown = Math.max(0.95, 1.15 - tierBoost * 0.03) + Math.random() * 1.35;
     const stdSpeed = 21.5 + tierBoost * 1.1;
     _fleetVecA.copy(ship.pos).addScaledVector(_fleetVecC, ship.radius + 0.12);
     spawnLaserBolt(_fleetVecA, aimPos, fleet.colorHex, stdSpeed, 0.58 + tierBoost * 0.04);
@@ -13662,6 +13020,9 @@ export function initBlackHoleScene(
   }
 
   const nearbyFleetsScratch: SpaceFleet[] = [];
+  const _cullProjScreenMat = new THREE.Matrix4();
+  const _cullFrustum = new THREE.Frustum();
+  const _cullSphere = new THREE.Sphere();
 
   function updateCivilizationsAndFleets(
     activeDelta: number,
@@ -13670,21 +13031,9 @@ export function initBlackHoleScene(
   ) {
     const bodyList = activeBodyList ?? dynamicBodies;
 
-    // Advance pre-allocated laser bolts even when fleet count fluctuates
-    for (let i = 0; i < LASER_BOLT_POOL_SIZE; i++) {
-      const bolt = laserBoltPool[i];
-      if (!bolt.active) continue;
-      bolt.age += activeDelta;
-      if (bolt.age >= bolt.maxAge) {
-        bolt.active = false;
-        bolt.mesh.visible = false;
-      } else {
-        bolt.mesh.position.addScaledVector(bolt.vel, activeDelta);
-        const fade = 1.0 - bolt.age / bolt.maxAge;
-        bolt.mat.opacity = fade * 0.92;
-        bolt.coreMat.opacity = fade;
-      }
-    }
+    // Refresh camera frustum once per tick to cull expensive offscreen/far visual updates (never affects black holes)
+    _cullProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _cullFrustum.setFromProjectionMatrix(_cullProjScreenMat);
 
     let statsNeedEmit = false;
     let catalogNeedNotify = false;
@@ -13708,6 +13057,133 @@ export function initBlackHoleScene(
         if (dSq > maxRSq) maxRSq = dSq;
       }
       fl.boundRadius = Math.sqrt(maxRSq) + 1.5;
+    }
+
+    // Merge fleets from the same home planet when they rendezvous in space into a grander formation
+    for (let i = 0; i < activeFleets.length; i++) {
+      const fA = activeFleets[i];
+      if (fA.ships.length === 0 || fA.age < 1.8) continue;
+      for (let j = activeFleets.length - 1; j > i; j--) {
+        const fB = activeFleets[j];
+        if (fB.ships.length === 0 || fB.age < 1.8) continue;
+        if (
+          !fA.homeBodyId ||
+          !fB.homeBodyId ||
+          fA.homeBodyId !== fB.homeBodyId ||
+          fA.factionId !== fB.factionId
+        ) {
+          continue;
+        }
+        const combinedCount = fA.ships.length + fB.ships.length;
+        if (combinedCount > MAX_MERGED_FLEET_SHIPS) continue;
+
+        const mergeRange = THREE.MathUtils.clamp(fA.boundRadius + fB.boundRadius + 12.0, 22.0, 64.0);
+        if (fA.center.distanceToSquared(fB.center) > mergeRange * mergeRange) continue;
+
+        const followA = followBodyId === `fleet:${fA.id}`;
+        const followB = followBodyId === `fleet:${fB.id}`;
+        const keepB = !followA && (followB || fB.ships.length > fA.ships.length);
+        const keeper = keepB ? fB : fA;
+        const donor = keepB ? fA : fB;
+
+        const keeperHasMothership = keeper.ships.some((sh) => sh.isMothership);
+        for (let ds = 0; ds < donor.ships.length; ds++) {
+          const sh = donor.ships[ds];
+          if (sh.isMothership && keeperHasMothership) {
+            sh.isMothership = false;
+          }
+          // Enforce uniform single shield color across every ship in the merged fleet
+          sh.shieldColorHex = keeper.shieldColorHex;
+          if (sh.shieldMat) {
+            sh.shieldMat.uniforms.uColor.value.setHex(keeper.shieldColorHex);
+          }
+          keeper.ships.push(sh);
+        }
+        for (let dm = 0; dm < donor.materials.length; dm++) {
+          keeper.materials.push(donor.materials[dm]);
+        }
+        donor.ships.length = 0;
+        donor.materials.length = 0;
+
+        const denom = Math.max(1, keeper.ships.length - 1);
+        for (let ks = 0; ks < keeper.ships.length; ks++) {
+          keeper.ships[ks].escortAngle = (ks / denom) * Math.PI * 2;
+        }
+
+        keeper.mergedCount += 1 + donor.mergedCount;
+        const prevFormation = keeper.formationType;
+        let nextFormation = Math.floor(Math.random() * 14);
+        if (nextFormation === prevFormation) {
+          nextFormation = (nextFormation + 1 + Math.floor(Math.random() * 13)) % 14;
+        }
+        keeper.formationType = nextFormation;
+        keeper.basePower += donor.basePower;
+        keeper.combatKills += donor.combatKills;
+        keeper.civLevel = Math.max(keeper.civLevel, donor.civLevel);
+        keeper.upgradeTier = Math.max(keeper.upgradeTier, donor.upgradeTier);
+        keeper.shieldTier = Math.max(keeper.shieldTier, donor.shieldTier);
+        keeper.maxAge = Math.min(1200, Math.max(keeper.maxAge, donor.maxAge) + 95);
+        keeper.age = Math.min(keeper.age, donor.age * 0.5);
+        if (!keeper.targetBodyId && donor.targetBodyId) {
+          keeper.targetBodyId = donor.targetBodyId;
+          keeper.primaryTargetBodyId = donor.primaryTargetBodyId ?? donor.targetBodyId;
+        }
+
+        keeper.center.set(0, 0, 0);
+        for (let ks = 0; ks < keeper.ships.length; ks++) {
+          keeper.center.add(keeper.ships[ks].pos);
+        }
+        keeper.center.divideScalar(keeper.ships.length);
+        let mergedMaxSq = 4.0;
+        for (let ks = 0; ks < keeper.ships.length; ks++) {
+          const dSq = keeper.ships[ks].pos.distanceToSquared(keeper.center);
+          if (dSq > mergedMaxSq) mergedMaxSq = dSq;
+        }
+        keeper.boundRadius = Math.sqrt(mergedMaxSq) + 2.0;
+
+        for (let bi = 0; bi < FLEET_ION_BEAM_POOL_SIZE; bi++) {
+          if (fleetIonBeamPool[bi].attackerFleet === donor) {
+            fleetIonBeamPool[bi].attackerFleet = keeper;
+          }
+        }
+        for (let mi = 0; mi < MISSILE_POOL_SIZE; mi++) {
+          if (homingMissilePool[mi].ownerFleetId === donor.id) {
+            homingMissilePool[mi].ownerFleetId = keeper.id;
+          }
+        }
+        for (let ni = 0; ni < NOVA_POOL_SIZE; ni++) {
+          if (novaBombPool[ni].ownerFleetId === donor.id) {
+            novaBombPool[ni].ownerFleetId = keeper.id;
+          }
+        }
+        for (let ai = 0; ai < activeFleets.length; ai++) {
+          if (activeFleets[ai].allyFleetId === donor.id) {
+            activeFleets[ai].allyFleetId = keeper.id;
+          }
+        }
+        if (followBodyId === `fleet:${donor.id}`) {
+          followBodyId = `fleet:${keeper.id}`;
+        }
+
+        triggerShockwave(
+          keeper.center,
+          keeper.colorHex,
+          THREE.MathUtils.clamp(keeper.boundRadius * 0.36, 2.6, 8.2),
+          0.68,
+        );
+        emitCollisionBurst(keeper.center, 0.55, 0.92, 1.0, 26, 4.2, 0.52);
+
+        if (keepB) {
+          activeFleets[i] = fB;
+        }
+        activeFleets.splice(j, 1);
+        fleetsNeedEmit = true;
+        statsNeedEmit = true;
+        if (keepB) {
+          i -= 1;
+          break;
+        }
+      }
     }
 
     // Advance pre-allocated Fleet Ion Beams (sustained piercing lance + particle sparks + tick damage)
@@ -13826,14 +13302,28 @@ export function initBlackHoleScene(
             statsNeedEmit = true;
           }
         } else if (beam.targetShip && beam.targetShip.hp > 0) {
+          if (
+            beam.targetShip.hasShield &&
+            beam.targetShip.shieldRechargeTimer <= 0 &&
+            beam.targetShip.shieldBlocks > 0
+          ) {
+            _shieldDirTmp.copy(beam.originPos).sub(beam.targetShip.pos);
+            if (_shieldDirTmp.lengthSq() > 0.0001) {
+              beam.targetShip.shieldGoalDir.copy(_shieldDirTmp.normalize());
+              beam.targetShip.shieldInterceptTimer = Math.max(beam.targetShip.shieldInterceptTimer, 0.75);
+              beam.targetShip.shieldAlertTimer = Math.max(beam.targetShip.shieldAlertTimer, 5.0);
+            }
+          }
           const sRadius = beam.targetShip.radius + beam.beamWidth * 0.85;
           if (pointOnBeam(beam.targetShip.pos, sRadius)) {
-            emitCollisionBurst(beam.targetShip.pos, 0.45, 0.92, 1.0, 8, 3.2, 0.28);
-            beam.targetShip.hp -= beam.damagePerTick * 0.68;
-            beam.targetShip.lastAttackerHomeBodyId = attFleet.homeBodyId;
-            beam.targetShip.lastAttackerFleetId = attFleet.id;
-            if (beam.targetShip.hp <= 0) {
-              beam.targetShip.collisionHits = beam.targetShip.maxCollisionHits;
+            if (!tryAbsorbFleetShieldHit(beam.targetShip, beam.originPos, 'ion')) {
+              emitCollisionBurst(beam.targetShip.pos, 0.45, 0.92, 1.0, 8, 3.2, 0.28);
+              beam.targetShip.hp -= beam.damagePerTick * 0.68;
+              beam.targetShip.lastAttackerHomeBodyId = attFleet.homeBodyId;
+              beam.targetShip.lastAttackerFleetId = attFleet.id;
+              if (beam.targetShip.hp <= 0) {
+                beam.targetShip.collisionHits = beam.targetShip.maxCollisionHits;
+              }
             }
           }
         } else if (liveTargetBody) {
@@ -13843,11 +13333,18 @@ export function initBlackHoleScene(
             if (liveTargetBody.collisionCooldown <= 0) {
               liveTargetBody.collisionCooldown = 0.28;
               liveTargetBody.collisionHits += attShip.isMothership ? 2 : 1;
+              planetExplosionSystem.emitPlanetImpactSpall(
+                liveTargetBody.pos,
+                liveTargetBody.vel,
+                liveTargetBody.radius,
+                0x38bdf8,
+                attShip.isMothership ? 1.15 : 0.75,
+              );
               refreshBodyCatalogInfo(liveTargetBody);
               catalogNeedNotify = true;
             }
             if (liveTargetBody.collisionHits >= liveTargetBody.maxHits) {
-              destroyBodyFromFleetCombat(liveTargetBody, attFleet.homeBodyId);
+              destroyBodyFromFleetCombat(liveTargetBody, attFleet.homeBodyId, attFleet.id);
               if (attFleet.targetBodyId === liveTargetBody.id) {
                 attFleet.targetBodyId = null;
                 attFleet.retargetCooldown = 0.5;
@@ -13862,6 +13359,16 @@ export function initBlackHoleScene(
     }
 
     // 1. Civilization orbital ring animation + periodic fleet launches
+    // Check if only ONE civilization planet survives — if so, it launches an all-out total assault on the Space Station!
+    let aliveCivPlanetCount = 0;
+    for (let ci = 0; ci < dynamicBodies.length; ci++) {
+      const cb = dynamicBodies[ci];
+      if (cb.civilization && cb.group.visible && !cb.permanentlyAbsorbed && cb.absorbedTimer <= 0) {
+        aliveCivPlanetCount++;
+      }
+    }
+    const lastCivTotalAssault = aliveCivPlanetCount === 1 && stationSystem.isDeployed();
+
     for (let i = 0; i < dynamicBodies.length; i++) {
       const b = dynamicBodies[i];
       const civ = b.civilization;
@@ -13883,7 +13390,9 @@ export function initBlackHoleScene(
 
       civ.launchTimer -= activeDelta;
       if (civ.launchTimer <= 0) {
-        civ.launchTimer = 3.8 + Math.random() * 4.2;
+        civ.launchTimer = lastCivTotalAssault
+          ? 2.1 + Math.random() * 1.8
+          : 3.8 + Math.random() * 4.2;
         if (spawnFleetFromCivilization(b)) {
           statsNeedEmit = true;
           catalogNeedNotify = true;
@@ -13948,6 +13457,7 @@ export function initBlackHoleScene(
             defMissile.age = 0;
             defMissile.maxAge = 4.6;
             defMissile.targetBodyId = null;
+            defMissile.targetShip = null;
             defMissile.hostileFactionId = civ.factionId;
             defMissile.ownerType = 'civ_defense';
             defMissile.ownerFleetId = null;
@@ -13968,7 +13478,9 @@ export function initBlackHoleScene(
             defMissile.mesh.position.copy(defMissile.pos);
             defMissile.mesh.scale.setScalar(0.78);
             defMissile.mesh.visible = true;
-            emitCollisionBurst(defMissile.pos, 0.75, 0.9, 1.0, 5, 1.8, 0.22);
+            if (b.pos.distanceToSquared(camera.position) < 220 * 220) {
+              emitCollisionBurst(defMissile.pos, 0.75, 0.9, 1.0, 5, 1.8, 0.22);
+            }
           }
 
           // Scramble emergency interceptor fleet faster when enemy closes in or attacks
@@ -13985,52 +13497,87 @@ export function initBlackHoleScene(
     // 2. Fleet Steering, Avoidance, Mothership Escort Sync, Combat, & Dust/Planet Collisions
     for (let fIdx = activeFleets.length - 1; fIdx >= 0; fIdx--) {
       const fleet = activeFleets[fIdx];
-      fleet.age += activeDelta;
+      const isObservedFleet = followBodyId === `fleet:${fleet.id}`;
+      if (isObservedFleet) {
+        fleet.age = Math.min(fleet.age, fleet.maxAge * 0.65);
+      } else {
+        fleet.age += activeDelta;
+      }
       fleet.retargetCooldown = Math.max(0, fleet.retargetCooldown - activeDelta);
       fleet.opportunisticCooldown = Math.max(0, fleet.opportunisticCooldown - activeDelta);
       fleet.droneSpawnCooldown = Math.max(0, fleet.droneSpawnCooldown - activeDelta);
       fleet.patrolTimer -= activeDelta;
       if (fleet.patrolTimer <= 0) {
-        fleet.patrolTimer = 7.0 + Math.random() * 6.0;
+        fleet.patrolTimer = 8.0 + Math.random() * 6.0;
         const dCenterBh1 = fleet.center.distanceTo(bh1Pos);
         if (dCenterBh1 < 60) {
-          // Steer outward away from the central black hole into deep open space
-          fleet.patrolDir
+          // Steer smoothly outward away from the central black hole into deep open space
+          fleet.patrolGoalDir
             .copy(fleet.center)
             .sub(bh1Pos)
-            .add(new THREE.Vector3((Math.random() - 0.5) * 35, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 35))
+            .add(_fleetVecA.set((Math.random() - 0.5) * 28, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 28))
             .normalize();
-        } else if (dCenterBh1 > 440) {
-          // Sweep tangentially back toward mid-cosmos battlefronts
+        } else if (dCenterBh1 > 1480) {
+          // Sweep tangentially back toward galactic battlefronts
           _fleetVecA.copy(bh1Pos).sub(fleet.center).normalize();
           _fleetVecB.crossVectors(_unitY, _fleetVecA).normalize();
-          fleet.patrolDir
+          fleet.patrolGoalDir
             .copy(_fleetVecA)
             .multiplyScalar(0.55)
             .addScaledVector(_fleetVecB, Math.random() < 0.5 ? 0.8 : -0.8)
             .normalize();
         } else {
-          fleet.patrolDir
-            .set(Math.random() - 0.5, (Math.random() - 0.5) * 0.36, Math.random() - 0.5)
+          // Gentle sweeping cosmic patrol turn (never snapping abruptly in random directions)
+          _fleetVecB.crossVectors(_unitY, fleet.patrolDir);
+          if (_fleetVecB.lengthSq() < 0.001) _fleetVecB.set(1, 0, 0);
+          _fleetVecB.normalize();
+          fleet.patrolGoalDir
+            .copy(fleet.patrolDir)
+            .addScaledVector(_fleetVecB, (Math.random() - 0.5) * 1.15)
+            .addScaledVector(_unitY, (Math.random() - 0.5) * 0.24)
             .normalize();
         }
+      }
+      if (fleet.patrolGoalDir.lengthSq() > 0.01) {
+        fleet.patrolDir.lerp(fleet.patrolGoalDir, Math.min(activeDelta * 0.85, 0.08)).normalize();
       }
       // Keep fleet flagship weapon tag synced cleanly without cycling roles mid-battle
       const mothershipTag = fleet.ships.find((sh) => sh.isMothership)?.specialMode;
       if (mothershipTag && fleet.currentAttackMode !== mothershipTag) {
         fleet.currentAttackMode = mothershipTag;
       }
+      if ((fleet.stationFleetAggroTimer ?? 0) > 0) {
+        fleet.stationFleetAggroTimer = Math.max(0, (fleet.stationFleetAggroTimer ?? 0) - activeDelta);
+      }
 
       const homeCivRef = dynamicBodyMap.get(fleet.homeBodyId)?.civilization;
       if (homeCivRef && homeCivRef.level > fleet.civLevel) {
         fleet.civLevel = homeCivRef.level;
         fleet.upgradeTier = Math.max(fleet.upgradeTier, Math.min(9, Math.floor(fleet.civLevel / 2)));
+        const newShieldTier = getFleetShieldTier(fleet.civLevel);
+        if (newShieldTier > fleet.shieldTier) {
+          fleet.shieldTier = newShieldTier;
+          for (let si = 0; si < fleet.ships.length; si++) {
+            const sRef = fleet.ships[si];
+            if (!sRef.hasShield) continue;
+            const newMax = computeFleetShieldMaxBlocks(sRef.isMothership, newShieldTier);
+            const added = Math.max(0, newMax - sRef.shieldMaxBlocks);
+            sRef.shieldMaxBlocks = newMax;
+            if (sRef.shieldRechargeTimer <= 0) {
+              sRef.shieldBlocks = Math.min(newMax, sRef.shieldBlocks + added);
+            }
+            sRef.shieldRechargeDuration = computeFleetShieldRechargeDuration(newShieldTier);
+            if (sRef.shieldMat) {
+              sRef.shieldMat.uniforms.uTier.value = newShieldTier;
+            }
+          }
+        }
         fleetsNeedEmit = true;
       }
       const hasAntiGravity = fleet.civLevel >= 6;
 
-      if (fleet.ships.length === 0 || fleet.age >= fleet.maxAge) {
-        if (followBodyId === `fleet:${fleet.id}`) stopFollowing();
+      if (fleet.ships.length === 0 || (!isObservedFleet && fleet.age >= fleet.maxAge)) {
+        if (isObservedFleet) stopFollowing();
         disposeFleet(fleet);
         activeFleets.splice(fIdx, 1);
         statsNeedEmit = true;
@@ -14039,7 +13586,10 @@ export function initBlackHoleScene(
       }
 
       const mothership = fleet.ships.find((sh) => sh.isMothership) ?? null;
-      const droneCap = 9 + fleet.upgradeTier * 2;
+      const droneCap =
+        fleet.mergedCount === 0
+          ? Math.min(MAX_FLEET_SHIPS, 18 + fleet.upgradeTier * 2)
+          : Math.min(MAX_MERGED_FLEET_SHIPS, 36 + fleet.upgradeTier * 2 + fleet.mergedCount * 8);
       if (
         mothership &&
         config.spawnFleetsEnabled &&
@@ -14152,9 +13702,12 @@ export function initBlackHoleScene(
       // Resolve dynamic diplomacy (10% Ally vs 90% Hostile) & build spatial nearby-fleet list once per fleet
       let nearestAllyLeadPos: THREE.Vector3 | null = null;
       let nearestAllyDistSq = Infinity;
+      let nearestSameHomeLeadPos: THREE.Vector3 | null = null;
+      let nearestSameHomeDistSq = Infinity;
       let nearestEnemyFleetLead: FleetShip | null = null;
+      let nearestEnemyFleetId: string | null = null;
       let nearestEnemyFleetDistSq = Infinity;
-      const encounterRange = 135 + fleet.upgradeTier * 10;
+      const encounterRange = 240 + fleet.upgradeTier * 18;
       const encounterRangeSq = encounterRange * encounterRange;
       nearbyFleetsScratch.length = 0;
       nearbyFleetsScratch.push(fleet);
@@ -14168,12 +13721,135 @@ export function initBlackHoleScene(
         const dMeetSq = _fleetVecA.copy(otherLead.pos).sub(_fleetCenter).lengthSq();
         if (dMeetSq <= encounterRangeSq) {
           const relation = resolveFleetEncounterDiplomacy(fleet, otherFleet);
-          if (relation === 'ally' && dMeetSq < nearestAllyDistSq) {
+          if (
+            otherFleet.homeBodyId === fleet.homeBodyId &&
+            otherFleet.factionId === fleet.factionId &&
+            fleet.age >= 1.8 &&
+            otherFleet.age >= 1.8
+          ) {
+            if (fleet.ships.length + otherFleet.ships.length <= MAX_MERGED_FLEET_SHIPS) {
+              if (dMeetSq < nearestSameHomeDistSq) {
+                nearestSameHomeDistSq = dMeetSq;
+                nearestSameHomeLeadPos = otherLead.pos;
+              }
+            } else if (
+              dMeetSq < 95 * 95 &&
+              fleet.targetBodyId === otherFleet.targetBodyId &&
+              fleet.retargetCooldown <= 0
+            ) {
+              // Full armada already reached cap: divert arriving fleet onto an independent mission
+              const hb = dynamicBodyMap.get(fleet.homeBodyId);
+              const altTarget = hb ? findFleetTarget(hb, otherFleet.targetBodyId) : null;
+              if (altTarget) {
+                fleet.targetBodyId = altTarget.id;
+                fleet.primaryTargetBodyId = altTarget.id;
+              } else {
+                fleet.targetBodyId = null;
+                fleet.primaryTargetBodyId = null;
+                _fleetVecB.copy(fleet.center).sub(otherFleet.center);
+                if (_fleetVecB.lengthSq() < 0.01) {
+                  _fleetVecB.set(Math.random() - 0.5, (Math.random() - 0.5) * 0.4, Math.random() - 0.5);
+                }
+                fleet.patrolGoalDir.copy(_fleetVecB).normalize();
+                fleet.patrolTimer = 8.0 + Math.random() * 5.0;
+              }
+              fleet.retargetCooldown = 6.5;
+            }
+          }
+          const isKillerTarget =
+            (fleet.killerFleetId && otherFleet.id === fleet.killerFleetId) ||
+            (fleet.killerHomeBodyId && otherFleet.homeBodyId === fleet.killerHomeBodyId);
+          if (relation === 'ally' && !isKillerTarget && dMeetSq < nearestAllyDistSq) {
             nearestAllyDistSq = dMeetSq;
             nearestAllyLeadPos = otherLead.pos;
-          } else if (relation === 'hostile' && dMeetSq < nearestEnemyFleetDistSq) {
+          } else if ((relation === 'hostile' || isKillerTarget) && dMeetSq < nearestEnemyFleetDistSq) {
             nearestEnemyFleetDistSq = dMeetSq;
             nearestEnemyFleetLead = otherLead;
+            nearestEnemyFleetId = otherFleet.id;
+          }
+        }
+      }
+
+      // Tactical detachment split: if provoked by Space Station's strike/patrol fleet, split off escorts to counter-attack!
+      const stUnitShips = stationSystem.isDeployed() ? stationSystem.getAliveUnitShips() : [];
+      const provokedByStFleet = (fleet.stationFleetAggroTimer ?? 0) > 0 && stUnitShips.length > 0;
+      let detachActive = false;
+      if (provokedByStFleet) {
+        let minStDSq = 260 * 260;
+        for (let usi = 0; usi < stUnitShips.length; usi++) {
+          const dSq = stUnitShips[usi].pos.distanceToSquared(fleet.center);
+          if (dSq < minStDSq) {
+            minStDSq = dSq;
+            detachActive = true;
+          }
+        }
+      }
+      if (detachActive) {
+        const escortCount = fleet.ships.filter((sh) => !sh.isMothership).length;
+        const maxDetach = escortCount > 0 ? Math.min(6, Math.max(1, Math.ceil(escortCount * 0.55))) : fleet.ships.length;
+        let detached = 0;
+        for (let si = 0; si < fleet.ships.length; si++) {
+          const sh = fleet.ships[si];
+          if (escortCount > 0 && sh.isMothership) {
+            sh.stationCounterAttack = false;
+            continue;
+          }
+          if (detached < maxDetach) {
+            sh.stationCounterAttack = true;
+            detached++;
+          } else {
+            sh.stationCounterAttack = false;
+          }
+        }
+      } else {
+        for (let si = 0; si < fleet.ships.length; si++) {
+          fleet.ships[si].stationCounterAttack = false;
+        }
+      }
+
+      // Tactical 3–4 Ship Combat Squadron Split & Post-Battle Regrouping
+      if (nearestEnemyFleetLead && nearestEnemyFleetId) {
+        const squadSize = fleet.ships.length >= 8 ? 4 : 3;
+        let sqCursor = 0;
+        let sqGroup = 0;
+        for (let si = 0; si < fleet.ships.length; si++) {
+          const sh = fleet.ships[si];
+          if (sh.stationCounterAttack) continue;
+          if (sh.isMothership) {
+            sh.squadId = -1;
+            sh.squadRole = 'none';
+            sh.squadState = 'formation';
+            sh.squadTargetFleetId = null;
+            continue;
+          }
+          if (sh.squadState !== 'attacking') {
+            // Desynchronize firing as each ship breaks into combat so fleets never open fire in one lockstep volley
+            sh.fireCooldown = Math.max(sh.fireCooldown, 0.18 + Math.random() * 1.85);
+          }
+          sh.squadId = sqGroup;
+          sh.squadRole = sqCursor === 0 ? 'leader' : 'wingman';
+          sh.squadState = 'attacking';
+          sh.squadTargetFleetId = nearestEnemyFleetId;
+          sqCursor += 1;
+          if (sqCursor >= squadSize) {
+            sqCursor = 0;
+            sqGroup += 1;
+          }
+        }
+      } else {
+        const regDistSq = Math.pow(Math.max(fleet.fleetScale * 18, 9.0), 2);
+        for (let si = 0; si < fleet.ships.length; si++) {
+          const sh = fleet.ships[si];
+          if (sh.stationCounterAttack) continue;
+          if (sh.squadState === 'attacking') {
+            sh.squadState = 'returning';
+            sh.squadTargetFleetId = null;
+          } else if (sh.squadState === 'returning') {
+            if (sh.pos.distanceToSquared(fleet.center) <= regDistSq) {
+              sh.squadState = 'formation';
+              sh.squadId = -1;
+              sh.squadRole = 'none';
+            }
           }
         }
       }
@@ -14185,7 +13861,7 @@ export function initBlackHoleScene(
           : Infinity;
         const alreadyBesieging = target ? distCurrentSq < Math.pow(target.radius + 9.0, 2) : false;
         if (!alreadyBesieging) {
-          const oppRange = 90 + fleet.upgradeTier * 8;
+          const oppRange = 180 + fleet.upgradeTier * 14;
           let oppBest: DynamicBodySpec | null = null;
           let oppBestSq = oppRange * oppRange;
           for (let i = 0; i < dynamicBodies.length; i++) {
@@ -14234,11 +13910,118 @@ export function initBlackHoleScene(
       const isBesiegingPlanet =
         target !== null && fleet.center.distanceToSquared(target.pos) < Math.pow(target.radius + 16.0, 2);
 
+      // Update per-fleet fiery exhaust plume shader uniforms once per frame
+      if (fleet.bundle.plumeMat) {
+        fleet.bundle.plumeMat.uniforms.uTime.value = simElapsedNow;
+        fleet.bundle.plumeMat.uniforms.uTier.value = 0.7 + fleet.upgradeTier * 0.2;
+        fleet.bundle.plumeMat.uniforms.uIntensity.value = 1.06 + fleet.upgradeTier * 0.035;
+        fleet.bundle.plumeMat.uniforms.uThrustPulse.value = 0.65 + 0.35 * Math.sin(simElapsedNow * 8.0 + fleet.age);
+      }
+      if (fleet.bundle.plumeHaloMat) {
+        fleet.bundle.plumeHaloMat.uniforms.uTime.value = simElapsedNow;
+        fleet.bundle.plumeHaloMat.uniforms.uTier.value = 0.7 + fleet.upgradeTier * 0.2;
+        fleet.bundle.plumeHaloMat.uniforms.uIntensity.value = 0.88 + fleet.upgradeTier * 0.03;
+      }
+      if (fleet.bundle.saberCoreMat) fleet.bundle.saberCoreMat.uniforms.uTime.value = simElapsedNow;
+      if (fleet.bundle.saberAuraMat) fleet.bundle.saberAuraMat.uniforms.uTime.value = simElapsedNow;
+      if (fleet.bundle.saberCoreAltMat) fleet.bundle.saberCoreAltMat.uniforms.uTime.value = simElapsedNow;
+      if (fleet.bundle.saberAuraAltMat) fleet.bundle.saberAuraAltMat.uniforms.uTime.value = simElapsedNow;
+
+      // Compute clean orthonormal formation frame anchored on the fleet flagship / lead vessel
+      let leadIdx = fleet.ships.findIndex((sh) => sh.isMothership);
+      if (leadIdx < 0) leadIdx = 0;
+      const leadShip = fleet.ships[leadIdx];
+      const homeBodyLive = dynamicBodyMap.get(fleet.homeBodyId);
+      const isOrphanedFleet =
+        !homeBodyLive ||
+        !homeBodyLive.group.visible ||
+        homeBodyLive.permanentlyAbsorbed ||
+        homeBodyLive.absorbedTimer > 0;
+      let revengeLeadPos: THREE.Vector3 | null = null;
+      if (isOrphanedFleet && (fleet.killerFleetId || fleet.killerHomeBodyId)) {
+        let bestRevDSq = Infinity;
+        for (let rIdx = 0; rIdx < activeFleets.length; rIdx++) {
+          const rf = activeFleets[rIdx];
+          if (rf === fleet || rf.ships.length === 0) continue;
+          const matchesKiller =
+            (fleet.killerFleetId && rf.id === fleet.killerFleetId) ||
+            (fleet.killerHomeBodyId && rf.homeBodyId === fleet.killerHomeBodyId);
+          if (!matchesKiller) continue;
+          const rLead = rf.ships.find((sh) => sh.isMothership) ?? rf.ships[0];
+          const rDSq = rLead.pos.distanceToSquared(leadShip.pos);
+          if (rDSq < bestRevDSq) {
+            bestRevDSq = rDSq;
+            revengeLeadPos = rLead.pos;
+            nearestEnemyFleetLead = rLead;
+            nearestEnemyFleetId = rf.id;
+          }
+        }
+      }
+      if (lastCivTotalAssault) {
+        // Last surviving civilization planet commits EVERY fleet to an all-out assault on the Space Station!
+        _fleetVecA.copy(stationSystem.getPosition()).sub(leadShip.pos);
+      } else if (isOrphanedFleet && revengeLeadPos) {
+        // Orphaned fleets relentlessly hunt the fleet/faction that destroyed their homeworld
+        _fleetVecA.copy(revengeLeadPos).sub(leadShip.pos);
+      } else if (isOrphanedFleet && stationSystem.isDeployed()) {
+        // If the killer fleet is gone (or station destroyed the homeworld), assault the Space Station
+        _fleetVecA.copy(stationSystem.getPosition()).sub(leadShip.pos);
+      } else if (nearestSameHomeLeadPos && nearestSameHomeDistSq < 140 * 140 && !isBesiegingPlanet) {
+        _fleetVecA.copy(nearestSameHomeLeadPos).sub(leadShip.pos);
+      } else if (target && !isBesiegingPlanet) {
+        _fleetVecA.copy(target.pos).sub(leadShip.pos);
+      } else if (nearestEnemyFleetLead) {
+        _fleetVecA.copy(nearestEnemyFleetLead.pos).sub(leadShip.pos);
+      } else if (nearestAllyLeadPos && nearestAllyDistSq > 14.0 * 14.0) {
+        _fleetVecA.copy(nearestAllyLeadPos).sub(leadShip.pos);
+      } else if (stationSystem.isDeployed()) {
+        _fleetVecA.copy(stationSystem.getPosition()).sub(leadShip.pos);
+      } else {
+        _fleetVecA.copy(fleet.patrolDir);
+      }
+      let fleetTurnCrossY = 0;
+      if (_fleetVecA.lengthSq() > 0.001) {
+        _fleetVecA.normalize();
+        fleetTurnCrossY =
+          fleet.formationForward.z * _fleetVecA.x - fleet.formationForward.x * _fleetVecA.z;
+        const turnSmooth = 1 - Math.exp(-activeDelta * 1.35);
+        fleet.formationForward.lerp(_fleetVecA, turnSmooth).normalize();
+      }
+      _fleetFwd.copy(fleet.formationForward);
+      if (_fleetFwd.lengthSq() < 0.001) _fleetFwd.set(0, 0, 1);
+      _fleetFwd.normalize();
+      _fleetRight.crossVectors(_fleetFwd, _unitY);
+      if (_fleetRight.lengthSq() < 0.001) _fleetRight.set(1, 0, 0);
+      _fleetRight.normalize();
+      _fleetUp.crossVectors(_fleetRight, _fleetFwd).normalize();
+      const mergeSpacingBoost =
+        1 +
+        Math.min(fleet.mergedCount, 3) * 0.18 +
+        Math.min(Math.max(0, fleet.ships.length - 20) * 0.012, 0.36);
+      const formSpacing = Math.max(
+        0.55,
+        fleet.fleetScale * (3.2 + fleet.upgradeTier * 0.14) * mergeSpacingBoost,
+      );
+
       for (let s = fleet.ships.length - 1; s >= 0; s--) {
         const ship = fleet.ships[s];
         ship.hitCooldown = Math.max(0, ship.hitCooldown - activeDelta);
         ship.fireCooldown = Math.max(0, ship.fireCooldown - activeDelta);
         ship.ionCooldown = Math.max(0, ship.ionCooldown - activeDelta);
+        if (ship.hasShield) {
+          ship.shieldIonBlockCooldown = Math.max(0, ship.shieldIonBlockCooldown - activeDelta);
+          ship.shieldAlertTimer = Math.max(0, ship.shieldAlertTimer - activeDelta);
+          ship.shieldInterceptTimer = Math.max(0, ship.shieldInterceptTimer - activeDelta);
+          ship.shieldHitFlash = Math.max(0, ship.shieldHitFlash - activeDelta * 3.0);
+          if (ship.shieldRechargeTimer > 0) {
+            ship.shieldRechargeTimer = Math.max(0, ship.shieldRechargeTimer - activeDelta);
+            ship.shieldActive = false;
+            if (ship.shieldRechargeTimer === 0) {
+              ship.shieldBlocks = ship.shieldMaxBlocks;
+              ship.shieldHitFlash = 0.42;
+            }
+          }
+        }
 
         let destroyed = false;
         let hitByBlackHoleDisk = false;
@@ -14259,28 +14042,32 @@ export function initBlackHoleScene(
             : centralTypeF === 'bh2'
               ? config.bh2.diskRotationSpeed
               : config.diskRotationSpeed;
+        const centralBhActive = isCentralBlackHoleVisible(config);
         const centralDiskShown =
-          centralTypeF === 'bh3' ? config.bh3.visible : centralTypeF === 'bh2' ? config.bh2.showDisk : true;
+          centralBhActive &&
+          (centralTypeF === 'bh3' ? config.bh3.visible : centralTypeF === 'bh2' ? config.bh2.showDisk : true);
         const bh1GlowScale = THREE.MathUtils.lerp(1.0, Math.max(centralGlowVal, 0.35), 0.72);
-        const bh1DiskOuterR = (2.30 + 22.8 * bh1GlowScale) * currentBhScale;
+        const bh1DiskOuterR = (2.62 + 22.8 * bh1GlowScale) * currentBhScale;
         const diskDmgSpeed = 0.7 + Math.min(centralRotVal, 4.0) * 0.35;
         _fleetVecA.copy(ship.pos).sub(bh1Pos);
         const dBh1 = _fleetVecA.length();
-        if (dBh1 < bh1Horizon * 1.24) {
-          destroyed = true;
-          absorbedTotal += 1;
-          emitCollisionBurst(ship.pos, 1.0, 0.55, 0.18, 16, 4.2, 0.42);
-        } else {
-          const planarBh1 = Math.hypot(_fleetVecA.x, _fleetVecA.z);
-          if (centralDiskShown && planarBh1 > 2.1 * currentBhScale && planarBh1 < bh1DiskOuterR && Math.abs(_fleetVecA.y) < 1.55 * currentBhScale) {
-            const innerBoost = planarBh1 < DISK_THERMAL_RADIUS * currentBhScale ? 1.35 : 0.85;
-            ship.dustExposure += activeDelta * (1.55 + Math.min(centralRotVal, 6.0) * 0.85) * innerBoost;
-            ship.hp -= activeDelta * (26 + ship.maxHp * 0.16) * diskDmgSpeed * innerBoost;
-            hitByBlackHoleDisk = true;
-          }
-          if (dBh1 < bh1Horizon * 1.85) {
-            ship.hp -= activeDelta * (140 + ship.maxHp * 0.34);
-            hitByBlackHoleDisk = true;
+        if (centralBhActive) {
+          if (dBh1 < bh1Horizon * 1.24) {
+            destroyed = true;
+            absorbedTotal += 1;
+            emitCollisionBurst(ship.pos, 1.0, 0.55, 0.18, 16, 4.2, 0.42);
+          } else {
+            const planarBh1 = Math.hypot(_fleetVecA.x, _fleetVecA.z);
+            if (centralDiskShown && planarBh1 > 2.1 * currentBhScale && planarBh1 < bh1DiskOuterR && Math.abs(_fleetVecA.y) < 1.55 * currentBhScale) {
+              const innerBoost = planarBh1 < DISK_THERMAL_RADIUS * currentBhScale ? 1.35 : 0.85;
+              ship.dustExposure += activeDelta * (1.55 + Math.min(centralRotVal, 6.0) * 0.85) * innerBoost;
+              ship.hp -= activeDelta * (26 + ship.maxHp * 0.16) * diskDmgSpeed * innerBoost;
+              hitByBlackHoleDisk = true;
+            }
+            if (dBh1 < bh1Horizon * 1.85) {
+              ship.hp -= activeDelta * (140 + ship.maxHp * 0.34);
+              hitByBlackHoleDisk = true;
+            }
           }
         }
 
@@ -14423,6 +14210,7 @@ export function initBlackHoleScene(
           const steps = Math.floor(ship.dustExposure);
           ship.dustExposure -= steps;
           ship.collisionHits += steps;
+          ship.hitCooldown = 0.28;
           emitCollisionBurst(ship.pos, 1.0, 0.72, 0.35, 8, 2.2, 0.32);
         }
 
@@ -14446,12 +14234,13 @@ export function initBlackHoleScene(
               ship.pos.copy(ast.pos).addScaledVector(_fleetVecA, minAstD + 0.08);
               ship.vel.addScaledVector(_fleetVecA, hasAntiGravity ? 3.2 : 2.6);
               ship.hitCooldown = 0.32;
+              const shipNearCam = ship.pos.distanceToSquared(camera.position) < 200 * 200;
               if (hasAntiGravity) {
-                emitCollisionBurst(ship.pos, 0.35, 0.92, 1.0, 5, 1.8, 0.22);
+                if (shipNearCam) emitCollisionBurst(ship.pos, 0.35, 0.92, 1.0, 5, 1.8, 0.22);
               } else {
                 ship.collisionHits += 1;
                 ast.hits += 1;
-                emitCollisionBurst(ship.pos, 1.0, 0.65, 0.28, 12, 2.8, 0.36);
+                if (shipNearCam) emitCollisionBurst(ship.pos, 1.0, 0.65, 0.28, 12, 2.8, 0.36);
               }
               break;
             }
@@ -14464,16 +14253,23 @@ export function initBlackHoleScene(
         let gravIntensity = 0;
 
         let nearestEnemyShip: FleetShip | null = null;
-        const detectRange = isBesiegingPlanet ? 24.0 : 58.0 + fleet.upgradeTier * 4.0;
+        const detectRange = isBesiegingPlanet ? 52.0 : 96.0 + fleet.upgradeTier * 6.0;
         let nearestEnemyDistSq = detectRange * detectRange;
+        let bestEnemyScoreSq = nearestEnemyDistSq;
+        const isDogfightingShip =
+          Boolean(nearestEnemyFleetLead) ||
+          ship.squadState === 'attacking' ||
+          Boolean(ship.stationCounterAttack);
 
         for (let oIdx = 0; oIdx < nearbyFleetsScratch.length; oIdx++) {
           const otherFleet = nearbyFleetsScratch[oIdx];
           const isSameFleet = otherFleet === fleet;
           const isEnemyFleet = !isSameFleet && !areFleetsAllied(fleet, otherFleet);
           const avoidR = isSameFleet
-            ? Math.max(0.26, fleet.fleetScale * 1.55)
-            : Math.max(0.75, fleet.fleetScale * 3.4);
+            ? isDogfightingShip
+              ? Math.max(2.6, fleet.fleetScale * 14.5)
+              : Math.max(0.42, fleet.fleetScale * 2.1)
+            : Math.max(2.4, fleet.fleetScale * 11.0);
           const avoidRSq = avoidR * avoidR;
           for (let os = 0; os < otherFleet.ships.length; os++) {
             const otherShip = otherFleet.ships[os];
@@ -14483,19 +14279,26 @@ export function initBlackHoleScene(
             if (dSq < avoidRSq && dSq > 0.0001) {
               const d = Math.sqrt(dSq);
               _fleetVecA.divideScalar(d);
-              const strength = ((avoidR - d) / avoidR) * (isSameFleet ? 5.2 : 10.5);
+              const prox = (avoidR - d) / avoidR;
+              const strength = prox * prox * (isSameFleet ? (isDogfightingShip ? 7.8 : 4.2) : 9.0);
               _fleetAvoid.addScaledVector(_fleetVecA, strength);
-              if (!isSameFleet) {
+              if (!isSameFleet || isDogfightingShip) {
                 _fleetVecB.crossVectors(_fleetVecA, _unitY);
                 if (_fleetVecB.lengthSq() > 0.001) {
                   _fleetVecB.normalize();
-                  _fleetAvoid.addScaledVector(_fleetVecB, strength * 0.65 * ship.strafeSign);
+                  _fleetAvoid.addScaledVector(_fleetVecB, strength * 0.45 * ship.strafeSign);
                 }
               }
             }
-            if (isEnemyFleet && dSq < nearestEnemyDistSq) {
-              nearestEnemyDistSq = dSq;
-              nearestEnemyShip = otherShip;
+            if (isEnemyFleet && dSq < detectRange * detectRange) {
+              // Mild per-ship target spread so ships fan out against different enemies instead of clumping on one target
+              const targetBias = 0.72 + ((s * 3 + os * 7) % 5) * 0.14;
+              const scoreSq = dSq * targetBias * targetBias;
+              if (scoreSq < bestEnemyScoreSq) {
+                bestEnemyScoreSq = scoreSq;
+                nearestEnemyDistSq = dSq;
+                nearestEnemyShip = otherShip;
+              }
             }
           }
         }
@@ -14551,19 +14354,21 @@ export function initBlackHoleScene(
           Math.max(0.4, centralPullGrav) *
           Math.pow(centralPullBase, 1.35) *
           (binaryMerged ? 1.0 + config.binaryMassRatio : 1.0);
-        applyBlackHoleSuction(bh1Pos, bh1Horizon, dBh1, bh1PullScale);
+        if (centralBhActive) {
+          applyBlackHoleSuction(bh1Pos, bh1Horizon, dBh1, bh1PullScale);
 
-        // Open-space navigation steer: curve around the black hole when transiting outside its inescapable core
-        const bh1AvoidPerimeter = Math.max(30.0, DISK_THERMAL_RADIUS * currentBhScale * 2.0);
-        const targetInsideBh1 = target ? target.pos.distanceTo(bh1Pos) < bh1AvoidPerimeter : false;
-        if (!targetInsideBh1 && dBh1 > bh1Horizon * 5.8 && dBh1 < bh1AvoidPerimeter) {
-          _fleetVecA.copy(ship.pos).sub(bh1Pos).divideScalar(dBh1);
-          const bypassStrength = (1.0 - dBh1 / bh1AvoidPerimeter) * 14.0;
-          _fleetAvoid.addScaledVector(_fleetVecA, bypassStrength);
-          _fleetVecB.crossVectors(_unitY, _fleetVecA);
-          if (_fleetVecB.lengthSq() > 0.001) {
-            _fleetVecB.normalize();
-            _fleetAvoid.addScaledVector(_fleetVecB, bypassStrength * 0.72 * ship.strafeSign);
+          // Open-space navigation steer: curve around the black hole when transiting outside its inescapable core
+          const bh1AvoidPerimeter = Math.max(30.0, DISK_THERMAL_RADIUS * currentBhScale * 2.0);
+          const targetInsideBh1 = target ? target.pos.distanceTo(bh1Pos) < bh1AvoidPerimeter : false;
+          if (!targetInsideBh1 && dBh1 > bh1Horizon * 5.8 && dBh1 < bh1AvoidPerimeter) {
+            _fleetVecA.copy(ship.pos).sub(bh1Pos).divideScalar(dBh1);
+            const bypassStrength = (1.0 - dBh1 / bh1AvoidPerimeter) * 14.0;
+            _fleetAvoid.addScaledVector(_fleetVecA, bypassStrength);
+            _fleetVecB.crossVectors(_unitY, _fleetVecA);
+            if (_fleetVecB.lengthSq() > 0.001) {
+              _fleetVecB.normalize();
+              _fleetAvoid.addScaledVector(_fleetVecB, bypassStrength * 0.72 * ship.strafeSign);
+            }
           }
         }
 
@@ -14596,7 +14401,7 @@ export function initBlackHoleScene(
         }
 
         // Only allow gentle course steering well outside the black hole's event-horizon suction trap
-        if (dBh1 > bh1Horizon * 4.2 && dBh1 < bh1Horizon * 6.8) {
+        if (centralBhActive && dBh1 > bh1Horizon * 4.2 && dBh1 < bh1Horizon * 6.8) {
           const avoidFactor = 1.0 - (dBh1 - bh1Horizon * 4.2) / (bh1Horizon * 2.6);
           _fleetVecA.copy(ship.pos).sub(bh1Pos).divideScalar(dBh1);
           _fleetAvoid.addScaledVector(_fleetVecA, 7.5 * avoidFactor);
@@ -14702,6 +14507,7 @@ export function initBlackHoleScene(
               defMissile.age = 0;
               defMissile.maxAge = 4.6;
               defMissile.targetBodyId = null;
+              defMissile.targetShip = ship;
               defMissile.hostileFactionId = otherCiv.factionId;
               defMissile.ownerType = 'civ_defense';
               defMissile.ownerFleetId = null;
@@ -14758,11 +14564,101 @@ export function initBlackHoleScene(
             }
           }
         }
+        if (!destroyed && stationSystem.isDeployed()) {
+          const stPos = stationSystem.getPosition();
+          _fleetVecA.copy(stPos).sub(ship.pos);
+          const dStation = _fleetVecA.length();
+          const stCollideR = ship.radius + 13.4;
+          const stFireRange = 88.0 + fleet.upgradeTier * 4.5;
+          if (dStation < stCollideR && dStation > 0.001) {
+            _fleetVecA.divideScalar(dStation);
+            ship.pos.copy(stPos).addScaledVector(_fleetVecA, -stCollideR);
+            ship.vel.addScaledVector(_fleetVecA, -5.5);
+            stationSystem.applyIncomingDamage(
+              ship.isMothership ? 1450 : 650,
+              ship.pos,
+              fleet.factionName,
+              fleet.id,
+            );
+          } else if (ship.fireCooldown <= 0) {
+            const forts = stationSystem.getAliveFortresses();
+            let hitFort: (typeof forts)[number] | null = null;
+            const maxFortR = (nearestEnemyShip ? 92 : 108) + fleet.upgradeTier * 4.5;
+            let bestFortDSq = maxFortR * maxFortR;
+            for (let fi = 0; fi < forts.length; fi++) {
+              const dSq = forts[fi].pos.distanceToSquared(ship.pos);
+              if (dSq < bestFortDSq) {
+                bestFortDSq = dSq;
+                hitFort = forts[fi];
+              }
+            }
+            const inStationRange = dStation < stFireRange;
+            // High chance for enemy ships to actively focus orbiting Flying Fortresses ("pháo đài"):
+            // - When not fighting rival fleets: 65% fortress / 35% station if both are in range, 100% fortress if only fortress is in range.
+            // - Even while fighting rival fleets: 38% chance to peel off a shot at a nearby fortress.
+            const preferFortress =
+              hitFort !== null &&
+              (nearestEnemyShip
+                ? Math.random() < 0.38
+                : !inStationRange || Math.random() < 0.65);
+            if (preferFortress && hitFort) {
+              ship.fireCooldown = Math.max(0.45, 0.95 - fleet.upgradeTier * 0.06) + Math.random() * 1.25;
+              spawnLaserBolt(ship.pos, hitFort.pos, fleet.accentHex, 56, ship.isMothership ? 1.15 : 0.78);
+              const fDmg =
+                THREE.MathUtils.clamp(260 + ship.power * 2.2, 260, 740) *
+                (ship.isMothership ? 2.1 : 1.0) *
+                (1 + fleet.upgradeTier * 0.14);
+              stationSystem.damageFortress(hitFort.index, fDmg, hitFort.pos, fleet.factionName);
+            } else if (inStationRange && !nearestEnemyShip) {
+              ship.fireCooldown = Math.max(0.45, 1.05 - fleet.upgradeTier * 0.07) + Math.random() * 1.35;
+              spawnLaserBolt(ship.pos, stPos, fleet.accentHex, 52, ship.isMothership ? 1.35 : 0.9);
+              const stDmg =
+                THREE.MathUtils.clamp(190 + ship.power * 1.65, 190, 480) *
+                (ship.isMothership ? 2.1 : 1.0) *
+                (1 + fleet.upgradeTier * 0.12) *
+                0.72;
+              stationSystem.applyIncomingDamage(stDmg, ship.pos, fleet.factionName, fleet.id);
+            }
+          }
+        }
+
+        // Detached counter-attack target: Space Station's Strike Fleet / Patrol Squad ship
+        let targetStUnit: (typeof stUnitShips)[number] | null = null;
+        let targetStUnitDistSq = 250 * 250;
+        if (!destroyed && ship.stationCounterAttack && stUnitShips.length > 0) {
+          for (let usi = 0; usi < stUnitShips.length; usi++) {
+            const candU = stUnitShips[usi];
+            const dSq = candU.pos.distanceToSquared(ship.pos);
+            if (dSq < targetStUnitDistSq) {
+              targetStUnitDistSq = dSq;
+              targetStUnit = candU;
+            }
+          }
+          if (targetStUnit && ship.fireCooldown <= 0) {
+            const stUnitFireR = 88 + fleet.upgradeTier * 5.0;
+            if (targetStUnitDistSq <= stUnitFireR * stUnitFireR) {
+              ship.fireCooldown = Math.max(0.45, 0.92 - fleet.upgradeTier * 0.05) + Math.random() * 1.15;
+              spawnLaserBolt(ship.pos, targetStUnit.pos, fleet.accentHex, 66, ship.isMothership ? 1.0 : 0.65);
+              const uDmg =
+                (72 + ship.power * 0.9) *
+                (ship.isMothership ? 1.6 : 1.0) *
+                (1 + fleet.upgradeTier * 0.12);
+              stationSystem.damageUnitShip(
+                targetStUnit.kind,
+                targetStUnit.unitIndex,
+                targetStUnit.shipIndex,
+                uDmg,
+                targetStUnit.pos,
+                fleet.factionName,
+              );
+            }
+          }
+        }
 
         if (!destroyed && nearestEnemyShip && ship.fireCooldown <= 0) {
           {
             const distEnemy = Math.sqrt(nearestEnemyDistSq);
-            const fireRange = 64 + fleet.upgradeTier * 3.5;
+            const fireRange = 90 + fleet.upgradeTier * 5.0;
             if (distEnemy <= fireRange) {
               const eSpeed = nearestEnemyShip.vel.length();
               const willHit = computeFleetShotHit(distEnemy, fireRange, fleet.upgradeTier, eSpeed);
@@ -14773,11 +14669,11 @@ export function initBlackHoleScene(
                 _fleetVecB.crossVectors(_unitY, _fleetVecC);
                 if (_fleetVecB.lengthSq() < 0.001) _fleetVecB.set(1, 0, 0);
                 _fleetVecB.normalize();
-                const missSide = (1.9 + Math.random() * 2.6) * (Math.random() < 0.5 ? -1 : 1);
+                const missSide = (1.6 + Math.random() * 2.2) * (Math.random() < 0.5 ? -1 : 1);
                 _missAimPos
                   .copy(nearestEnemyShip.pos)
                   .addScaledVector(_fleetVecB, missSide)
-                  .addScaledVector(_unitY, (Math.random() - 0.5) * 2.2);
+                  .addScaledVector(_unitY, (Math.random() - 0.5) * 1.8);
               }
               const usedMode = fireFleetShipWeapon(
                 fleet,
@@ -14790,9 +14686,10 @@ export function initBlackHoleScene(
               );
               if ((usedMode === 'plasma_cannon' || usedMode === 'normal_laser') && willHit) {
                 nearestEnemyShip.hp -=
-                  (16 + ship.power * 0.15) *
-                  (ship.isMothership ? 1.35 : 1.0) *
-                  (usedMode === 'normal_laser' ? 0.72 : 1.0);
+                  (68 + ship.power * 0.85) *
+                  (ship.isMothership ? 1.55 : 1.0) *
+                  (1 + fleet.upgradeTier * 0.12) *
+                  (usedMode === 'normal_laser' ? 0.82 : 1.15);
                 nearestEnemyShip.lastAttackerHomeBodyId = fleet.homeBodyId;
                 nearestEnemyShip.lastAttackerFleetId = fleet.id;
                 if (nearestEnemyShip.hp <= 0) {
@@ -14823,78 +14720,68 @@ export function initBlackHoleScene(
 
         const thrusterAuthority = 1.0 - THREE.MathUtils.clamp(gravIntensity / 10.5, 0, 0.96);
 
-        if (_fleetAvoid.lengthSq() > 8.5 * 8.5) {
-          _fleetAvoid.setLength(8.5);
+        if (_fleetAvoid.lengthSq() > 5.2 * 5.2) {
+          _fleetAvoid.setLength(5.2);
         }
 
-        // 2f. Mid-Flight Fleet-vs-Fleet Dogfight Interception OR Wider Formation Cruise & Planetary Siege
+        // 2f. Mid-Flight Dogfight / Siege OR Disciplined Military Formation Flight
         const interceptRangeSq = isBesiegingPlanet
-          ? 24.0 * 24.0
-          : Math.pow(58.0 + fleet.upgradeTier * 4.0, 2);
-        if (
+          ? 28.0 * 28.0
+          : Math.pow(88.0 + fleet.upgradeTier * 6.0, 2);
+        const inDogfight = Boolean(
           nearestEnemyShip &&
-          (!isBesiegingPlanet || nearestEnemyDistSq < 20.0 * 20.0) &&
-          (!ship.isMothership || nearestEnemyDistSq < interceptRangeSq)
-        ) {
+            (!isBesiegingPlanet || nearestEnemyDistSq < 20.0 * 20.0) &&
+            (!ship.isMothership || nearestEnemyDistSq < interceptRangeSq),
+        );
+        let inFormationCruise = false;
+        let inFormationSlotLocked = false;
+
+        if (targetStUnit && (!inDogfight || targetStUnitDistSq < nearestEnemyDistSq)) {
+          _fleetVecB.copy(targetStUnit.pos).sub(ship.pos);
+          const dStU = Math.max(_fleetVecB.length(), 0.01);
+          _fleetVecB.divideScalar(dStU);
+          _fleetVecC.crossVectors(_unitY, _fleetVecB);
+          if (_fleetVecC.lengthSq() < 0.001) _fleetVecC.set(1, 0, 0);
+          const fightSpd = 6.2 + fleet.upgradeTier * 0.35;
+          _fleetVecC.normalize().multiplyScalar(ship.strafeSign * fightSpd);
+          const idealR = Math.max(8.0, fleet.fleetScale * 14.0);
+          const chaseSpd = THREE.MathUtils.clamp((dStU - idealR) * 1.1, -fightSpd * 0.6, 12.5 + fleet.upgradeTier * 0.6);
+          _fleetVecC.addScaledVector(_fleetVecB, chaseSpd);
+          _fleetVecC.y += Math.sin(simElapsedNow * 1.1 + s * 0.65) * 1.4;
+          _fleetVecC.add(_fleetAvoid);
+          ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 3.4, 0.35) * thrusterAuthority);
+        } else if (inDogfight && nearestEnemyShip) {
           _fleetVecB.copy(nearestEnemyShip.pos).sub(ship.pos);
           const dEnemy = Math.max(_fleetVecB.length(), 0.01);
           _fleetVecB.divideScalar(dEnemy);
           _fleetVecC.crossVectors(_unitY, _fleetVecB);
           if (_fleetVecC.lengthSq() < 0.001) _fleetVecC.set(1, 0, 0);
-          const dogfightSpeed = (ship.isMothership ? 3.5 : 4.6) + fleet.upgradeTier * 0.28;
+          // Break formation cleanly: each ship flies its own sweeping arc, range & vertical lane so fleets never clump or jitter
+          const dogfightSpeed =
+            ((ship.isMothership ? 3.8 : 5.4) + (s % 4) * 0.45) + fleet.upgradeTier * 0.25;
           _fleetVecC.normalize().multiplyScalar(ship.strafeSign * dogfightSpeed);
-          const idealFightR = Math.max(2.6, fleet.fleetScale * 13.5) + (s % 4) * 1.15;
-          const maxApproach = (ship.isMothership ? 4.4 : 6.0) + fleet.upgradeTier * 0.35;
+          const idealFightR =
+            Math.max(4.8, fleet.fleetScale * 22.0) +
+            (s % 5) * 2.1 +
+            (ship.isMothership ? 3.4 : 0);
+          const maxApproach = (ship.isMothership ? 4.8 : 7.0) + fleet.upgradeTier * 0.3;
           const approachSpeed = THREE.MathUtils.clamp(
-            (dEnemy - idealFightR) * 0.85,
-            -maxApproach * 0.65,
+            (dEnemy - idealFightR) * 0.65,
+            -maxApproach * 0.6,
             maxApproach,
           );
           _fleetVecC.addScaledVector(_fleetVecB, approachSpeed);
-          _fleetVecC.y += Math.sin(simElapsedNow * 0.8 + s * 1.8) * 1.45;
-          _fleetVecC.add(_fleetAvoid);
-          ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 3.0, 0.3) * thrusterAuthority);
-        } else if (target) {
-          if (!ship.isMothership && mothership && mothership !== ship) {
-            const dCoreCheck = _fleetVecB.copy(target.pos).sub(ship.pos).length();
-            if (dCoreCheck > target.radius + 4.8) {
-              ship.escortAngle += activeDelta * 0.62;
-              const ringLayer = s % 3;
-              const orbitR = Math.max(
-                0.42,
-                fleet.fleetScale * (2.6 + ringLayer * 1.1 + fleet.upgradeTier * 0.16),
-              );
-              const verticalWave =
-                ((ringLayer - 1) * 0.42 + Math.sin(ship.escortAngle * 1.5) * 0.35) *
-                Math.max(0.35, fleet.fleetScale * 1.4);
-              _fleetTargetPos.set(
-                mothership.pos.x + Math.cos(ship.escortAngle) * orbitR + ship.formationOffset.x * 0.35,
-                mothership.pos.y + verticalWave,
-                mothership.pos.z + Math.sin(ship.escortAngle) * orbitR + ship.formationOffset.z * 0.35,
-              );
-            } else {
-              _fleetTargetPos.copy(target.pos).add(ship.formationOffset);
-            }
-          } else {
-            _fleetTargetPos.copy(target.pos).add(ship.formationOffset);
-          }
-          _fleetVecA.copy(_fleetTargetPos).sub(ship.pos);
-          const distToFormation = _fleetVecA.length();
-          const distToCore = _fleetVecB.copy(target.pos).sub(ship.pos).length();
-          const engageDist = target.radius + (ship.isMothership ? 3.2 : 2.55);
+          const elevWavePhase = simElapsedNow * (0.58 + (s % 3) * 0.14) + s * 1.73 + ship.plumePhase;
+          _fleetVecC.y += Math.sin(elevWavePhase) * 2.15;
+          _fleetVecC.addScaledVector(_fleetAvoid, 1.15);
+          const dogSmooth = 1 - Math.exp(-activeDelta * 2.25 * thrusterAuthority);
+          ship.vel.lerp(_fleetVecC, dogSmooth);
+        } else {
+          const distToCore = target ? _fleetVecB.copy(target.pos).sub(ship.pos).length() : Infinity;
+          const engageDist = target ? target.radius + (ship.isMothership ? 3.2 : 2.55) : 0;
 
-          if (distToCore > engageDist) {
-            if (distToFormation > 0.01) {
-              _fleetVecA.divideScalar(distToFormation);
-            }
-            const cruiseSpeed =
-              (ship.isMothership
-                ? 2.9
-                : 3.4 + (fleet.shipClass === 'interceptor' || fleet.shipClass === 'corvette' ? 0.8 : 0)) +
-              fleet.upgradeTier * 0.38;
-            _fleetVecC.copy(_fleetVecA).multiplyScalar(cruiseSpeed).add(_fleetAvoid);
-            ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 2.8, 0.3) * thrusterAuthority);
-          } else {
+          if (target && distToCore <= engageDist) {
+            // Planetary Siege Orbit & Bombardment
             _fleetVecB.divideScalar(Math.max(distToCore, 0.01));
             _fleetVecC.crossVectors(_unitY, _fleetVecB);
             if (_fleetVecC.lengthSq() < 0.001) _fleetVecC.set(1, 0, 0);
@@ -14922,6 +14809,7 @@ export function initBlackHoleScene(
                     defMissile.age = 0;
                     defMissile.maxAge = 4.6;
                     defMissile.targetBodyId = null;
+                    defMissile.targetShip = ship;
                     defMissile.hostileFactionId = targetCiv.factionId;
                     defMissile.ownerType = 'civ_defense';
                     defMissile.ownerFleetId = null;
@@ -14946,6 +14834,13 @@ export function initBlackHoleScene(
                   if (target.collisionCooldown <= 0) {
                     target.collisionCooldown = 0.55;
                     target.collisionHits += ship.isMothership ? 2 : 1;
+                    planetExplosionSystem.emitPlanetImpactSpall(
+                      target.pos,
+                      target.vel,
+                      target.radius,
+                      0xff8c24,
+                      ship.isMothership ? 1.15 : 0.75,
+                    );
                     refreshBodyCatalogInfo(target);
                     catalogNeedNotify = true;
                   }
@@ -14954,13 +14849,20 @@ export function initBlackHoleScene(
                 if (target.collisionCooldown <= 0) {
                   target.collisionCooldown = 0.5;
                   target.collisionHits += ship.isMothership ? 2 : 1;
+                  planetExplosionSystem.emitPlanetImpactSpall(
+                    target.pos,
+                    target.vel,
+                    target.radius,
+                    0xff8c24,
+                    ship.isMothership ? 1.15 : 0.75,
+                  );
                   refreshBodyCatalogInfo(target);
                   catalogNeedNotify = true;
                 }
               }
 
               if (target.collisionHits >= target.maxHits) {
-                destroyBodyFromFleetCombat(target, fleet.homeBodyId);
+                destroyBodyFromFleetCombat(target, fleet.homeBodyId, fleet.id);
                 target = null;
                 fleet.targetBodyId = null;
                 fleet.retargetCooldown = 0.6;
@@ -14968,19 +14870,209 @@ export function initBlackHoleScene(
                 catalogNeedNotify = true;
               }
             }
+          } else {
+            // Non-Combat Formation Flight (En-route Cruise, Allied Wing Patrol, or Open-Space Patrol)
+            inFormationCruise = true;
+            const cruiseSpeed =
+              ((ship.isMothership
+                ? 4.4
+                : 4.7 + (fleet.shipClass === 'interceptor' || fleet.shipClass === 'corvette' ? 0.45 : 0)) +
+                fleet.upgradeTier * 0.42) *
+              (lastCivTotalAssault ? 1.35 : 1.0);
+
+            if (s === leadIdx) {
+              // Flagship / Lead Vessel charts a steady, graceful flight path
+              _fleetVecC.copy(_fleetFwd).multiplyScalar(cruiseSpeed).add(_fleetAvoid);
+              ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 2.6, 0.25) * thrusterAuthority);
+            } else {
+              // Escorts hold disciplined symmetrical slots relative to leadShip
+              const rank = s < leadIdx ? s : s - 1;
+              let lx = 0;
+              let ly = 0;
+              let lz = 0;
+              if (fleet.formationType === 4) {
+                // Mega Grand Armada Phalanx (Merged Multi-Deck Battlegroup)
+                const tier = rank % 3; // 0: main plane, 1: upper deck, 2: lower deck
+                const groupIdx = Math.floor(rank / 3);
+                const row = Math.floor(groupIdx / 4) + 1;
+                const wingSlot = groupIdx % 4; // -2, -1, +1, +2
+                const sideSign = wingSlot < 2 ? -1 : 1;
+                const colOffset = (wingSlot % 2) + 1;
+                lx = sideSign * (colOffset * 1.15 + row * 0.72) * formSpacing;
+                lz = -(row * 1.05 + colOffset * 0.52) * formSpacing;
+                ly = (tier === 0 ? 0 : tier === 1 ? 0.68 : -0.68) * formSpacing * (1 + row * 0.12);
+              } else if (fleet.formationType === 5) {
+                // Colossal Vanguard Crescent Wall (Sweeping Multi-Arc Armada)
+                const arc = Math.floor(rank / 10);
+                const posInArc = rank % 10;
+                const spread = posInArc - 4.5;
+                lx = spread * formSpacing * (1.28 + arc * 0.22);
+                lz = -(Math.abs(spread) * 0.42 + arc * 1.55 + 0.85) * formSpacing;
+                ly = ((posInArc % 2 === 0 ? 1 : -1) * 0.44 + (arc % 2 === 0 ? 0.25 : -0.25)) * formSpacing;
+              } else if (fleet.formationType === 6) {
+                // Trident Spearhead (Three-Prong Dual-Deck Vanguard Lance)
+                const prong = rank % 3; // 0: center, 1: left wing, 2: right wing
+                const step = Math.floor(rank / 3);
+                const subLayer = step % 2 === 0 ? 1 : -1;
+                const depth = Math.floor(step / 2) + 1;
+                if (prong === 0) {
+                  lx = (step % 2 === 0 ? -0.55 : 0.55) * formSpacing;
+                  lz = -depth * 1.15 * formSpacing;
+                  ly = subLayer * 0.42 * formSpacing;
+                } else {
+                  const side = prong === 1 ? -1 : 1;
+                  lx = side * (3.2 + depth * 0.22 + (step % 2) * 0.62) * formSpacing;
+                  lz = (0.85 - depth * 1.1) * formSpacing;
+                  ly = subLayer * 0.48 * formSpacing;
+                }
+              } else if (fleet.formationType === 7) {
+                // Triple-Ring Citadel Halo (Balanced Tilted Concentric Rings)
+                const totalEscorts = Math.max(1, fleet.ships.length - 1);
+                const ringIdx = rank < 12 ? 0 : rank < 32 ? 1 : 2;
+                const countInRing =
+                  ringIdx === 0
+                    ? Math.min(12, totalEscorts)
+                    : ringIdx === 1
+                      ? Math.min(20, Math.max(1, totalEscorts - 12))
+                      : Math.min(27, Math.max(1, totalEscorts - 32));
+                const idxInRing = ringIdx === 0 ? rank : ringIdx === 1 ? rank - 12 : rank - 32;
+                const ang = (idxInRing / countInRing) * Math.PI * 2 + ringIdx * 0.35;
+                const r = (2.15 + ringIdx * 1.4) * formSpacing;
+                lx = Math.cos(ang) * r;
+                ly = Math.sin(ang) * r * (ringIdx === 1 ? 0.55 : 0.85);
+                lz = -(0.6 + ringIdx * 0.88) * formSpacing + Math.sin(ang) * r * (ringIdx === 1 ? 0.65 : 0.18);
+              } else if (fleet.formationType === 8) {
+                // Aegis Box Wall (Compact 3D Stacked Shield Grid)
+                const cols = 6;
+                const rows = 4;
+                const perPlane = cols * rows;
+                const plane = Math.floor(rank / perPlane);
+                const inPlane = rank % perPlane;
+                const col = (inPlane % cols) - (cols - 1) * 0.5;
+                const row = Math.floor(inPlane / cols) - (rows - 1) * 0.5;
+                lx = col * formSpacing * 1.42;
+                ly = row * formSpacing * 1.15;
+                lz = -(1.15 + plane * 1.52) * formSpacing;
+              } else if (fleet.formationType === 9) {
+                // Twin-Pincer Flanking Arcs (Sweeping Dual Claw Wings)
+                const totalEscorts = Math.max(1, fleet.ships.length - 1);
+                const side = rank % 2 === 0 ? -1 : 1;
+                const idx = Math.floor(rank / 2);
+                const layer = idx % 2 === 0 ? 1 : -1;
+                const slot = Math.floor(idx / 2);
+                const maxSlot = Math.max(1, Math.floor((totalEscorts - 1) / 4));
+                const t = Math.min(1, slot / maxSlot);
+                const arcAngle = t * Math.PI * 0.78;
+                lx = side * (1.8 + Math.sin(arcAngle) * 5.0 + (idx % 2) * 0.72) * formSpacing;
+                lz = (-5.0 + (1 - Math.cos(arcAngle)) * 4.2) * formSpacing;
+                ly = layer * (0.45 + t * 0.35) * formSpacing;
+              } else if (fleet.formationType === 0) {
+                // Grand Swept V-Wing Arrowhead
+                const row = Math.floor(rank / 2) + 1;
+                const side = rank % 2 === 0 ? -1 : 1;
+                lx = side * row * formSpacing * 1.16;
+                lz = -row * formSpacing * 0.96;
+                ly = ((row % 2 === 0 ? 1 : -1) * 0.18) * formSpacing;
+              } else if (fleet.formationType === 1) {
+                // Dual-Tier Layered Chevron
+                const layer = rank % 2 === 0 ? 1 : -1;
+                const pair = Math.floor(rank / 2);
+                const row = Math.floor(pair / 2) + 1;
+                const side = pair % 2 === 0 ? -1 : 1;
+                lx = side * row * formSpacing * 1.12;
+                lz = -row * formSpacing * 0.9 - (layer < 0 ? formSpacing * 0.42 : 0);
+                ly = layer * formSpacing * 0.42;
+              } else if (fleet.formationType === 2) {
+                // Escort Diamond Phalanx
+                const ring = Math.floor(rank / 4) + 1;
+                const quad = rank % 4;
+                if (quad === 0) {
+                  lx = -ring * formSpacing * 1.18;
+                  lz = -ring * formSpacing * 0.68;
+                  ly = 0.16 * formSpacing;
+                } else if (quad === 1) {
+                  lx = ring * formSpacing * 1.18;
+                  lz = -ring * formSpacing * 0.68;
+                  ly = -0.16 * formSpacing;
+                } else if (quad === 2) {
+                  lx = 0;
+                  lz = -ring * formSpacing * 1.42;
+                  ly = ring * 0.42 * formSpacing;
+                } else {
+                  lx = 0;
+                  lz = -ring * formSpacing * 1.42;
+                  ly = -ring * 0.42 * formSpacing;
+                }
+              } else if (fleet.formationType === 10) {
+                // Swept Twin Crescent Blade (Curved Dual Scythe)
+                const totalEscorts = Math.max(1, fleet.ships.length - 1);
+                const t = rank / totalEscorts;
+                const arcAng = (t - 0.5) * Math.PI * 1.25;
+                const curveR = (4.2 + (rank % 2) * 1.15) * formSpacing;
+                lx = Math.sin(arcAng) * curveR;
+                lz = (Math.cos(arcAng) - 1.0) * curveR * 0.92 - 0.45 * formSpacing;
+                ly = Math.sin(arcAng * 2.0) * 0.78 * formSpacing;
+              } else if (fleet.formationType === 11) {
+                // Double Helix 3D Spiral (Dynamic Corkscrew Squadron)
+                const strand = rank % 2 === 0 ? 0 : Math.PI;
+                const step = Math.floor(rank / 2) + 1;
+                const helixAng = step * 0.78 + strand + simElapsedNow * 0.18;
+                const helixR = (1.35 + (step % 4) * 0.42) * formSpacing;
+                lx = Math.cos(helixAng) * helixR;
+                ly = Math.sin(helixAng) * helixR * 0.82;
+                lz = -step * 0.72 * formSpacing;
+              } else if (fleet.formationType === 12) {
+                // Soaring Raptor Bird Wings (Swept Organic Feather Arc)
+                const side = rank % 2 === 0 ? -1 : 1;
+                const idx = Math.floor(rank / 2) + 1;
+                const span = idx * 0.98 * formSpacing;
+                const arch = Math.sin(Math.min(Math.PI, idx * 0.34)) * 1.35 * formSpacing;
+                lx = side * span * 1.22;
+                ly = arch * (idx % 2 === 0 ? 1.0 : 0.62) - 0.35 * formSpacing;
+                lz = (-idx * idx * 0.12 - idx * 0.55) * formSpacing + (idx < 3 ? 0.55 * formSpacing : 0);
+              } else if (fleet.formationType === 13) {
+                // Multi-Deck Piercing Arrowhead (Tapered Layered Lance)
+                const layer = (rank % 3) - 1;
+                const sub = Math.floor(rank / 3);
+                const row = Math.floor(sub / 2) + 1;
+                const side = sub % 2 === 0 ? -1 : 1;
+                const taper = Math.max(0.5, 1.35 - row * 0.08);
+                lx = side * row * formSpacing * (0.96 + Math.abs(layer) * 0.32) * taper;
+                lz = -(row * 1.12 + Math.abs(layer) * 0.55) * formSpacing;
+                ly = layer * (0.55 + row * 0.09) * formSpacing;
+              } else {
+                // Twin Parallel Assault Columns
+                const col = rank % 2 === 0 ? -1 : 1;
+                const depth = Math.floor(rank / 2) + 1;
+                lx = col * formSpacing * (1.05 + (depth % 2) * 0.42);
+                lz = -depth * formSpacing * 1.04;
+                ly = (col * 0.14 + ((depth % 3) - 1) * 0.2) * formSpacing;
+              }
+
+              _fleetSlotPos
+                .copy(leadShip.pos)
+                .addScaledVector(_fleetRight, lx)
+                .addScaledVector(_fleetUp, ly)
+                .addScaledVector(_fleetFwd, lz);
+
+              _fleetVecA.copy(_fleetSlotPos).sub(ship.pos);
+              const distToSlot = _fleetVecA.length();
+              inFormationSlotLocked = distToSlot < formSpacing * 2.2;
+
+              // Organic curved follow lag based on depth behind flagship so turns flow gracefully
+              const depthFactor = Math.max(0, -lz / Math.max(formSpacing, 0.5));
+              const lagFollow = 1.0 / (1.0 + depthFactor * 0.22);
+
+              _fleetVecC.copy(leadShip.vel);
+              if (distToSlot > 0.04) {
+                const corrMag = Math.min(distToSlot * (1.35 + lagFollow * 0.65), cruiseSpeed * 1.38);
+                _fleetVecC.addScaledVector(_fleetVecA.divideScalar(distToSlot), corrMag);
+              }
+              _fleetVecC.addScaledVector(_fleetAvoid, inFormationSlotLocked ? 0.32 : 0.72);
+              const velSmooth = 1 - Math.exp(-activeDelta * (2.6 * lagFollow) * thrusterAuthority);
+              ship.vel.lerp(_fleetVecC, velSmooth);
+            }
           }
-        } else if (nearestAllyLeadPos && nearestAllyDistSq > 14.0 * 14.0) {
-          // Patrol with allied fleet wing in coordinated space formation
-          _fleetVecA.copy(nearestAllyLeadPos).sub(ship.pos);
-          const distAlly = Math.max(_fleetVecA.length(), 0.01);
-          _fleetVecA.divideScalar(distAlly);
-          _fleetVecC.copy(_fleetVecA).multiplyScalar(3.1 + fleet.upgradeTier * 0.24).add(_fleetAvoid);
-          ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 2.2, 0.24) * thrusterAuthority);
-        } else {
-          // Active open-space sector patrol away from the black hole while hunting for enemy fleets
-          const patrolSpeed = (ship.isMothership ? 2.6 : 3.2) + fleet.upgradeTier * 0.24;
-          _fleetVecC.copy(fleet.patrolDir).multiplyScalar(patrolSpeed).add(_fleetAvoid);
-          ship.vel.lerp(_fleetVecC, Math.min(activeDelta * 2.4, 0.26) * thrusterAuthority);
         }
 
         // Apply gravitational pull from strong planets & black holes after thruster control
@@ -14989,19 +15081,178 @@ export function initBlackHoleScene(
         }
 
         // Clamp unrealistic velocity spikes outside deep gravitational wells
-        const maxCruiseVel = (ship.isMothership ? 5.8 : 7.2) + fleet.upgradeTier * 0.45;
+        const maxCruiseVel = (ship.isMothership ? 8.2 : 10.2) + fleet.upgradeTier * 0.55;
         const velCap = gravIntensity < 4.5 ? maxCruiseVel : 42.0;
         if (ship.vel.lengthSq() > velCap * velCap) {
           ship.vel.setLength(velCap);
         }
 
-        // Advance ship position & orient 3D nose along velocity
+        // Advance ship position (simulation stays 100% live regardless of visibility)
         ship.pos.addScaledVector(ship.vel, activeDelta);
         ship.mesh.position.copy(ship.pos);
-        if (ship.vel.lengthSq() > 0.02) {
+        const shipCamDistSq = ship.pos.distanceToSquared(camera.position);
+        const shipInView =
+          shipCamDistSq < 58 * 58 ||
+          (shipCamDistSq < 520 * 520 &&
+            _cullFrustum.intersectsSphere(_cullSphere.set(ship.pos, Math.max(ship.radius * 4.0, 3.0))));
+        const shipFarLod = shipCamDistSq > 260 * 260;
+
+        // Skip expensive visual rotations, plumes, gyro rings & sparks for unseen/far ships
+        const shipSpeedSq = ship.vel.lengthSq();
+        if (shipSpeedSq > 0.02 && (shipInView || ((perfFrame + s + fIdx) & 7) === 0)) {
           _fleetVecC.copy(ship.vel).normalize();
+          if (inFormationCruise && inFormationSlotLocked) {
+            _fleetVecC.lerp(_fleetFwd, 0.28).normalize();
+          }
           _shipQuat.setFromUnitVectors(_shipForward, _fleetVecC);
-          ship.mesh.quaternion.slerp(_shipQuat, Math.min(activeDelta * 5.0, 1.0));
+          if (shipInView && !shipFarLod && inFormationCruise && Math.abs(fleetTurnCrossY) > 0.004) {
+            const bankAngle = THREE.MathUtils.clamp(fleetTurnCrossY * 2.4, -0.48, 0.48);
+            _playerBankQuat.setFromAxisAngle(_shipForward, bankAngle);
+            _shipQuat.multiply(_playerBankQuat);
+          }
+          const rotSmooth = 1 - Math.exp(-activeDelta * (inFormationCruise ? 3.8 : 4.6));
+          ship.mesh.quaternion.slerp(_shipQuat, rotSmooth);
+        }
+
+        if (shipInView && !shipFarLod) {
+          // Animate dynamic fiery thruster exhaust tails & occasional hot engine sparks only when visible nearby
+          const shipSpeed = Math.sqrt(shipSpeedSq);
+          const speedNorm = THREE.MathUtils.clamp(shipSpeed / Math.max(maxCruiseVel, 1.0), 0.16, 1.55);
+          const plumeFlicker =
+            0.92 +
+            0.11 * Math.sin(simElapsedNow * 27.0 + ship.plumePhase) +
+            0.06 * Math.cos(simElapsedNow * 43.0 + ship.plumePhase * 1.6);
+          const plumeLenScale = (0.42 + speedNorm * 1.18) * plumeFlicker;
+          const plumeWidthScale =
+            0.84 + speedNorm * 0.28 + 0.04 * Math.sin(simElapsedNow * 21.0 + ship.plumePhase);
+          if (ship.plumes && ship.plumes.length > 0) {
+            for (let pi = 0; pi < ship.plumes.length; pi++) {
+              const pr = ship.plumes[pi];
+              pr.mesh.scale.set(
+                pr.baseR * plumeWidthScale,
+                pr.baseR * plumeWidthScale,
+                pr.baseL * plumeLenScale,
+              );
+            }
+          }
+          if (ship.upgradeRings && ship.upgradeRings.length > 0) {
+            const ringSpeed = ship.isMothership ? 0.72 : 0.94;
+            for (let ri = 0; ri < ship.upgradeRings.length; ri++) {
+              applyGyroRingRotation(ship.upgradeRings[ri], simElapsedNow, ri, ringSpeed, ship.plumePhase);
+            }
+          }
+          if (
+            activeDelta > 0 &&
+            shipCamDistSq < 165 * 165 &&
+            shipSpeed > 2.2 &&
+            ((perfFrame + s + fIdx) % 6 === 0) &&
+            Math.random() < 0.42
+          ) {
+            _fleetVecB.copy(ship.vel).divideScalar(Math.max(shipSpeed, 0.01));
+            _fleetVecA.copy(ship.pos).addScaledVector(_fleetVecB, -ship.radius * 1.35);
+            if (fleet.bundle.plumeMat) {
+              _thrusterSparkColor.copy(fleet.bundle.plumeMat.uniforms.uColorOuter.value);
+            } else {
+              _thrusterSparkColor.setHex(0xff6b1a);
+            }
+            emitSpark(
+              _fleetVecA.x + (Math.random() - 0.5) * 0.06,
+              _fleetVecA.y + (Math.random() - 0.5) * 0.06,
+              _fleetVecA.z + (Math.random() - 0.5) * 0.06,
+              -_fleetVecB.x * (1.8 + shipSpeed * 0.45) + (Math.random() - 0.5) * 0.35,
+              -_fleetVecB.y * (1.8 + shipSpeed * 0.45) + (Math.random() - 0.5) * 0.35,
+              -_fleetVecB.z * (1.8 + shipSpeed * 0.45) + (Math.random() - 0.5) * 0.35,
+              _thrusterSparkColor.r,
+              _thrusterSparkColor.g,
+              _thrusterSparkColor.b,
+              ship.isMothership ? 0.52 : 0.32,
+              0.22 + Math.random() * 0.14,
+            );
+          }
+        }
+
+        // Update flat 6-hexagon deflector shield: smooth circular orbit when untargeted, fluid intercept turn when targeted
+        if (ship.hasShield && ship.shieldMesh && ship.shieldMat) {
+          if (!shipInView && shipCamDistSq > 95 * 95) {
+            ship.shieldMesh.visible = false;
+            continue;
+          }
+          if (ship.shieldRechargeTimer <= 0 && ship.shieldBlocks > 0) {
+            const threatNear =
+              ship.shieldAlertTimer > 0 ||
+              ship.shieldInterceptTimer > 0 ||
+              nearestEnemyShip !== null ||
+              nearestEnemyFleetLead !== null ||
+              isBesiegingPlanet ||
+              (target !== null && target.pos.distanceToSquared(ship.pos) < 85 * 85) ||
+              (config.pilotMode && ship.pos.distanceToSquared(playerPos) < 95 * 95);
+            ship.shieldActive = threatNear;
+            if (threatNear) {
+              const isIntercepting = ship.shieldInterceptTimer > 0;
+              let turnRate = 3.4;
+              if (isIntercepting) {
+                _shieldDirTmp.copy(ship.shieldGoalDir);
+                turnRate = ship.shieldHitFlash > 0.35 ? 15.5 : 10.5;
+                ship.shieldSpinAngle += activeDelta * 0.28;
+              } else {
+                // Slow circular orbit around the ship + gentle continuous hex panel spin while active in combat
+                ship.shieldOrbitAngle += activeDelta * 0.88;
+                ship.shieldSpinAngle += activeDelta * 0.62;
+                const tiltY = Math.sin(ship.shieldOrbitAngle + ship.plumePhase) * 0.24;
+                _shieldDirTmp
+                  .set(Math.cos(ship.shieldOrbitAngle), tiltY, Math.sin(ship.shieldOrbitAngle))
+                  .normalize();
+              }
+
+              if (_shieldDirTmp.lengthSq() > 0.0001) {
+                _shieldDirTmp.normalize();
+                _shieldRightTmp.crossVectors(_unitY, _shieldDirTmp);
+                if (_shieldRightTmp.lengthSq() < 0.0001) _shieldRightTmp.set(1, 0, 0);
+                _shieldRightTmp.normalize();
+                _shieldUpTmp.crossVectors(_shieldDirTmp, _shieldRightTmp).normalize();
+                _shieldBasisMat4.makeBasis(_shieldRightTmp, _shieldUpTmp, _shieldDirTmp);
+                _shieldTargetQuat.setFromRotationMatrix(_shieldBasisMat4);
+                const slerpAlpha = 1.0 - Math.exp(-turnRate * activeDelta);
+                ship.shieldQuat.slerp(_shieldTargetQuat, slerpAlpha);
+                ship.shieldDir.set(0, 0, 1).applyQuaternion(ship.shieldQuat).normalize();
+                if (isIntercepting) {
+                  ship.shieldOrbitAngle = Math.atan2(ship.shieldDir.z, ship.shieldDir.x);
+                }
+              }
+            }
+          } else {
+            ship.shieldActive = false;
+          }
+
+          const targetDeploy = ship.shieldActive ? 1.0 : 0.0;
+          const deployAlpha = 1.0 - Math.exp(-(ship.shieldActive ? 6.5 : 8.5) * activeDelta);
+          ship.shieldDeployLerp = THREE.MathUtils.lerp(ship.shieldDeployLerp, targetDeploy, deployAlpha);
+
+          if (ship.shieldDeployLerp > 0.02) {
+            ship.shieldMesh.visible = true;
+            const standOff = ship.radius * (ship.isMothership ? 2.45 : 2.35);
+            ship.shieldMesh.position.copy(ship.pos).addScaledVector(ship.shieldDir, standOff);
+            _shieldSpinQuat.setFromAxisAngle(_shipForward, ship.shieldSpinAngle);
+            ship.shieldMesh.quaternion.copy(ship.shieldQuat).multiply(_shieldSpinQuat);
+            const shieldWorldScale =
+              ship.radius *
+              (ship.isMothership ? 2.75 : 2.6) *
+              (1.0 + fleet.shieldTier * 0.1) *
+              (0.25 + 0.75 * ship.shieldDeployLerp);
+            ship.shieldMesh.scale.set(
+              shieldWorldScale * 1.12,
+              shieldWorldScale,
+              shieldWorldScale,
+            );
+            ship.shieldMat.uniforms.uTime.value = simElapsedNow + ship.plumePhase;
+            ship.shieldMat.uniforms.uHitFlash.value = ship.shieldHitFlash;
+            ship.shieldMat.uniforms.uChargeFrac.value =
+              ship.shieldMaxBlocks > 0 ? ship.shieldBlocks / ship.shieldMaxBlocks : 0;
+            ship.shieldMat.uniforms.uDeploy.value = ship.shieldDeployLerp;
+            ship.shieldMat.uniforms.uTier.value = fleet.shieldTier;
+          } else {
+            ship.shieldMesh.visible = false;
+          }
         }
       }
     }
@@ -15015,16 +15266,21 @@ export function initBlackHoleScene(
   // Click-Spawn Customizable Black Holes (Up to MAX_CUSTOM_BHS Independent BHs)
   // ---------------------------------------------------------------------------
   function syncCustomBhParticles(bh: CustomBlackHoleSpec) {
-    const count = THREE.MathUtils.clamp(
+    const baseCount = THREE.MathUtils.clamp(
       Math.round(bh.settings.diskParticleCount),
       5000,
       MAX_CUSTOM_BH_PARTICLES,
     );
+    const count = THREE.MathUtils.clamp(
+      Math.round(baseCount * getLodParticleFraction(bh.lodLevel)),
+      3500,
+      MAX_CUSTOM_BH_PARTICLES,
+    );
     bh.diskGeo.setDrawRange(0, count);
     bh.diskMat.uniforms.uDensityCompensation.value = THREE.MathUtils.clamp(
-      Math.pow(45000 / count, 0.32),
+      Math.pow(45000 / Math.max(count, 3500), 0.32),
       0.64,
-      1.45,
+      1.48,
     );
   }
 
@@ -15063,7 +15319,7 @@ export function initBlackHoleScene(
     const minBhDist = horizonRadius * currentBhScale + baseHorR * 1.6;
     const relBh = worldPos.clone().sub(bh1Pos);
     if (relBh.lengthSq() < 0.01) relBh.set(17, 0, 0);
-    const clampedLen = THREE.MathUtils.clamp(relBh.length(), minBhDist, 1400.0);
+    const clampedLen = THREE.MathUtils.clamp(relBh.length(), minBhDist, controls.maxDistance);
     const spawnPos = bh1Pos.clone().add(relBh.normalize().multiplyScalar(clampedLen));
     rootGroup.position.copy(spawnPos);
     scene.add(rootGroup);
@@ -15077,23 +15333,23 @@ export function initBlackHoleScene(
     cGeos.push(horGeo);
     cMats.push(horMat);
 
-    const occGeo = new THREE.SphereGeometry(1.94, 48, 48);
+    const occGeo = new THREE.SphereGeometry(2.42, 48, 48);
     const occMesh = new THREE.Mesh(occGeo, bhCoreOcclusionMat);
     occMesh.renderOrder = 7;
     rootGroup.add(occMesh);
     cGeos.push(occGeo);
 
-    const lensSize = resolvedStyle === 'bh2' ? 14.6 : 13.8;
+    const lensSize = resolvedStyle === 'bh2' ? 15.4 : 14.8;
     const lensGeo = new THREE.PlaneGeometry(lensSize, lensSize);
     const lensMat =
-      resolvedStyle === 'bh2' ? createQuasarLensingHaloMaterial(0.308) : createLensingHaloMaterial();
+      resolvedStyle === 'bh2' ? createQuasarLensingHaloMaterial(0.322) : createLensingHaloMaterial(0.335);
     const lensQuad = new THREE.Mesh(lensGeo, lensMat);
     lensQuad.renderOrder = 2;
     rootGroup.add(lensQuad);
     cGeos.push(lensGeo);
     cMats.push(lensMat);
 
-    const phGeo = new THREE.TorusGeometry(2.26, resolvedStyle === 'bh2' ? 0.062 : 0.065, 16, 96);
+    const phGeo = new THREE.TorusGeometry(2.58, resolvedStyle === 'bh2' ? 0.062 : 0.065, 16, 96);
     const phMat = new THREE.MeshBasicMaterial({
       color: resolvedStyle === 'bh2' ? 0x38bdf8 : 0xffd166,
       transparent: true,
@@ -15105,7 +15361,7 @@ export function initBlackHoleScene(
     phMesh.renderOrder = 3;
     let photonInnerMat: THREE.MeshBasicMaterial | undefined;
     if (resolvedStyle === 'bh2') {
-      const phInGeo = new THREE.TorusGeometry(2.21, 0.024, 14, 96);
+      const phInGeo = new THREE.TorusGeometry(2.53, 0.024, 14, 96);
       photonInnerMat = new THREE.MeshBasicMaterial({
         color: 0xe0f2fe,
         transparent: true,
@@ -15127,7 +15383,7 @@ export function initBlackHoleScene(
     cDiskTiltGroup.rotation.set((Math.random() - 0.5) * 0.18, 0, (Math.random() - 0.5) * 0.18);
     rootGroup.add(cDiskTiltGroup);
 
-    const cPlasmaGeo = buildFlaredPlasmaDiskGeometry(2.24, 34.0);
+    const cPlasmaGeo = buildFlaredPlasmaDiskGeometry(2.58, 34.0);
     const cPlasmaMat =
       resolvedStyle === 'bh2' ? createQuasarPlasmaDiskMaterial() : createInnerPlasmaDiskMaterial();
     const cPlasmaMesh = new THREE.Mesh(cPlasmaGeo, cPlasmaMat);
@@ -15149,23 +15405,23 @@ export function initBlackHoleScene(
 
     for (let i = 0; i < pCount; i++) {
       const u = randC();
-      let r = 2.3 + Math.pow(u, 1.54) * 20.8;
+      let r = 2.64 + Math.pow(u, 1.54) * 20.8;
       let a = randC() * Math.PI * 2;
       if (resolvedStyle === 'bh2' && randC() < 0.6) {
         const armBase = ((i % 3) * Math.PI * 2) / 3;
         const logPitch = Math.log(Math.max(r * 0.42, 1.0)) * 1.6;
-        const scatter = (randC() + randC() - 1.0) * (0.42 + 0.34 * ((r - 2.3) / 22.4));
+        const scatter = (randC() + randC() - 1.0) * (0.42 + 0.34 * ((r - 2.64) / 22.4));
         a = armBase - logPitch + scatter;
       }
       const sp = ((resolvedStyle === 'bh2' ? 1.76 : 1.68) / Math.pow(r, 1.15)) * (0.9 + randC() * 0.2);
       const vSpread = (randC() + randC() + randC()) / 3 - 0.5;
       const eqPuff = Math.exp(-Math.pow((r - 4.3) / 8.8, 2.0));
       const outerTaper = THREE.MathUtils.lerp(1.0, 0.3, THREE.MathUtils.smoothstep(r, 7.0, 23.0));
-      const innerPinch = THREE.MathUtils.smoothstep(r, 2.24, 3.02);
+      const innerPinch = THREE.MathUtils.smoothstep(r, 2.58, 3.36);
       const diskThick =
         (0.24 + (0.48 + 0.76 * eqPuff) * innerPinch) * outerTaper * (0.68 + randC() * 0.64);
       const h = vSpread * diskThick * 2.0;
-      const tN = THREE.MathUtils.clamp((r - 2.3) / 20.5, 0, 1);
+      const tN = THREE.MathUtils.clamp((r - 2.64) / 20.5, 0, 1);
 
       if (resolvedStyle === 'bh2') {
         if (tN < 0.09) tempColor.lerpColors(qWhiteCyan, qElectricCyan, tN / 0.09);
@@ -15252,7 +15508,7 @@ export function initBlackHoleScene(
       cMats.push(jetSheathMat, jetCoreMat, jetSpineMat);
     }
 
-    const pGeo = new THREE.SphereGeometry(2.3, 16, 16);
+    const pGeo = new THREE.SphereGeometry(2.75, 16, 16);
     const pMesh = new THREE.Mesh(pGeo, proxyMat);
     pMesh.layers.set(1);
     pMesh.userData.inspectId = id;
@@ -15271,6 +15527,8 @@ export function initBlackHoleScene(
     );
     const initVel = tangent.multiplyScalar(speedOrb);
 
+    const initTiltX = Number(cDiskTiltGroup.rotation.x.toFixed(3));
+    const initTiltZ = Number(cDiskTiltGroup.rotation.z.toFixed(3));
     const spec: CustomBlackHoleSpec = {
       id,
       settings: {
@@ -15278,19 +15536,31 @@ export function initBlackHoleScene(
         label,
         style: resolvedStyle,
         size: 1.0,
+        horizonScale: 1.0,
         gravityStrength: 1.0,
+        gravityInfluenceRadius: 48,
         diskBrightness: resolvedStyle === 'bh2' ? 1.2 : 1.0,
         diskGlowSize: resolvedStyle === 'bh2' ? 1.15 : 1.0,
         diskParticleCount: resolvedStyle === 'bh2' ? 60000 : 45000,
+        diskRotationSpeed: 1.0,
+        diskThickness: 1.05,
+        spinTiltX: initTiltX,
+        spinTiltZ: initTiltZ,
+        jetIntensity: 1.0,
         lensingIntensity: resolvedStyle === 'bh2' ? 1.25 : 1.0,
         dopplerBeaming: true,
         massRatio: 0.72,
+        interactionEnabled: true,
       },
       pos: spawnPos.clone(),
       vel: initVel,
       baseHorizonRadius: baseHorR,
+      lodLevel: 0,
+      diskSimElapsed: diskSimElapsed,
       rootGroup,
       diskTiltGroup: cDiskTiltGroup,
+      horizonMesh: horMesh,
+      occMesh,
       horizonMat: horMat,
       lensingQuad: lensQuad,
       lensingMat: lensMat,
@@ -15315,6 +15585,7 @@ export function initBlackHoleScene(
     refreshCustomBhCatalogInfo(spec);
     notifyCustomCatalog();
     notifyCustomBlackHoles();
+    multiBhCatalogDirty = true;
     triggerShockwave(spawnPos, resolvedStyle === 'bh2' ? 0x38bdf8 : 0xc084fc, 5.2, 0.85);
     emitCollisionBurst(
       spawnPos,
@@ -15334,8 +15605,21 @@ export function initBlackHoleScene(
     const bh = customBlackHoles.find((b) => b.id === id);
     if (!bh) return;
     bh.settings = { ...bh.settings, ...patch };
-    if (patch.size !== undefined) {
+    if (patch.size !== undefined && patch.massRatio === undefined) {
       bh.settings.massRatio = THREE.MathUtils.clamp(patch.size * 0.72, 0.25, 3.6);
+    }
+    if (patch.horizonScale !== undefined) {
+      const hs = THREE.MathUtils.clamp(patch.horizonScale, 0.5, 2.5);
+      bh.horizonMesh.scale.setScalar(hs);
+      bh.occMesh.scale.setScalar(hs);
+      bh.photonTorus.scale.setScalar(hs);
+    }
+    if (patch.spinTiltX !== undefined || patch.spinTiltZ !== undefined) {
+      bh.diskTiltGroup.rotation.set(
+        bh.settings.spinTiltX ?? 0,
+        0,
+        bh.settings.spinTiltZ ?? 0,
+      );
     }
     if (patch.diskParticleCount !== undefined) {
       syncCustomBhParticles(bh);
@@ -15343,6 +15627,7 @@ export function initBlackHoleScene(
     refreshCustomBhCatalogInfo(bh);
     notifyCustomCatalog();
     notifyCustomBlackHoles();
+    multiBhCatalogDirty = true;
   };
 
   const removeCustomBlackHole = (id: string) => {
@@ -15404,6 +15689,7 @@ export function initBlackHoleScene(
         const b = cinematicBlackHoles[i];
         if (!b.isPrimary) {
           removeCinematicBlackHole(b.id);
+          multiBhCatalogDirty = true;
           return true;
         }
       }
@@ -15412,8 +15698,43 @@ export function initBlackHoleScene(
     for (let i = customBlackHoles.length - 1; i >= 0; i--) {
       if (customBlackHoles[i].settings.style === style) {
         removeCustomBlackHole(customBlackHoles[i].id);
+        multiBhCatalogDirty = true;
         return true;
       }
+    }
+    return false;
+  };
+
+  const removeMultiBhById = (id: string): boolean => {
+    if (
+      id === 'central_primary' ||
+      id === 'horizon' ||
+      (id === 'blackhole3' && (config.centralBlackHoleType ?? 'bh3') === 'bh3') ||
+      (id === 'blackhole2' && (config.centralBlackHoleType ?? 'bh3') === 'bh2')
+    ) {
+      // Protect primary central black hole from deletion
+      return false;
+    }
+    if (id.startsWith('custom_bh_')) {
+      const exists = customBlackHoles.some((b) => b.id === id);
+      if (!exists) return false;
+      removeCustomBlackHole(id);
+      multiBhCatalogDirty = true;
+      return true;
+    }
+    if (id.startsWith('bh3_copy_')) {
+      const exists = cinematicBlackHoles.some((b) => !b.isPrimary && b.id === id);
+      if (!exists) return false;
+      removeCinematicBlackHole(id);
+      multiBhCatalogDirty = true;
+      return true;
+    }
+    if (id === 'blackhole2' && config.binaryBlackHole) {
+      config.binaryBlackHole = false;
+      if (followBodyId === 'blackhole2') stopFollowing();
+      resetBinaryState(config);
+      multiBhCatalogDirty = true;
+      return true;
     }
     return false;
   };
@@ -15434,6 +15755,7 @@ export function initBlackHoleScene(
       notifyCustomCatalog();
       notifyCinematicBlackHoles();
     }
+    multiBhCatalogDirty = true;
   };
 
   const createCustomBodyAt = (
@@ -15471,6 +15793,7 @@ export function initBlackHoleScene(
     group.add(baseVisual);
 
     let sphereMesh: THREE.Mesh;
+    let createdCloudMesh: THREE.Mesh | undefined;
     let createdStarShaderMat: THREE.ShaderMaterial | undefined;
     let hasRings = false;
     let createdAsteroidDiskMeta: DynamicBodySpec['asteroidDiskMeta'] | undefined;
@@ -15533,19 +15856,26 @@ export function initBlackHoleScene(
       const texSet = texBank.archetypes[archetype];
       const hasEmissive = Boolean(texSet.emissiveMap);
       const emissiveCol =
-        archetype === 'volcanic' || archetype === 'tidal_eyeball'
+        archetype === 'volcanic' ||
+        archetype === 'tidal_eyeball' ||
+        archetype === 'molten_slag' ||
+        archetype === 'shattered_tectonic'
           ? 0xff7722
-          : archetype === 'obsidian_core' || archetype === 'cyber_aurora'
-            ? 0x22d3ee
-            : archetype === 'ruby_crystalline'
-              ? 0xf43f5e
-              : archetype === 'toxic_sulfur'
-                ? 0xa3e635
-                : archetype === 'emerald_moon'
-                  ? 0x34d399
-                  : meta.atmoHex;
+          : archetype === 'ecumenopolis'
+            ? 0xfde047
+            : archetype === 'bioluminescent_abyss'
+              ? 0x2dd4bf
+              : archetype === 'obsidian_core' || archetype === 'cyber_aurora'
+                ? 0x22d3ee
+                : archetype === 'ruby_crystalline'
+                  ? 0xf43f5e
+                  : archetype === 'toxic_sulfur'
+                    ? 0xa3e635
+                    : archetype === 'emerald_moon'
+                      ? 0x34d399
+                      : meta.atmoHex;
 
-      const sphereGeo = new THREE.SphereGeometry(planetRadius, 56, 48);
+      const sphereGeo = new THREE.SphereGeometry(planetRadius, 60, 52);
       const sphereMat = new THREE.MeshStandardMaterial({
         map: texSet.map,
         bumpMap: texSet.bumpMap,
@@ -15555,28 +15885,39 @@ export function initBlackHoleScene(
           archetype === 'obsidian_core' ||
           archetype === 'desert_dune' ||
           archetype === 'ruby_crystalline' ||
-          archetype === 'bismuth_prism'
-            ? 0.115
-            : 0.058,
+          archetype === 'bismuth_prism' ||
+          archetype === 'earth_prime' ||
+          archetype === 'ecumenopolis' ||
+          archetype === 'molten_slag' ||
+          archetype === 'shattered_tectonic'
+            ? 0.12
+            : 0.064,
+        roughnessMap: texSet.roughnessMap,
         emissiveMap: texSet.emissiveMap ?? null,
         emissive: new THREE.Color(emissiveCol),
         emissiveIntensity: hasEmissive
-          ? archetype === 'obsidian_core' || archetype === 'cyber_aurora'
-            ? 1.8
-            : 1.4
-          : 0.22,
+          ? archetype === 'obsidian_core' ||
+            archetype === 'cyber_aurora' ||
+            archetype === 'molten_slag' ||
+            archetype === 'shattered_tectonic'
+            ? 1.75
+            : 1.38
+          : 0.2,
         roughness:
           archetype === 'bismuth_prism'
-            ? 0.26
-            : archetype === 'oceanic' || archetype === 'crystal_icy' || archetype === 'ruby_crystalline'
-              ? 0.34
-              : 0.72,
+            ? 0.28
+            : archetype === 'crystal_icy' || archetype === 'ruby_crystalline'
+              ? 0.36
+              : 0.74,
         metalness:
           archetype === 'bismuth_prism'
-            ? 0.65
+            ? 0.62
             : archetype === 'crystal_icy' || archetype === 'ruby_crystalline'
-              ? 0.32
-              : archetype === 'oceanic'
+              ? 0.3
+              : archetype === 'oceanic' ||
+                  archetype === 'earth_prime' ||
+                  archetype === 'jade_archipelago' ||
+                  archetype === 'bioluminescent_abyss'
                 ? 0.16
                 : 0.08,
       });
@@ -15584,6 +15925,44 @@ export function initBlackHoleScene(
       baseVisual.add(sphereMesh);
       localGeos.push(sphereGeo);
       localMats.push(sphereMat);
+
+      const hasCloudShell =
+        archetype === 'earth_prime' ||
+        archetype === 'terrestrial' ||
+        archetype === 'oceanic' ||
+        archetype === 'jade_archipelago' ||
+        archetype === 'emerald_jungle' ||
+        archetype === 'emerald_moon' ||
+        archetype === 'bioluminescent_abyss' ||
+        archetype === 'toxic_sulfur' ||
+        archetype === 'ecumenopolis' ||
+        archetype === 'storm_super_jupiter';
+      if (hasCloudShell) {
+        const cloudTex =
+          archetype === 'toxic_sulfur'
+            ? texBank.clouds.toxic
+            : archetype === 'bioluminescent_abyss' || archetype === 'emerald_moon'
+              ? texBank.clouds.biolum
+              : texBank.clouds.white;
+        const cloudGeo = new THREE.SphereGeometry(planetRadius * 1.035, 36, 36);
+        const cloudMat = new THREE.MeshStandardMaterial({
+          map: cloudTex,
+          transparent: true,
+          opacity:
+            archetype === 'storm_super_jupiter'
+              ? 0.42
+              : archetype === 'ecumenopolis'
+                ? 0.36
+                : 0.62,
+          roughness: 0.9,
+          metalness: 0.0,
+          depthWrite: false,
+        });
+        createdCloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+        baseVisual.add(createdCloudMesh);
+        localGeos.push(cloudGeo);
+        localMats.push(cloudMat);
+      }
 
       const atmoGeo = new THREE.SphereGeometry(planetRadius * 1.09, 40, 40);
       const atmoMat = createPlanetAtmosphereMaterial(meta.atmoHex, 0.95, 3.0);
@@ -15869,10 +16248,11 @@ export function initBlackHoleScene(
       }
     }
 
-    const bowGeo = new THREE.SphereGeometry(planetRadius * 1.2, 24, 18);
-    const bowMat = createPlanetAtmosphereMaterial(0xff9933, 0.0, 2.2);
+    const bowGeo = new THREE.SphereGeometry(planetRadius * 1.24, 36, 28);
+    const bowMat = createAtmosphericAblationMaterial();
     const bowMesh = new THREE.Mesh(bowGeo, bowMat);
     bowMesh.visible = false;
+    bowMesh.renderOrder = 5;
     group.add(bowMesh);
     localGeos.push(bowGeo);
     localMats.push(bowMat);
@@ -15890,7 +16270,7 @@ export function initBlackHoleScene(
     if (relFromBh.lengthSq() < 0.01) relFromBh.set(Math.max(22, minCoreDist), 0, 0);
     const dist = options?.customVel
       ? Math.max(relFromBh.length(), minCoreDist)
-      : THREE.MathUtils.clamp(relFromBh.length(), minCoreDist, 1400.0);
+      : THREE.MathUtils.clamp(relFromBh.length(), minCoreDist, controls.maxDistance);
     const exactSpawnPos = options?.customVel
       ? worldPos.clone()
       : bh1Pos.clone().add(relFromBh.clone().normalize().multiplyScalar(dist));
@@ -15980,6 +16360,7 @@ export function initBlackHoleScene(
       evolvedResources: null,
       spinMesh: sphereMesh,
       baseSpinMesh: sphereMesh,
+      cloudMesh: createdCloudMesh,
       spinSpeed: isStarHost ? 0.34 : 0.4 + Math.random() * 0.9,
       bowShockMesh: bowMesh,
       bowShockMat: bowMat,
@@ -16062,7 +16443,7 @@ export function initBlackHoleScene(
       options?.allowClickCivRoll &&
       !isStarHost &&
       !bodySpec.civilization &&
-      Math.random() < 0.2
+      Math.random() < (config.civSpawnChance ?? 0.2)
     ) {
       attachCivilizationToPlanet(bodySpec);
       emitStats(false);
@@ -16088,7 +16469,7 @@ export function initBlackHoleScene(
     worldPoint?: THREE.Vector3,
     opts?: { silentFocus?: boolean; initialStage?: number },
   ) => {
-    const targetPos = worldPoint ?? pickDeepSpaceSpawnPos(28, 800, 75);
+    const targetPos = worldPoint ?? pickDeepSpaceSpawnPos(32, 1460, 165);
     const created = createCustomBodyAt(targetPos, {
       withAsteroidDisk: true,
       radius: 0.62 + Math.random() * 0.25,
@@ -16106,7 +16487,7 @@ export function initBlackHoleScene(
     worldPoint?: THREE.Vector3,
     opts?: { silentFocus?: boolean; initialStage?: number },
   ) => {
-    const targetPos = worldPoint ?? pickDeepSpaceSpawnPos(28, 800, 75);
+    const targetPos = worldPoint ?? pickDeepSpaceSpawnPos(32, 1460, 165);
     const created = createCustomBodyAt(targetPos, {
       withSubMoons: true,
       radius: 0.68 + Math.random() * 0.25,
@@ -16149,13 +16530,13 @@ export function initBlackHoleScene(
       const minHostDist = horizonRadius * currentBhScale + 4.5;
       const rel = worldPoint.clone().sub(bh1Pos);
       if (rel.lengthSq() < 0.01) rel.set(27.5, 0, 0);
-      const rHost = THREE.MathUtils.clamp(rel.length(), minHostDist, 1400.0);
+      const rHost = THREE.MathUtils.clamp(rel.length(), minHostDist, controls.maxDistance);
       spawnCenter = bh1Pos.clone().add(rel.normalize().multiplyScalar(rHost));
     } else {
       spawnCenter = pickDeepSpaceSpawnPos(
-        Math.max(DISK_THERMAL_RADIUS * currentBhScale + 10.0, 32.0),
-        780.0,
-        70.0,
+        Math.max(DISK_THERMAL_RADIUS * currentBhScale + 10.0, 34.0),
+        1460.0,
+        165.0,
       );
     }
 
@@ -16177,10 +16558,11 @@ export function initBlackHoleScene(
     const activeGScale = config.planetMutualGravity ? Math.max(config.planetGravityScale, 0.2) : 1.0;
     const gEff = 0.55 * activeGScale * 1.28;
     const variantPool: RandomPlanetArchetype[][] = [
-      ['volcanic', 'terrestrial', 'oceanic', 'ringed_ice'],
-      ['crimson_basalt', 'golden_dune_ring', 'arctic_glacier', 'neon_storm_giant'],
-      ['iron_core_world', 'emerald_jungle', 'amethyst_geode', 'magenta_nebula_gas'],
-      ['ruby_crystalline', 'jade_archipelago', 'bismuth_prism', 'violet_storm'],
+      ['volcanic', 'earth_prime', 'oceanic', 'ringed_ice'],
+      ['crimson_basalt', 'golden_dune_ring', 'arctic_glacier', 'storm_super_jupiter'],
+      ['iron_core_world', 'ecumenopolis', 'bioluminescent_abyss', 'magenta_nebula_gas'],
+      ['molten_slag', 'jade_archipelago', 'bismuth_prism', 'violet_storm'],
+      ['shattered_tectonic', 'emerald_jungle', 'amethyst_geode', 'neon_storm_giant'],
     ];
     const pickedSet = variantPool[(starSystemCounter - 1) % variantPool.length];
     const orbitSpecs: Array<{
@@ -16274,15 +16656,20 @@ export function initBlackHoleScene(
   let binaryMerged = false;
   let binaryMergeFlash = 0;
   let customAbsorbedScaleBonus = 0;
+  let bh2AbsorbedScaleBonus = 0;
   let bh2OrbitAngle = THREE.MathUtils.degToRad(initialConfig.bh2.orbitAzimuthOffset);
+  let multiBhNodesScratch: MultiBhBodyNode[] = [];
+  let multiBhCatalogDirty = true;
+  let multiBhCatalogFlushTimer = 0;
+  let bh2LodLevel: 0 | 1 | 2 = 0;
 
   function getBh2VisualScale(cfg: SimulationConfig): number {
-    return THREE.MathUtils.clamp(cfg.bh2.size, 0.45, 5.0);
+    return THREE.MathUtils.clamp(cfg.bh2.size * (1 + Math.min(bh2AbsorbedScaleBonus, 0.65)), 0.45, 6.0);
   }
 
   function computeIndependentBh2Position(cfg: SimulationConfig, angleRad: number, outPos: THREE.Vector3) {
     const dist = THREE.MathUtils.clamp(cfg.bh2.orbitDistance, 10.0, 120.0);
-    const inc = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(cfg.bh2.orbitInclination, -65, 65));
+    const inc = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(cfg.bh2.orbitInclination, -180, 180));
     const az = angleRad + THREE.MathUtils.degToRad(cfg.bh2.orbitAzimuthOffset);
     const x = Math.cos(az) * dist;
     const zFlat = Math.sin(az) * dist;
@@ -16303,16 +16690,34 @@ export function initBlackHoleScene(
     return centralType !== 'bh2' && cfg.binaryBlackHole;
   }
 
+  function isCentralBlackHoleVisible(cfg: SimulationConfig): boolean {
+    const centralType = cfg.centralBlackHoleType ?? 'bh3';
+    if (centralType === 'bh3') return Boolean(cfg.bh3.visible);
+    return true;
+  }
+
   function resetBinaryState(cfg: SimulationConfig) {
     binaryMerged = false;
     binaryMergeFlash = 0;
+    bh2AbsorbedScaleBonus = 0;
+    binaryWaveSystem.resetRingdown();
     const centralType = cfg.centralBlackHoleType ?? 'bh3';
     const hasBinaryCompanion = isBinaryBh2CompanionEnabled(cfg);
     const baseSize = getCentralBhBaseSize(cfg);
     const bh2VisScale = getBh2VisualScale(cfg);
+    const resolvedMode = resolveMultiBhMode(
+      cfg.binaryGravity?.multiBhMode,
+      cfg.bh2.interactionEnabled,
+      cfg.bh2.interactionMode,
+      Boolean(cfg.binaryGravity?.mergerModeEnabled),
+      cfg.binaryInspiral,
+      cfg.binaryGravity?.multiBhModes,
+    );
     bh1RootGroup.visible = centralType === 'bh1';
-    bh1RootGroup.scale.setScalar(baseSize * (1 + Math.min(customAbsorbedScaleBonus, 0.65)));
-    bh2RootGroup.scale.setScalar(centralType === 'bh2' ? baseSize * (1 + Math.min(customAbsorbedScaleBonus, 0.65)) : bh2VisScale);
+    bh1RootGroup.scale.setScalar(baseSize * (1 + Math.min(customAbsorbedScaleBonus, 0.85)));
+    bh2RootGroup.scale.setScalar(
+      centralType === 'bh2' ? baseSize * (1 + Math.min(customAbsorbedScaleBonus, 0.85)) : bh2VisScale,
+    );
     bh2PointLight.intensity =
       centralType === 'bh2' || hasBinaryCompanion ? 110 * Math.min(cfg.bh2.diskBrightness, 2.2) : 0;
 
@@ -16325,11 +16730,12 @@ export function initBlackHoleScene(
       bh2RootGroup.position.set(0, 0, 0);
       bh2RootGroup.visible = centralType === 'bh2';
       corePointLight.position.set(0, 0, 0);
+      multiBhCatalogDirty = true;
       return;
     }
 
-    if (!cfg.bh2.interactionEnabled) {
-      // Independent Observation Mode: BH1 stays 100% locked at origin, BH2 orbits cleanly without disturbing BH1
+    if (resolvedMode === 'independent') {
+      // Independent Observation Mode: Central BH stays 100% locked at origin, BH2 orbits cleanly without disturbing it
       bh1Pos.set(0, 0, 0);
       bh1Vel.set(0, 0, 0);
       bh1RootGroup.position.set(0, 0, 0);
@@ -16340,16 +16746,17 @@ export function initBlackHoleScene(
       bh2Vel.set(0, 0, 0);
       bh2RootGroup.position.copy(bh2Pos);
       bh2RootGroup.visible = true;
+      multiBhCatalogDirty = true;
       return;
     }
 
-    // Binary Interaction Mode: Mutual barycentric orbit between BH1 and Quasar BH2
-    const m1 = 1.0;
-    const m2 = THREE.MathUtils.clamp(cfg.bh2.massRatio, 0.2, 3.0);
+    // Binary / Multi-BH Interaction Mode: Mutual barycentric orbit between Central BH and Quasar BH2
+    const m1 = THREE.MathUtils.clamp(cfg.binaryGravity?.centralMassRatio ?? 1.0, 0.25, 4.0);
+    const m2 = THREE.MathUtils.clamp(cfg.bh2.massRatio, 0.2, 4.0);
     const mTotal = m1 + m2;
     const minSafeSep = (baseSize + bh2VisScale) * 4.5 + 8.0;
     const sep = Math.max(cfg.bh2.orbitDistance, minSafeSep);
-    const inc = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(cfg.bh2.orbitInclination, -65, 65));
+    const inc = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(cfg.bh2.orbitInclination, -180, 180));
     const az = THREE.MathUtils.degToRad(cfg.bh2.orbitAzimuthOffset);
     const dirX = Math.cos(az);
     const dirZ = Math.sin(az);
@@ -16360,14 +16767,76 @@ export function initBlackHoleScene(
     bh1Pos.set(-sep * (m2 / mTotal) * dirX, -sep * (m2 / mTotal) * dirZ * Math.sin(inc), -sep * (m2 / mTotal) * dirZ * Math.cos(inc));
     bh2Pos.set(sep * (m1 / mTotal) * dirX, sep * (m1 / mTotal) * dirZ * Math.sin(inc) + 0.35, sep * (m1 / mTotal) * dirZ * Math.cos(inc));
 
-    const effPow = Math.max(Math.pow(baseSize, 1.35), Math.pow(bh2VisScale, 1.35));
-    const vRel = Math.sqrt((MU_GRAVITY * mTotal * effPow * Math.max(cfg.bh2.gravityStrength, 0.6)) / sep);
+    const effPow = Math.max(Math.pow(baseSize, 1.3), Math.pow(bh2VisScale, 1.3));
+    const orbitSpeedMult = THREE.MathUtils.clamp(cfg.bh2.orbitSpeed / 0.45, 0.25, 3.0);
+    const vRel =
+      Math.sqrt((MU_GRAVITY * mTotal * effPow * Math.max(cfg.bh2.gravityStrength, 0.6)) / sep) *
+      Math.sqrt(orbitSpeedMult);
     bh1Vel.set(-vRel * (m2 / mTotal) * tanX, -vRel * (m2 / mTotal) * tanY, -vRel * (m2 / mTotal) * tanZ);
     bh2Vel.set(vRel * (m1 / mTotal) * tanX, vRel * (m1 / mTotal) * tanY, vRel * (m1 / mTotal) * tanZ);
 
     bh1RootGroup.position.copy(bh1Pos);
     bh2RootGroup.position.copy(bh2Pos);
     bh2RootGroup.visible = true;
+    multiBhCatalogDirty = true;
+  }
+
+  function resetMultiBhScope(scope: MultiBhResetScope) {
+    if (scope === 'system') {
+      clearAllMultiBlackHoles();
+      customAbsorbedScaleBonus = 0;
+      bh2AbsorbedScaleBonus = 0;
+      binaryMerged = false;
+      binaryMergeFlash = 0;
+      resetBinaryState(config);
+      cancelPendingPlacement();
+      emitStats(true);
+      return;
+    }
+    if (scope === 'interaction') {
+      binaryMerged = false;
+      binaryMergeFlash = 0;
+      customAbsorbedScaleBonus = 0;
+      bh2AbsorbedScaleBonus = 0;
+      binaryWaveSystem.resetRingdown();
+      resetBinaryState(config);
+      emitStats(true);
+      return;
+    }
+    if (scope === 'orbit') {
+      resetBinaryState(config);
+      for (let i = 0; i < customBlackHoles.length; i++) {
+        const cbh = customBlackHoles[i];
+        const rel = cbh.pos.clone().sub(bh1Pos);
+        const tangent = new THREE.Vector3(-rel.z, 0, rel.x);
+        if (tangent.lengthSq() < 0.001) tangent.set(0, 0, 1);
+        tangent.normalize();
+        const speedOrb = Math.sqrt(
+          (MU_GRAVITY * Math.pow(Math.max(currentBhScale, 0.5), 1.2) * (1.0 + cbh.settings.massRatio * 0.25)) /
+            Math.max(rel.length(), 4.5),
+        );
+        cbh.vel.copy(tangent).multiplyScalar(speedOrb);
+      }
+      for (let i = 0; i < cinematicBlackHoles.length; i++) {
+        const cb3 = cinematicBlackHoles[i];
+        if (cb3.isPrimary) continue;
+        const rel = cb3.pos.clone().sub(bh1Pos);
+        const tangent = new THREE.Vector3(-rel.z, 0, rel.x);
+        if (tangent.lengthSq() < 0.001) tangent.set(0, 0, 1);
+        tangent.normalize();
+        const speedOrb = Math.sqrt(
+          (MU_GRAVITY * Math.pow(Math.max(currentBhScale, 0.5), 1.2) * (1.0 + cb3.config.massRatio * 0.25)) /
+            Math.max(rel.length(), 6.0),
+        );
+        cb3.vel.copy(tangent).multiplyScalar(speedOrb);
+      }
+      multiBhCatalogDirty = true;
+      emitStats(true);
+      return;
+    }
+    // 'params'
+    resetBinaryState(config);
+    multiBhCatalogDirty = true;
   }
 
   // ---------------------------------------------------------------------------
@@ -16384,6 +16853,32 @@ export function initBlackHoleScene(
     body.trailSeedZ = body.pos.z;
     body.trailLine.geometry.attributes.position.needsUpdate = true;
   }
+
+  const seedInitialFrontierSystems = () => {
+    if (!config.spawnCivilizationsEnabled) return;
+    // Lightweight mode: attach only 2–3 starter civilizations onto existing planets (no 30+ planet lag spike).
+    const candidates = dynamicBodies.filter(
+      (b) => !b.isHostStar && b.id !== 'sun' && b.id !== 'dwarf' && !b.permanentlyAbsorbed && !b.civilization && b.group.visible && b.singularityForm === 'none',
+    );
+    const preferredOrder = ['violet_gas', 'emerald', 'ocean', 'ice_ringed', 'magma', 'planet'];
+    candidates.sort((a, b) => {
+      const ia = preferredOrder.indexOf(a.id);
+      const ib = preferredOrder.indexOf(b.id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const currentCivCount = dynamicBodies.filter((b) => b.civilization && !b.permanentlyAbsorbed).length;
+    const toSeed = Math.max(0, Math.min(3 - currentCivCount, candidates.length));
+    for (let i = 0; i < toSeed; i++) {
+      const targetBody = candidates[i];
+      attachCivilizationToPlanet(targetBody, i === 0 ? 5 : 2 + i);
+      if (targetBody.civilization) {
+        targetBody.civilization.launchTimer = 2.5 + i * 1.4;
+      }
+    }
+    if (toSeed > 0) {
+      emitStats(false);
+    }
+  };
 
   const resetAllOrbits = () => {
     absorbedTotal = 0;
@@ -16402,49 +16897,27 @@ export function initBlackHoleScene(
       computeOrbitalPointAndVel(body, body.angle, body.pos, body.vel);
       body.pos.add(bh1Pos);
       body.group.position.copy(body.pos);
+      const bodyVisible = body.key ? config.visibleBodies[body.key] : true;
+      body.group.visible = bodyVisible;
+      body.orbitTube.visible = bodyVisible && config.showOrbitPath;
+      body.trailLine.visible = false;
+      body.localOrbitRing.visible = false;
       seedTrailBuffer(body);
     }
 
-    // Seed 1 outer-rim starter civ on violet_gas plus 4 wide frontier star systems across open deep space (r = 68..285)
-    // so fleets engage freely across vast interstellar sectors rather than crowding around the black hole.
-    const violetHost = dynamicBodies.find((b) => b.id === 'violet_gas');
-    if (config.spawnCivilizationsEnabled && violetHost && !violetHost.permanentlyAbsorbed) {
-      if (!violetHost.civilization) {
-        attachCivilizationToPlanet(violetHost, 5);
-      }
-      if (violetHost.civilization) {
-        violetHost.civilization.launchTimer = 2.4;
-      }
+    if (config.spawnCivilizationsEnabled) {
+      seedInitialFrontierSystems();
     }
 
-    const aliveCustomStars = dynamicBodies.filter(
-      (b) => b.isCustom && b.isHostStar && !b.permanentlyAbsorbed,
-    ).length;
-    if (aliveCustomStars < 4) {
-      const frontierSectors = [
-        { r: 72, ang: 0.55, y: 12, delay: 0.7 },
-        { r: 128, ang: 2.25, y: -16, delay: 1.3 },
-        { r: 196, ang: 3.85, y: 20, delay: 1.9 },
-        { r: 280, ang: 5.3, y: -22, delay: 2.5 },
-      ];
-      for (let fs = aliveCustomStars; fs < frontierSectors.length; fs++) {
-        const sec = frontierSectors[fs];
-        const secPos = new THREE.Vector3(
-          bh1Pos.x + Math.cos(sec.ang) * sec.r,
-          bh1Pos.y + sec.y,
-          bh1Pos.z + Math.sin(sec.ang) * sec.r,
-        );
-        spawnStarSystem(secPos, {
-          silentFocus: true,
-          randomHostStage: true,
-          forceCivCount: 2,
-          initialLaunchDelayBase: sec.delay,
-        });
-      }
-    }
-
+    const showBeltNow = config.visibleBodies.asteroids;
     for (let i = 0; i < asteroidTotal; i++) {
-      resetSingleAsteroid(asteroidStates[i], false);
+      const st = asteroidStates[i];
+      resetSingleAsteroid(st, false);
+      if (st.isBelt && !showBeltNow) {
+        _scaleVec.setScalar(0.0001);
+        _mat4.compose(st.pos, _quat, _scaleVec);
+        astMeshes[st.classIndex].setMatrixAt(st.instanceIndex, _mat4);
+      }
     }
     astMeshes.forEach((im) => {
       im.instanceMatrix.needsUpdate = true;
@@ -16487,7 +16960,7 @@ export function initBlackHoleScene(
   const raycaster = new THREE.Raycaster();
   raycaster.layers.set(1);
 
-  const horizonProxyGeo = new THREE.SphereGeometry(2.5, 16, 16);
+  const horizonProxyGeo = new THREE.SphereGeometry(2.75, 16, 16);
   const horizonProxy = new THREE.Mesh(horizonProxyGeo, proxyMat);
   horizonProxy.layers.set(1);
   horizonProxy.userData.inspectId = 'horizon';
@@ -16506,11 +16979,345 @@ export function initBlackHoleScene(
   clickableProxies.push(bh2Proxy);
 
   // ---------------------------------------------------------------------------
+  // 11b. 3D Targeting Reticle & Two-Step Confirmation Flow for "+ Click" Placement
+  // ---------------------------------------------------------------------------
+  const placementReticleGroup = new THREE.Group();
+  placementReticleGroup.visible = false;
+  scene.add(placementReticleGroup);
+
+  const reticleRingGeo = new THREE.TorusGeometry(2.9, 0.08, 12, 64);
+  reticleRingGeo.rotateX(Math.PI / 2);
+  const reticleRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const reticleOuterRing = new THREE.Mesh(reticleRingGeo, reticleRingMat);
+  placementReticleGroup.add(reticleOuterRing);
+
+  const reticleInnerGeo = new THREE.RingGeometry(1.15, 1.42, 48);
+  reticleInnerGeo.rotateX(-Math.PI / 2);
+  const reticleInnerMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const reticleInnerRing = new THREE.Mesh(reticleInnerGeo, reticleInnerMat);
+  placementReticleGroup.add(reticleInnerRing);
+
+  const reticleGhostGeo = new THREE.SphereGeometry(horizonRadius, 28, 28);
+  const reticleGhostMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.24,
+    wireframe: true,
+    depthWrite: false,
+  });
+  const reticleGhostSphere = new THREE.Mesh(reticleGhostGeo, reticleGhostMat);
+  placementReticleGroup.add(reticleGhostSphere);
+  geometries.push(reticleRingGeo, reticleInnerGeo, reticleGhostGeo);
+  materials.push(reticleRingMat, reticleInnerMat, reticleGhostMat);
+
+  let pendingPlacement: PendingPlacementState = {
+    active: false,
+    mode: 'off',
+    style: 'bh3',
+    locked: false,
+    isSafe: true,
+    position: null,
+  };
+
+  function isBhClickSpawnMode(mode: ClickSpawnMode): boolean {
+    return mode === 'blackhole' || mode === 'blackhole2' || mode === 'blackhole3';
+  }
+
+  function resolveStyleFromSpawnMode(mode: ClickSpawnMode): CentralBlackHoleType {
+    if (mode === 'blackhole') return 'bh1';
+    if (mode === 'blackhole2') return 'bh2';
+    return 'bh3';
+  }
+
+  function notifyPendingPlacement() {
+    callbacks.onPendingPlacementChange?.({
+      ...pendingPlacement,
+      position: pendingPlacement.position ? { ...pendingPlacement.position } : null,
+    });
+  }
+
+  function collectMultiBhNodesForSafety(): MultiBhBodyNode[] {
+    const centralType = config.centralBlackHoleType ?? 'bh3';
+    const baseHor = centralType === 'bh2' ? bh2Radius : horizonRadius;
+    const nodes: MultiBhBodyNode[] = [
+      {
+        id: 'central_primary',
+        label:
+          centralType === 'bh1'
+            ? 'Hố Đen 1 (Gốc)'
+            : centralType === 'bh2'
+              ? 'Hố Đen 2 (Gốc)'
+              : 'Hố Đen 3 (Gốc)',
+        style: centralType,
+        isPrimary: true,
+        pos: bh1Pos,
+        vel: bh1Vel,
+        mass: config.binaryGravity?.centralMassRatio ?? 1.0,
+        gravityStrength: config.gravityStrength,
+        gravityInfluenceRadius: 65,
+        horizonRadius: baseHor,
+        scale: currentBhScale,
+        visible: isCentralBlackHoleVisible(config),
+        interactionEnabled: isCentralBlackHoleVisible(config),
+        lodLevel: 0,
+      },
+    ];
+    if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+      nodes.push({
+        id: 'blackhole2',
+        label: 'Hố Đen 2 Quasar',
+        style: 'bh2',
+        isPrimary: false,
+        isCompanionBh2: true,
+        pos: bh2Pos,
+        vel: bh2Vel,
+        mass: config.bh2.massRatio,
+        gravityStrength: config.bh2.gravityStrength,
+        gravityInfluenceRadius: config.bh2.gravityInfluenceRadius ?? 48,
+        horizonRadius: bh2Radius,
+        scale: currentBh2Scale * (config.bh2.horizonScale ?? 1.0),
+        visible: true,
+        interactionEnabled: config.bh2.interactionEnabled,
+        lodLevel: 0,
+      });
+    }
+    for (let i = 0; i < customBlackHoles.length; i++) {
+      const cbh = customBlackHoles[i];
+      nodes.push({
+        id: cbh.id,
+        label: cbh.settings.label,
+        style: cbh.settings.style,
+        isPrimary: false,
+        pos: cbh.pos,
+        vel: cbh.vel,
+        mass: cbh.settings.massRatio,
+        gravityStrength: cbh.settings.gravityStrength,
+        gravityInfluenceRadius: cbh.settings.gravityInfluenceRadius ?? 48,
+        horizonRadius: cbh.baseHorizonRadius,
+        scale: cbh.settings.size * (cbh.settings.horizonScale ?? 1.0),
+        visible: true,
+        interactionEnabled: cbh.settings.interactionEnabled ?? true,
+        lodLevel: cbh.lodLevel,
+      });
+    }
+    for (let i = 0; i < cinematicBlackHoles.length; i++) {
+      const cb3 = cinematicBlackHoles[i];
+      if (cb3.isPrimary || !cb3.config.visible) continue;
+      nodes.push({
+        id: cb3.id,
+        label: cb3.label,
+        style: 'bh3',
+        isPrimary: false,
+        pos: cb3.pos,
+        vel: cb3.vel,
+        mass: cb3.config.massRatio,
+        gravityStrength: cb3.config.gravityStrength,
+        gravityInfluenceRadius: cb3.config.gravityInfluenceRadius ?? 52,
+        horizonRadius: cb3.baseHorizonRadius,
+        scale: cb3.config.size * (cb3.config.horizonScale ?? 1.0),
+        visible: cb3.config.visible,
+        interactionEnabled: cb3.config.interactionEnabled,
+        lodLevel: cb3.lodLevel,
+      });
+    }
+    return nodes;
+  }
+
+  function updatePendingPlacementAt(worldPos: THREE.Vector3, lockedFlag?: boolean) {
+    const style = resolveStyleFromSpawnMode(config.clickSpawnMode);
+    const safety = evaluatePlacementSafety(worldPos, horizonRadius, collectMultiBhNodesForSafety());
+    const locked = lockedFlag ?? pendingPlacement.locked;
+    pendingPlacement = {
+      active: true,
+      mode: config.clickSpawnMode,
+      style,
+      locked,
+      isSafe: safety.isSafe,
+      reason: safety.reason,
+      position: {
+        x: Number(worldPos.x.toFixed(1)),
+        y: Number(worldPos.y.toFixed(1)),
+        z: Number(worldPos.z.toFixed(1)),
+      },
+    };
+    placementReticleGroup.visible = true;
+    placementReticleGroup.position.copy(worldPos);
+    const hex = !safety.isSafe ? 0xf43f5e : locked ? 0xfbbf24 : 0x38bdf8;
+    reticleRingMat.color.setHex(hex);
+    reticleInnerMat.color.setHex(hex);
+    reticleGhostMat.color.setHex(hex);
+    reticleRingMat.opacity = locked ? 0.96 : 0.72;
+    notifyPendingPlacement();
+  }
+
+  function unlockPendingPlacement() {
+    if (!pendingPlacement.active) return;
+    pendingPlacement = {
+      ...pendingPlacement,
+      locked: false,
+    };
+    if (pendingPlacement.position) {
+      const hex = pendingPlacement.isSafe ? 0x38bdf8 : 0xf43f5e;
+      reticleRingMat.color.setHex(hex);
+      reticleInnerMat.color.setHex(hex);
+      reticleGhostMat.color.setHex(hex);
+    }
+    notifyPendingPlacement();
+  }
+
+  function cancelPendingPlacement() {
+    placementReticleGroup.visible = false;
+    pendingPlacement = {
+      active: false,
+      mode: 'off',
+      style: 'bh3',
+      locked: false,
+      isSafe: true,
+      position: null,
+    };
+    notifyPendingPlacement();
+  }
+
+  function confirmPendingPlacement(): string | null {
+    if (!pendingPlacement.active || !pendingPlacement.position) return null;
+    const posVec = new THREE.Vector3(
+      pendingPlacement.position.x,
+      pendingPlacement.position.y,
+      pendingPlacement.position.z,
+    );
+    const safety = evaluatePlacementSafety(posVec, horizonRadius, collectMultiBhNodesForSafety());
+    if (!safety.isSafe) {
+      pendingPlacement = {
+        ...pendingPlacement,
+        isSafe: false,
+        reason: safety.reason,
+      };
+      reticleRingMat.color.setHex(0xf43f5e);
+      reticleInnerMat.color.setHex(0xf43f5e);
+      reticleGhostMat.color.setHex(0xf43f5e);
+      notifyPendingPlacement();
+      return null;
+    }
+
+    let createdId: string | null = null;
+    if (pendingPlacement.mode === 'blackhole') {
+      createdId = spawnCustomBlackHoleAt(posVec, 'bh1')?.id ?? null;
+    } else if (pendingPlacement.mode === 'blackhole2') {
+      createdId = spawnCustomBlackHoleAt(posVec, 'bh2')?.id ?? null;
+    } else if (pendingPlacement.mode === 'blackhole3') {
+      const cloneId = duplicateCinematicBlackHole('blackhole3');
+      if (cloneId) {
+        updateCinematicBlackHole(cloneId, {
+          visible: true,
+          interactionEnabled: true,
+          posX: Number(posVec.x.toFixed(1)),
+          posY: Number(posVec.y.toFixed(1)),
+          posZ: Number(posVec.z.toFixed(1)),
+        });
+        createdId = cloneId;
+      }
+    }
+
+    pendingPlacement = {
+      ...pendingPlacement,
+      locked: false,
+      position: null,
+    };
+    placementReticleGroup.visible = false;
+    multiBhCatalogDirty = true;
+    notifyPendingPlacement();
+    return createdId;
+  }
+
+  // ---------------------------------------------------------------------------
   // 12. Tiered Graphics Pipeline (Bloom, Boost Motion Blur, Volumetric, Feathered Optical Corona)
   // ---------------------------------------------------------------------------
+  const planetExplosionSystem = createPlanetExplosionSystem(scene);
+  planetExplosionSystem.syncConfig(initialConfig.planetExplosion, initialConfig.postFx);
+  const explosionBodiesScratch: ExplosionTargetRef[] = [];
+  const binaryWaveSystem = createBinaryWaveSystem(scene);
+
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
+  let bhBloomComposer: EffectComposer | null = null;
+  let bhCopyPass: ShaderPass | null = null;
+  let bhBloomPass: UnrealBloomPass | null = null;
+  let bhRawRT: THREE.WebGLRenderTarget | null = null;
+  let bhBloomCompositePass: ShaderPass | null = null;
+  let heatDistortion: HeatDistortionController | null = null;
+  let lastHeatZoomScale = -1;
+  let lastHeatMinR = -1;
+  let lastHeatMaxR = -1;
   let motionBlurPass: ShaderPass | null = null;
+  let dofPass: ShaderPass | null = null;
+
+  const _bhClearColor = new THREE.Color();
+  const bhRootSet = new Set<THREE.Object3D>();
+  const bhSavedVis: boolean[] = [];
+
+  const BhCopyShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      tSrc: { value: null },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tSrc;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = texture2D(tSrc, vUv);
+      }
+    `,
+  };
+
+  const BhBloomCompositeShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      tBhBloomTex: { value: null },
+      tBhRawTex: { value: null },
+      uDeltaWeight: { value: 0.5 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tBhBloomTex;
+      uniform sampler2D tBhRawTex;
+      uniform float uDeltaWeight;
+      varying vec2 vUv;
+      void main() {
+        vec4 baseCol = texture2D(tDiffuse, vUv);
+        vec3 bhBloomed = texture2D(tBhBloomTex, vUv).rgb;
+        vec3 bhRaw = texture2D(tBhRawTex, vUv).rgb;
+        vec3 pureBhBloom = max(vec3(0.0), bhBloomed - bhRaw);
+        gl_FragColor = vec4(max(vec3(0.0), baseCol.rgb + pureBhBloom * uDeltaWeight), baseCol.a);
+      }
+    `,
+  };
 
   // Ultra-Smooth Optical Corona & Anamorphic Scatter Sprites (Ultra tier) on BH1 Core
   const lensFlareGroup = new THREE.Group();
@@ -16539,52 +17346,163 @@ export function initBlackHoleScene(
   bh1RootGroup.add(lensFlareGroup);
 
   if (!isSoftwareGl) {
-    composer = new EffectComposer(renderer);
+    const initComposerPr = renderer.getPixelRatio();
+    const composerRT = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(width * initComposerPr)),
+      Math.max(1, Math.floor(height * initComposerPr)),
+      {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+      },
+    );
+    composer = new EffectComposer(renderer, composerRT);
     composer.addPass(new RenderPass(scene, camera));
 
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      0.24,
+      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      0.12,
       0.2,
       0.9,
     );
     composer.addPass(bloomPass);
 
+    const initPr = renderer.getPixelRatio();
+    const rtW = Math.max(1, Math.floor(width * initPr));
+    const rtH = Math.max(1, Math.floor(height * initPr));
+    bhRawRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    const bhBloomRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    bhBloomComposer = new EffectComposer(renderer, bhBloomRT);
+    bhBloomComposer.renderToScreen = false;
+    bhCopyPass = new ShaderPass(BhCopyShader);
+    bhCopyPass.uniforms.tSrc.value = bhRawRT.texture;
+    bhBloomComposer.addPass(bhCopyPass);
+    bhBloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.24,
+      0.2,
+      0.9,
+    );
+    bhBloomComposer.addPass(bhBloomPass);
+
+    bhBloomCompositePass = new ShaderPass(BhBloomCompositeShader);
+    bhBloomCompositePass.uniforms.tBhBloomTex.value = bhBloomComposer.readBuffer.texture;
+    bhBloomCompositePass.uniforms.tBhRawTex.value = bhRawRT.texture;
+    bhBloomCompositePass.uniforms.uDeltaWeight.value = 0.5;
+    bhBloomCompositePass.enabled = true;
+    composer.addPass(bhBloomCompositePass);
+
+    heatDistortion = createHeatDistortionEffect(
+      composer,
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+      {
+        enabled: true,
+        skipOnSoftwareGl: true,
+      },
+    );
+
     motionBlurPass = new ShaderPass(BoostMotionBlurShader);
     motionBlurPass.enabled = false;
     composer.addPass(motionBlurPass);
+
+    dofPass = new ShaderPass(CinematicDofShader);
+    dofPass.enabled = false;
+    composer.addPass(dofPass);
 
     renderer.compile(scene, camera);
   }
 
   function applyGraphicsQuality(tier: GraphicsQualityTier) {
     const ultra = tier === 'ultra' && !isSoftwareGl;
+    const highOrAbove = (tier === 'high' || tier === 'ultra') && !isSoftwareGl;
     const medOrHigher = tier !== 'low';
+    const postFxCfg = config?.postFx ?? initialConfig.postFx;
 
-    renderer.shadowMap.enabled = ultra;
-    rimDirLight.castShadow = ultra;
+    renderer.shadowMap.enabled = highOrAbove;
+    rimDirLight.castShadow = highOrAbove;
     if (!isSoftwareGl) {
-      const cap = tier === 'ultra' ? 2.0 : tier === 'medium_high' ? 1.5 : 1.0;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, cap));
+      const cap = tier === 'low' ? 1.0 : 2.0;
+      const pr = Math.min(window.devicePixelRatio, cap);
+      renderer.setPixelRatio(pr);
+      planetExplosionSystem.setPixelRatio(pr);
+      binaryWaveSystem.setPixelRatio(pr);
+      cosmicBackgroundSystem.setPixelRatio(pr);
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       renderer.setSize(w, h);
-      composer?.setSize(w, h);
+      if (composer) {
+        composer.setPixelRatio(pr);
+        composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+      }
+      if (bhBloomComposer) {
+        bhBloomComposer.setPixelRatio(pr);
+        bhBloomComposer.setSize(w, h);
+      }
+      if (bhRawRT) {
+        bhRawRT.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+      }
+      if (dofPass) {
+        (dofPass.uniforms.uTexelSize.value as THREE.Vector2).set(1 / Math.max(1, w), 1 / Math.max(1, h));
+      }
+      heatDistortion?.resize(w, h);
     }
+
+    const baseBloomStrength = ultra ? 0.34 : tier === 'high' ? 0.28 : 0.24;
+    const baseBloomThreshold = ultra ? 0.86 : 0.9;
+    const baseBloomRadius = ultra ? 0.32 : tier === 'high' ? 0.25 : 0.2;
+    const bloomMult = THREE.MathUtils.clamp(postFxCfg?.bloomIntensity ?? 0.5, 0.0, 2.5);
+    const bhBloomMult = THREE.MathUtils.clamp(postFxCfg?.blackHoleBloomIntensity ?? 1.0, 0.0, 2.5);
+    const bhDelta = bhBloomMult - bloomMult;
 
     if (bloomPass) {
-      bloomPass.enabled = medOrHigher;
-      bloomPass.threshold = 0.9;
-      bloomPass.strength = ultra ? 0.32 : 0.24;
-      bloomPass.radius = ultra ? 0.30 : 0.2;
+      bloomPass.enabled = medOrHigher && bloomMult > 0.005;
+      bloomPass.threshold = baseBloomThreshold;
+      bloomPass.strength = baseBloomStrength * bloomMult;
+      bloomPass.radius = baseBloomRadius;
     }
+    if (bhBloomPass) {
+      bhBloomPass.threshold = baseBloomThreshold;
+      bhBloomPass.strength = baseBloomStrength;
+      bhBloomPass.radius = baseBloomRadius;
+    }
+    if (bhBloomCompositePass) {
+      bhBloomCompositePass.uniforms.uDeltaWeight.value = bhDelta;
+      bhBloomCompositePass.enabled = medOrHigher && Math.abs(bhDelta) > 0.005;
+    }
+    heatDistortion?.setEnabled(medOrHigher && (postFxCfg?.heatDistortionEnabled ?? true));
     if (motionBlurPass) {
-      motionBlurPass.enabled = ultra;
+      motionBlurPass.enabled = (highOrAbove || (postFxCfg?.motionBlurEnabled ?? false)) && (postFxCfg?.motionBlurEnabled ?? true);
+    }
+    if (dofPass) {
+      dofPass.enabled = medOrHigher && (postFxCfg?.dofEnabled ?? false);
+      dofPass.uniforms.uAperture.value = THREE.MathUtils.clamp(postFxCfg?.dofAperture ?? 0.45, 0.05, 1.5);
     }
 
-    lensFlareGroup.visible = ultra && (config?.centralBlackHoleType ?? initialConfig.centralBlackHoleType ?? 'bh3') === 'bh1';
-    hemiLight.intensity = ultra ? 0.85 : medOrHigher ? 0.65 : 0.55;
-    scene.environmentIntensity = ultra ? 0.68 : medOrHigher ? 0.56 : 0.44;
+    lensFlareGroup.visible = highOrAbove && (config?.centralBlackHoleType ?? initialConfig.centralBlackHoleType ?? 'bh3') === 'bh1';
+    hemiLight.intensity = ultra ? 0.85 : tier === 'high' ? 0.74 : medOrHigher ? 0.65 : 0.55;
+    scene.environmentIntensity = ultra ? 0.68 : tier === 'high' ? 0.62 : medOrHigher ? 0.56 : 0.44;
+    cosmicBackgroundSystem.syncState({
+      quality: tier,
+      showMilkyWay: config?.showMilkyWay ?? initialConfig.showMilkyWay,
+      backgroundEnabled: postFxCfg?.cosmicBackgroundEnabled ?? true,
+      glowingStarsEnabled: postFxCfg?.glowingStarsEnabled ?? true,
+      starBrightness: postFxCfg?.starBrightness ?? 3.5,
+      volumetricEnabled: postFxCfg?.volumetricLightingEnabled ?? true,
+      particleDensity: postFxCfg?.particleDensity ?? 1.0,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -16598,6 +17516,7 @@ export function initBlackHoleScene(
   };
   applyGraphicsQuality(initialConfig.graphicsQuality ?? 'medium_high');
   let simElapsed = 0;
+  let pilotFxElapsed = 0;
   let diskSimElapsed = 0;
   let bh2SimElapsed = 0;
   let bh2DiskSimElapsed = 0;
@@ -16763,7 +17682,10 @@ export function initBlackHoleScene(
   applyBlackHoleColorTheme();
   ensurePrimaryCinematicBlackHole();
   let cameraTransitionActive = false;
+  let cameraTransitionTimer = 0;
+  const _preShakeCamPos = new THREE.Vector3();
   let followBodyId: string | null = null;
+  let lastFollowedObj: THREE.Object3D | null = null;
   let hasPrevFollowPos = false;
   let prevAsteroidsVisible = initialConfig.visibleBodies.asteroids;
   let inAsteroidTickLoop = false;
@@ -16777,127 +17699,487 @@ export function initBlackHoleScene(
   let lastRegionDustAlive = false;
   const hostileMissileIndices: number[] = [];
 
-  // Standalone 3D Space Fighter System & World Bridge (Zero GC Scratch Arrays)
-  const fighterBodiesScratch: FighterBodyCollider[] = [];
-  const fighterBhsScratch: FighterBlackHoleHazard[] = [];
-  const fighterFleetsScratch: FighterFleetRef[] = [];
-
-  const fighterSystem = createSpaceFighterSystem(scene, renderer, isSoftwareGl, {
-    getBodies: () => {
-      fighterBodiesScratch.length = 0;
-      for (let i = 0; i < dynamicBodies.length; i++) {
-        const b = dynamicBodies[i];
-        fighterBodiesScratch.push({
-          id: b.id,
-          label: b.label,
-          pos: b.pos,
-          vel: b.vel,
-          radius: b.radius,
-          isHostStar: b.isHostStar,
-          isSingularity: b.singularityForm !== 'none',
-          alive: b.group.visible && !b.permanentlyAbsorbed && b.absorbedTimer <= 0,
-        });
-      }
-      return fighterBodiesScratch;
-    },
-    getBlackHoles: () => {
-      fighterBhsScratch.length = 0;
-      const cType = config.centralBlackHoleType ?? 'bh3';
-      fighterBhsScratch.push({
-        id: cType === 'bh3' ? 'blackhole3' : cType === 'bh2' ? 'blackhole2' : 'horizon',
-        pos: bh1Pos,
-        horizonRadius: HORIZON_CAPTURE_BASE * currentBhScale,
-      });
-      if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
-        fighterBhsScratch.push({
-          id: 'blackhole2',
-          pos: bh2Pos,
-          horizonRadius: HORIZON_CAPTURE_BASE * currentBh2Scale,
-        });
-      }
-      for (let c = 0; c < customBlackHoles.length; c++) {
-        const cbh = customBlackHoles[c];
-        fighterBhsScratch.push({
-          id: cbh.id,
-          pos: cbh.pos,
-          horizonRadius: cbh.baseHorizonRadius * cbh.settings.size,
-        });
-      }
-      for (let c = 0; c < cinematicBlackHoles.length; c++) {
-        const cBh3 = cinematicBlackHoles[c];
-        if (cBh3.isPrimary && cType === 'bh3') continue;
-        if (cBh3.isPrimary && cType !== 'bh3') continue;
-        if (!cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
-        fighterBhsScratch.push({
-          id: cBh3.id,
-          pos: cBh3.pos,
-          horizonRadius: cBh3.baseHorizonRadius * cBh3.config.size,
-        });
-      }
-      return fighterBhsScratch;
-    },
-    getFleets: () => {
-      fighterFleetsScratch.length = 0;
-      for (let fi = 0; fi < activeFleets.length; fi++) {
-        const fl = activeFleets[fi];
-        if (fl.ships.length === 0) continue;
-        const lead = fl.ships.find((s) => s.isMothership) ?? fl.ships[0];
-        fighterFleetsScratch.push({
-          id: fl.id,
-          factionName: fl.factionName,
-          homeBodyId: fl.homeBodyId,
-          colorHex: fl.colorHex,
-          accentHex: fl.accentHex,
-          civLevel: fl.civLevel,
-          center: fl.center,
-          leadPos: lead ? lead.pos : null,
-          shipCount: fl.ships.length,
-        });
-      }
-      return fighterFleetsScratch;
-    },
-    damageFleetByFighter: (fleetId: string, damage: number) => {
-      const fl = activeFleets.find((f) => f.id === fleetId && f.ships.length > 0);
-      if (!fl) return false;
-      const targetIdx = fl.ships.length > 1 ? fl.ships.length - 1 : 0;
-      const sh = fl.ships[targetIdx];
-      sh.hp -= damage;
-      if (sh.hp <= 0) {
-        destroyShipWithBurst(fl, targetIdx, fl.colorHex);
-        emitStats(false);
-        return true;
-      }
-      return false;
-    },
-    damageBodyByFighter: (bodyId: string, hits: number) => {
-      const b = dynamicBodyMap.get(bodyId);
-      if (b) damageBodyFromPlayer(b, hits);
-    },
-    emitSpark,
-    emitCollisionBurst,
-    triggerExplosion: (expPos, scale, colorHex) => {
-      triggerExplosion(expPos, scale, {
-        coreHex: 0xffffff,
-        midHex: colorHex,
-        edgeHex: 0x3b0764,
-        shockHex: 0x38bdf8,
-        debrisCount: Math.max(6, Math.round(scale * 14)),
-        sparkCount: Math.max(24, Math.round(scale * 65)),
-        flashPower: 75 * scale,
-        duration: 0.72,
-      });
-    },
-    triggerShockwave,
-    canSpawnNewAIFighters: () => config.spawnFleetsEnabled,
-    onTelemetry: (telemetry) => {
-      callbacks.onFighterTelemetry?.(telemetry);
-    },
-  });
-  fighterSystem.updateGraphicsQuality(initialConfig.graphicsQuality ?? 'medium_high');
+  applyPlayerShipDesign('cruiser', initialConfig.playerShipDesigns?.cruiser);
+  applyPlayerShipDesign('fortress', initialConfig.playerShipDesigns?.fortress);
 
   // Playable Super-Dreadnought Assault Battleship State
   const playerPos = new THREE.Vector3(-8, 4.8, 22);
   const playerVel = new THREE.Vector3();
+
+  // Standalone 3D Personal Space Station System & World Bridge (Zero GC Scratch Arrays)
+  const stationShipsScratch: StationFleetShipRef[] = [];
+  const stationMissilesScratch: StationMissileRef[] = [];
+  const stationAsteroidsScratch: StationAsteroidRef[] = [];
+  const stationPlanetsScratch: StationPlanetRef[] = [];
+  let stationSystem: SpaceStationSystemHandle;
+  stationSystem = createSpaceStationSystem(
+    scene,
+    isSoftwareGl,
+    initialConfig.stationConfig ?? createDefaultStationConfig(),
+    {
+      getFleetShips: (stPos, maxRange) => {
+        stationShipsScratch.length = 0;
+        const rSq = maxRange * maxRange;
+        for (let fi = 0; fi < activeFleets.length; fi++) {
+          const fl = activeFleets[fi];
+          if (fl.ships.length === 0) continue;
+          const isNeutral =
+            fl.civLevel <= 1 && !fl.targetBodyId && fl.combatKills === 0 && fl.ships.length <= 5;
+          for (let si = 0; si < fl.ships.length; si++) {
+            const sh = fl.ships[si];
+            if (sh.pos.distanceToSquared(stPos) > rSq) continue;
+            stationShipsScratch.push({
+              fleetId: fl.id,
+              factionName: fl.factionName,
+              shipIndex: si,
+              pos: sh.pos,
+              vel: sh.vel,
+              radius: sh.radius,
+              hp: sh.hp,
+              maxHp: sh.maxHp,
+              power: sh.power,
+              isMothership: sh.isMothership,
+              isHostile: !isNeutral,
+              isNeutral,
+            });
+          }
+        }
+        // Include the player's ship so the station tracks, links, or returns fire based on diplomacy
+        if (config.pilotMode && playerHp > 0 && playerPos.distanceToSquared(stPos) <= rSq) {
+          const rel = config.stationConfig?.playerRelation ?? 'ally';
+          const isFort = config.pilotShipClass === 'fortress';
+          const maxHpNow = getPlayerMaxHp();
+          stationShipsScratch.push({
+            fleetId: '__player__',
+            factionName: 'Tàu của bạn',
+            shipIndex: 0,
+            pos: playerPos,
+            vel: playerVel,
+            radius: isFort ? 4.4 : 1.8,
+            hp: playerHp,
+            maxHp: maxHpNow,
+            power: isFort ? 120 : 65,
+            isMothership: isFort,
+            isHostile: rel === 'enemy',
+            isNeutral: rel === 'neutral',
+          });
+        }
+        return stationShipsScratch;
+      },
+      getHostileMissiles: (stPos, maxRange) => {
+        stationMissilesScratch.length = 0;
+        const rSq = maxRange * maxRange;
+        for (let i = 0; i < homingMissilePool.length; i++) {
+          const m = homingMissilePool[i];
+          if (!m.active || m.ownerType === 'player' || m.ownerType === 'station') continue;
+          if (m.pos.distanceToSquared(stPos) > rSq) continue;
+          stationMissilesScratch.push({
+            poolIndex: i,
+            pos: m.pos,
+            vel: m.vel,
+            damage: m.damagePower || 42,
+            ownerFleetId: m.ownerFleetId,
+          });
+        }
+        return stationMissilesScratch;
+      },
+      getAsteroids: (stPos, maxRange) => {
+        stationAsteroidsScratch.length = 0;
+        if (!config.visibleBodies.asteroids) return stationAsteroidsScratch;
+        const rSq = maxRange * maxRange;
+        for (let i = 0; i < asteroidTotal; i++) {
+          const a = asteroidStates[i];
+          if (a.absorbed) continue;
+          if (a.pos.distanceToSquared(stPos) > rSq) continue;
+          stationAsteroidsScratch.push({
+            index: i,
+            pos: a.pos,
+            radius: a.radius,
+            scale: a.scale,
+          });
+        }
+        return stationAsteroidsScratch;
+      },
+      getPlanets: (stPos, maxRange) => {
+        stationPlanetsScratch.length = 0;
+        for (let i = 0; i < dynamicBodies.length; i++) {
+          const b = dynamicBodies[i];
+          if (
+            !b.group.visible ||
+            b.permanentlyAbsorbed ||
+            b.absorbedTimer > 0 ||
+            b.singularityForm !== 'none' ||
+            b.isHostStar
+          ) {
+            continue;
+          }
+          const lim = maxRange + b.radius;
+          if (b.pos.distanceToSquared(stPos) > lim * lim) continue;
+          stationPlanetsScratch.push({
+            id: b.id,
+            label: b.label,
+            pos: b.pos,
+            radius: b.radius,
+          });
+        }
+        return stationPlanetsScratch;
+      },
+      getPlayerAndAllies: (stPos, maxRange) => {
+        const rSq = maxRange * maxRange;
+        let playerCount = 0;
+        if (config.pilotMode && playerPos.distanceToSquared(stPos) <= rSq) playerCount++;
+        let allyCount = 0;
+        for (let i = 0; i < playerEscorts.length; i++) {
+          if (playerEscorts[i].mesh.visible && playerEscorts[i].pos.distanceToSquared(stPos) <= rSq) {
+            allyCount++;
+          }
+        }
+        return { playerCount, allyCount };
+      },
+      damageFleetShip: (fleetId, shipIndex, damage, hitPos) => {
+        if (fleetId === '__player__') {
+          const rel = config.stationConfig?.playerRelation ?? 'ally';
+          if (rel !== 'enemy' || !config.pilotMode || playerHp <= 0) return false;
+          applyDamageToPlayer(Math.max(4, damage * 0.28), hitPos, 0xf43f5e);
+          emitStats(false);
+          return playerHp <= 0;
+        }
+        const fl = activeFleets.find((f) => f.id === fleetId);
+        if (!fl || fl.ships.length === 0) return false;
+        let resolvedIdx = shipIndex;
+        if (
+          resolvedIdx < 0 ||
+          resolvedIdx >= fl.ships.length ||
+          fl.ships[resolvedIdx].pos.distanceToSquared(hitPos) > 64.0
+        ) {
+          // Index may have shifted mid-frame after another weapon spliced a destroyed ship in the same fleet
+          let bestIdx = -1;
+          let bestDSq = 256.0;
+          for (let k = 0; k < fl.ships.length; k++) {
+            const cand = fl.ships[k];
+            if (cand.hp <= 0) continue;
+            const dSq = cand.pos.distanceToSquared(hitPos);
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              bestIdx = k;
+            }
+          }
+          if (bestIdx < 0) return false;
+          resolvedIdx = bestIdx;
+        }
+        const sh = fl.ships[resolvedIdx];
+        if (sh.hp <= 0) return false;
+        sh.hp -= damage;
+        if (sh.hp <= 0) {
+          destroyShipWithBurst(fl, resolvedIdx, fl.colorHex);
+          emitStats(false);
+          return true;
+        }
+        return false;
+      },
+      interceptMissile: (poolIndex) => {
+        const m = homingMissilePool[poolIndex];
+        if (!m || !m.active) return;
+        emitCollisionBurst(m.pos, 0.72, 0.56, 1.0, 12, 3.2, 0.34);
+        m.active = false;
+        m.mesh.visible = false;
+      },
+      destroyAsteroid: (index) => {
+        const a = asteroidStates[index];
+        if (!a || a.absorbed) return;
+        shatterAsteroid(a, a.pos, 5.2, true);
+      },
+      spawnLaserBolt,
+      emitCollisionBurst,
+      triggerExplosion: (expPos, scale, colorHex) => {
+        const safeScale = Math.min(scale, 2.4);
+        const r = (colorHex >> 16) & 255;
+        const g = (colorHex >> 8) & 255;
+        const b = colorHex & 255;
+        const isWarm = r > b + 40;
+        const edgeHex = isWarm ? 0x4a0c04 : 0x240b4a;
+        const shockHex = isWarm ? 0xffb347 : g > r + 25 ? 0x38bdf8 : 0xc084fc;
+        const coreHex = isWarm ? 0xfff3cf : 0xf5feff;
+        triggerExplosion(expPos, safeScale, {
+          coreHex,
+          midHex: colorHex,
+          edgeHex,
+          shockHex,
+          debrisCount: Math.max(4, Math.round(safeScale * 10)),
+          sparkCount: Math.max(18, Math.round(safeScale * 48)),
+          flashPower: 48 * safeScale,
+          duration: 0.76,
+        });
+      },
+      triggerShockwave: (pt, colorHex, maxScale, duration) => {
+        triggerShockwave(pt, colorHex, Math.min(maxScale, 14), duration ?? 0.65);
+      },
+      triggerPlanetExplosion: (center, radius, colorHex) => {
+        planetExplosionSystem.emitPlanetDestructionExplosion(
+          center,
+          _magZeroVel,
+          THREE.MathUtils.clamp(radius * 0.16, 2.8, 6.2),
+          colorHex,
+          1.42,
+        );
+        registerMagHeatBlast(center, THREE.MathUtils.clamp(radius * 0.95, 18, 44));
+      },
+      detonateMagneticBlast: (center, radius, damage) =>
+        detonateMagneticBlastArea(center, radius, damage, false),
+      applyVortexPullAndDamage: (center, pullRadius, killRadius, planetDps, dt) => {
+        if (dt <= 0) return 0;
+        let kills = 0;
+        let statsChanged = false;
+        // 1. Pull enemy fleet ships inward with slight swirl and destroy immediately on core contact
+        for (let f = activeFleets.length - 1; f >= 0; f--) {
+          const fl = activeFleets[f];
+          for (let s = fl.ships.length - 1; s >= 0; s--) {
+            const sh = fl.ships[s];
+            const dx = center.x - sh.pos.x;
+            const dy = center.y - sh.pos.y;
+            const dz = center.z - sh.pos.z;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            const maxR = pullRadius + sh.radius;
+            if (distSq > maxR * maxR) continue;
+            const dist = Math.sqrt(Math.max(0.0001, distSq));
+            if (dist <= killRadius + sh.radius) {
+              sh.shieldBlocks = 0;
+              sh.hp = 0;
+              destroyShipWithBurst(fl, s, fl.colorHex);
+              kills++;
+              statsChanged = true;
+            } else {
+              const pullFactor = 1.0 - Math.min(1.0, dist / maxR);
+              const pullSpeed = (22.0 + pullFactor * 64.0) * dt;
+              const invD = 1.0 / dist;
+              const nx = dx * invD;
+              const ny = dy * invD;
+              const nz = dz * invD;
+              // Tangential swirl around Y axis
+              const swirl = (8.0 + pullFactor * 24.0) * dt;
+              sh.pos.x += nx * pullSpeed - nz * swirl;
+              sh.pos.y += ny * pullSpeed;
+              sh.pos.z += nz * pullSpeed + nx * swirl;
+              sh.mesh.position.copy(sh.pos);
+              if (Math.random() < dt * 2.2) {
+                emitCollisionBurst(sh.pos, 0.62, 0.35, 1.0, 2, 1.6, 0.18);
+              }
+            }
+          }
+        }
+        // 2. Pull small low-mass planets toward the vortex; massive planets & stars resist pulling
+        // while still taking heavy gradual gravitational tear DPS.
+        for (let i = dynamicBodies.length - 1; i >= 0; i--) {
+          const b = dynamicBodies[i];
+          if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') {
+            continue;
+          }
+          const dx = center.x - b.pos.x;
+          const dy = center.y - b.pos.y;
+          const dz = center.z - b.pos.z;
+          const dist = Math.sqrt(Math.max(0.0001, dx * dx + dy * dy + dz * dz));
+          if (dist > pullRadius + b.radius) continue;
+
+          const isPullResistant = b.isHostStar || b.mass >= 16.0 || b.radius >= 2.2;
+          if (!isPullResistant) {
+            const pullFactor = 1.0 - Math.min(1.0, dist / Math.max(1, pullRadius + b.radius));
+            const pullStep = (5.0 + pullFactor * 16.0) * dt;
+            const invD = 1.0 / dist;
+            b.pos.x += dx * invD * pullStep;
+            b.pos.y += dy * invD * pullStep;
+            b.pos.z += dz * invD * pullStep;
+            b.group.position.copy(b.pos);
+            if (dist <= killRadius * 0.72 + b.radius * 0.45) {
+              destroyBodyFromFleetCombat(b, null);
+              statsChanged = true;
+              continue;
+            }
+          }
+
+          const prox = 1.0 - Math.min(0.65, dist / Math.max(1, pullRadius + b.radius));
+          const hitUnits = (planetDps * (0.65 + prox * 0.65) * dt) / 420;
+          b.collisionHits += hitUnits;
+          refreshBodyCatalogInfo(b);
+          if (Math.random() < dt * 5.0) {
+            emitCollisionBurst(b.pos, 0.72, 0.32, 1.0, 4, 2.2, 0.28);
+          }
+          if (b.collisionHits >= b.maxHits) {
+            destroyBodyFromFleetCombat(b, null);
+            statsChanged = true;
+          } else {
+            markCatalogDirty();
+          }
+        }
+        if (statsChanged) emitStats(false);
+        return kills;
+      },
+      damageFleetById: (fleetId, damage, hitPos) => {
+        const fl = activeFleets.find((f) => f.id === fleetId);
+        if (!fl || fl.ships.length === 0) return { killed: false, stillAlive: false };
+        let bestIdx = 0;
+        let bestDSq = Infinity;
+        for (let i = 0; i < fl.ships.length; i++) {
+          const dSq = fl.ships[i].pos.distanceToSquared(hitPos);
+          if (dSq < bestDSq) {
+            bestDSq = dSq;
+            bestIdx = i;
+          }
+        }
+        const sh = fl.ships[bestIdx];
+        sh.hp -= damage;
+        emitCollisionBurst(sh.pos, 0.35, 0.85, 1.0, 5, 2.1, 0.24);
+        if (sh.hp <= 0) {
+          const killedPos = sh.pos.clone();
+          destroyShipWithBurst(fl, bestIdx, fl.colorHex);
+          emitStats(false);
+          return { killed: true, shipPos: killedPos, stillAlive: fl.ships.length > 0 };
+        }
+        return { killed: false, shipPos: sh.pos, stillAlive: true };
+      },
+      getFleetTargetInfo: (fleetId) => {
+        const fl = activeFleets.find((f) => f.id === fleetId);
+        if (!fl || fl.ships.length === 0) return null;
+        return { pos: fl.ships[0].pos, label: fl.factionName, shipCount: fl.ships.length };
+      },
+      getPlanetTargetInfo: (planetId) => {
+        const b = dynamicBodyMap.get(planetId);
+        if (!b || !b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') {
+          return null;
+        }
+        return { pos: b.pos, label: b.label, radius: b.radius };
+      },
+      damagePlanet: (planetId, damage, hitPos) => {
+        const b = dynamicBodyMap.get(planetId);
+        if (!b || !b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') {
+          return false;
+        }
+        emitCollisionBurst(hitPos, 0.45, 0.85, 1.0, 6, 2.4, 0.28);
+        const hitUnits = Math.max(0.28, damage / 420);
+        b.collisionHits += hitUnits;
+        refreshBodyCatalogInfo(b);
+        if (b.collisionHits >= b.maxHits) {
+          destroyBodyFromFleetCombat(b, null);
+          emitStats(false);
+          return true;
+        }
+        markCatalogDirty();
+        return false;
+      },
+      onAttackedByStationFleet: (fleetId) => {
+        const fl = activeFleets.find((f) => f.id === fleetId);
+        if (fl) fl.stationFleetAggroTimer = 34.0;
+      },
+      launchStationHomingMissile: (origin, targetFleetId, targetShipIndex, damage) => {
+        const fl = activeFleets.find((f) => f.id === targetFleetId);
+        if (!fl || targetShipIndex < 0 || targetShipIndex >= fl.ships.length) return false;
+        const tgtShip = fl.ships[targetShipIndex];
+        if (!tgtShip || tgtShip.hp <= 0) return false;
+        const item = homingMissilePool.find((hm) => !hm.active);
+        if (!item) return false;
+        item.active = true;
+        item.age = 0;
+        item.maxAge = 6.2;
+        item.pos.copy(origin);
+        _fleetVecA.copy(tgtShip.pos).sub(origin);
+        if (_fleetVecA.lengthSq() < 0.01) _fleetVecA.set(0, 1, 0);
+        _fleetVecA.normalize();
+        item.vel.copy(_fleetVecA).multiplyScalar(18.0);
+        item.vel.y += 10.5;
+        item.targetShip = tgtShip;
+        item.targetBodyId = null;
+        item.hostileFactionId = null;
+        item.ownerType = 'station';
+        item.ownerFleetId = null;
+        item.ownerHomeBodyId = null;
+        item.ownerStarSystemId = null;
+        item.ownerHostStarId = null;
+        item.damagePower = damage;
+        item.flareMat.color.setHex(0x38bdf8);
+        item.mesh.position.copy(origin);
+        item.mesh.scale.setScalar(1.38);
+        item.mesh.visible = true;
+        emitCollisionBurst(origin, 0.35, 0.85, 1.0, 6, 2.4, 0.28);
+        return true;
+      },
+      getLockedTarget: () => getMagLockedTargetWorld('station'),
+      getObservedTargetId: () => followBodyId,
+      getObservedFleetId: () => (followBodyId?.startsWith('fleet:') ? followBodyId.slice(6) : null),
+      getPlayerShipPos: () => (config.pilotMode && playerHp > 0 ? playerPos : null),
+      getIncomingMagThreat: () => {
+        if (!playerMagCannon.isBusy() || !config.pilotMode || !stationSystem.isDeployed()) return null;
+        const rel = config.stationConfig?.playerRelation ?? 'ally';
+        if (rel !== 'enemy' && rel !== 'neutral') return null;
+        const stPos = stationSystem.getPosition();
+        const lockedToStation = playerMagTracksLocked && playerMagLockedTarget?.kind === 'station';
+        const hitCheckR = stationSystem.getHitRadius() + 48;
+        const aimClose = _playerMagThreatAim.distanceToSquared(stPos) <= hitCheckR * hitCheckR;
+        if (!lockedToStation && !aimClose) return null;
+        return { threatOrigin: playerPos };
+      },
+      onLinkedRepairPlayer: (dt) => {
+        if (!config.pilotMode || playerHp <= 0) return;
+        const enabledLayers = THREE.MathUtils.clamp(
+          config.pilotShieldLayers ?? 2,
+          1,
+          PLAYER_SHIELD_MAX_LAYERS,
+        );
+        for (let li = 0; li < enabledLayers; li++) {
+          const st = playerShieldLayersState[li];
+          if (st.hp < st.maxHp) {
+            st.hp = Math.min(st.maxHp, st.hp + st.maxHp * 0.14 * dt);
+          }
+        }
+        if (playerShieldRechargeTimer > 0) {
+          playerShieldRechargeTimer = Math.max(0, playerShieldRechargeTimer - dt * 1.6);
+        }
+        const maxHpNow = getPlayerMaxHp();
+        if (playerHp < maxHpNow) {
+          playerHp = Math.min(maxHpNow, playerHp + maxHpNow * 0.035 * dt);
+        }
+      },
+      onRelationChange: (rel) => {
+        if (config.stationConfig) {
+          config.stationConfig = { ...config.stationConfig, playerRelation: rel };
+        }
+        callbacks.onStationRelationChange?.(rel);
+      },
+      getExtraBlackHoles: () => {
+        extraBhListBuf.length = 0;
+        let idx = 0;
+        const pushEntry = (pos: THREE.Vector3, horizon: number) => {
+          let entry = extraBhPool[idx];
+          if (!entry) {
+            entry = { pos, horizon };
+            extraBhPool.push(entry);
+          } else {
+            entry.pos = pos;
+            entry.horizon = horizon;
+          }
+          extraBhListBuf.push(entry);
+          idx += 1;
+        };
+        if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+          pushEntry(bh2Pos, HORIZON_CAPTURE_BASE * currentBh2Scale);
+        }
+        for (let c = 0; c < customBlackHoles.length; c++) {
+          const cbh = customBlackHoles[c];
+          pushEntry(cbh.pos, cbh.baseHorizonRadius * cbh.settings.size);
+        }
+        for (let c = 0; c < cinematicBlackHoles.length; c++) {
+          const cBh3 = cinematicBlackHoles[c];
+          if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
+          pushEntry(cBh3.pos, cBh3.baseHorizonRadius * cBh3.config.size);
+        }
+        return extraBhListBuf;
+      },
+      onUpgradesChange: (upgrades) => {
+        callbacks.onStationUpgradesChange?.(upgrades);
+      },
+      onTelemetry: (telemetry) => {
+        callbacks.onStationTelemetry?.(telemetry);
+      },
+    },
+  );
   let playerYaw = 0.35;
   let playerPitch = -0.06;
   let playerYawVel = 0;
@@ -16905,6 +18187,13 @@ export function initBlackHoleScene(
   let playerCamYaw = 0.35;
   let playerCamPitch = -0.06;
   let playerCamDistCurrent = 12.6;
+  let pilotCamZoom = 1.0;
+  let pilotInspectYaw = 0.65;
+  let pilotInspectPitch = 0.24;
+  let pilotInspectZoom = 1.0;
+  let pilotInspectAutoSpin = false;
+  let pilotInspectEffectSpeed = 0;
+  let onPilotInspectZoomCb: ((zoom: number) => void) | null = null;
   let playerCamUpCurrent = 3.15;
   let pilotDragging = false;
   let pilotDragMoved = false;
@@ -16918,11 +18207,45 @@ export function initBlackHoleScene(
   let playerSpeed = 0;
   let playerFireCooldown = 0;
   let playerPlasmaBurstTimer = 0;
+  let playerIonPreFireTimer = 0;
   let playerIonBeamTimer = 0;
   let playerIonTickCooldown = 0;
+  let ionAfterglowSpawnCooldown = 0;
   let ionImpactActive = false;
   const ionImpactPos = new THREE.Vector3();
   let ionImpactScale = 1.0;
+  const pilotIonPerfGovernor = new IonCannonPerfGovernor();
+  const pilotIonMuzzleRig = createPilotIonMuzzleRig(playerShipGroup, scene);
+  const pilotCockpits = createPilotCockpits(scene);
+  const pilotIonAfterglowPool = createIonAfterglowPool(scene, 8);
+  // Precompile all Ion beam / muzzle / impact shaders once against the scene's invariant light count
+  {
+    const prevBeamVis = ionBeamGroup.visible;
+    const prevDistVis = ionBeamDistortionMesh.visible;
+    const prevBeamArcVis = ionBeamArcLines.visible;
+    const prevImpVis = ionBeamImpactGroup.visible;
+    const prevImpArcVis = ionImpactArcLines.visible;
+    const prevMuzVis = pilotIonMuzzleRig.group.visible;
+    const prevMuzArcVis = pilotIonMuzzleRig.arcLines.visible;
+    ionBeamGroup.visible = true;
+    ionBeamDistortionMesh.visible = true;
+    ionBeamArcLines.visible = true;
+    ionBeamImpactGroup.visible = true;
+    ionImpactArcLines.visible = true;
+    pilotIonMuzzleRig.group.visible = true;
+    pilotIonMuzzleRig.arcLines.visible = true;
+    renderer.compile(ionBeamGroup, camera, scene);
+    renderer.compile(ionBeamImpactGroup, camera, scene);
+    renderer.compile(pilotIonMuzzleRig.group, camera, scene);
+    ionBeamGroup.visible = prevBeamVis;
+    ionBeamDistortionMesh.visible = prevDistVis;
+    ionBeamArcLines.visible = prevBeamArcVis;
+    ionBeamImpactGroup.visible = prevImpVis;
+    ionImpactArcLines.visible = prevImpArcVis;
+    pilotIonMuzzleRig.group.visible = prevMuzVis;
+    pilotIonMuzzleRig.arcLines.visible = prevMuzArcVis;
+    planetExplosionSystem.prewarm(renderer, camera, scene);
+  }
   let playerThrusterSparkCooldown = 0;
   let playerInvulnTimer = 0;
   let playerDamageFlashTimer = 0;
@@ -16934,8 +18257,1242 @@ export function initBlackHoleScene(
   let playerWarpCooldown = 0;
   let prevPilotShipClass: PilotShipClass = initialConfig.pilotShipClass ?? 'cruiser';
   const playerCamLookCurrent = new THREE.Vector3();
+
+  // Multi-Layer Evolving Honeycomb Hexagonal Deflector Shield Rig (3 layers x 4 orbital panels; hidden until toggled ON)
+  const PLAYER_SHIELD_LAYER_PALETTES: Array<[number, number]> = [
+    [0x38bdf8, 0x818cf8],
+    [0x60a5fa, 0xa855f7],
+    [0x2dd4bf, 0xfacc15],
+  ];
+  const playerShieldMaterials = PLAYER_SHIELD_LAYER_PALETTES.map(([cHex, aHex]) =>
+    createPlayerHexShieldMaterial(cHex, aHex),
+  );
+  const playerShieldPanels: THREE.Mesh[][] = playerShieldMaterials.map((mat) => {
+    const panels: THREE.Mesh[] = [];
+    for (let pi = 0; pi < PLAYER_SHIELD_PANELS_PER_LAYER; pi++) {
+      const pm = new THREE.Mesh(shipGeoCache.playerHexShieldGeo, mat);
+      pm.visible = false;
+      pm.frustumCulled = false;
+      pm.renderOrder = 14;
+      scene.add(pm);
+      panels.push(pm);
+    }
+    return panels;
+  });
+  const _shieldPosTmp = new THREE.Vector3();
+  const _shieldNormTmp = new THREE.Vector3();
+  const _shieldLookMat = new THREE.Matrix4();
+  const _shieldQuatTmp = new THREE.Quaternion();
+  const _shieldTargetVec = new THREE.Vector3();
+
+  // Converging Magnetic Sphere Superweapon (shared player cannon + AoE blast helper + target lock-on)
+  const playerMagCannon = createMagneticSphereCannon(scene, 3.2);
+  let playerMagTracksLocked = false;
+  const _magOrigin = new THREE.Vector3();
+  const _magRight = new THREE.Vector3();
+  const _magTarget = new THREE.Vector3();
+  const _playerMagThreatAim = new THREE.Vector3();
+  const _magZeroVel = new THREE.Vector3(0, 0, 0);
+  const MAG_HEAT_BLAST_DUR = 2.65;
+  const MAG_HEAT_POOL_SIZE = 4;
+  interface MagHeatBlastSlot {
+    pos: THREE.Vector3;
+    age: number;
+    maxRadius: number;
+    active: boolean;
+  }
+  const magHeatBlasts: MagHeatBlastSlot[] = Array.from({ length: MAG_HEAT_POOL_SIZE }, () => ({
+    pos: new THREE.Vector3(),
+    age: 99,
+    maxRadius: 32,
+    active: false,
+  }));
+  function registerMagHeatBlast(center: THREE.Vector3, maxRadius: number) {
+    let chosen = magHeatBlasts[0];
+    for (let i = 0; i < magHeatBlasts.length; i++) {
+      const slot = magHeatBlasts[i];
+      if (!slot.active) {
+        chosen = slot;
+        break;
+      }
+      if (slot.age > chosen.age) chosen = slot;
+    }
+    chosen.pos.copy(center);
+    chosen.age = 0;
+    chosen.maxRadius = maxRadius;
+    chosen.active = true;
+  }
+  const _magLockOutPos = new THREE.Vector3();
+  const _magLockReticleResult = { pos: _magLockOutPos, label: '' };
+
+  type MagLockKind = 'body' | 'fleet_ship' | 'custom_bh' | 'bh3' | 'bh2' | 'bh1' | 'station';
+  interface MagLockEntry {
+    kind: MagLockKind;
+    id: string;
+    fleetId?: string;
+    shipRef?: FleetShip;
+    label: string;
+  }
+  // Independent target locks: Player Ship and Space Station never share or overwrite each other!
+  let playerMagLockedTarget: MagLockEntry | null = null;
+  let stationMagLockedTarget: MagLockEntry | null = null;
+
+  const resolveLockOwner = (owner?: 'player' | 'station'): 'player' | 'station' =>
+    owner ?? (config.stationMode ? 'station' : 'player');
+
+  const getLockEntry = (owner: 'player' | 'station'): MagLockEntry | null =>
+    owner === 'station' ? stationMagLockedTarget : playerMagLockedTarget;
+
+  const setLockEntry = (owner: 'player' | 'station', entry: MagLockEntry | null) => {
+    if (owner === 'station') stationMagLockedTarget = entry;
+    else playerMagLockedTarget = entry;
+  };
+
+  const magLockReticleGeo = new THREE.PlaneGeometry(1, 1);
+  const magLockReticleMat = createHexJumpMarkerMaterial('#f472b6');
+  const magLockReticleMesh = new THREE.Mesh(magLockReticleGeo, magLockReticleMat);
+  magLockReticleMesh.visible = false;
+  magLockReticleMesh.renderOrder = 32;
+  magLockReticleMesh.frustumCulled = false;
+  scene.add(magLockReticleMesh);
+
+  function getMagLockedTargetWorld(
+    owner?: 'player' | 'station',
+  ): { pos: THREE.Vector3; label: string; id: string } | null {
+    const resolvedOwner = resolveLockOwner(owner);
+    const lt = getLockEntry(resolvedOwner);
+    if (!lt) return null;
+    if (lt.kind === 'fleet_ship') {
+      const fl = activeFleets.find((f) => f.id === lt.fleetId);
+      if (!fl || fl.ships.length === 0) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      let sh = lt.shipRef;
+      if (!sh || sh.hp <= 0 || !fl.ships.includes(sh)) {
+        // Re-anchor seamlessly to the nearest surviving ship in the same fleet
+        const refPos = resolvedOwner === 'station' ? stationSystem.getPosition() : playerPos;
+        let nextSh: FleetShip | null = null;
+        let bestD = Infinity;
+        for (let i = 0; i < fl.ships.length; i++) {
+          const cand = fl.ships[i];
+          if (cand.hp <= 0) continue;
+          const d = cand.pos.distanceToSquared(refPos);
+          if (d < bestD) {
+            bestD = d;
+            nextSh = cand;
+          }
+        }
+        if (!nextSh) {
+          setLockEntry(resolvedOwner, null);
+          return null;
+        }
+        sh = nextSh;
+        lt.shipRef = nextSh;
+        lt.label = `${nextSh.isMothership ? 'Soái hạm' : 'Tàu'} ${fl.factionName}`;
+      }
+      _magLockOutPos.copy(sh.pos);
+      return { pos: _magLockOutPos, label: lt.label, id: lt.id };
+    }
+    if (lt.kind === 'body') {
+      const b = dynamicBodyMap.get(lt.id);
+      if (!b || !b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      _magLockOutPos.copy(b.pos);
+      return { pos: _magLockOutPos, label: b.label, id: lt.id };
+    }
+    if (lt.kind === 'custom_bh') {
+      const cbh = customBlackHoles.find((c) => c.id === lt.id);
+      if (!cbh) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      _magLockOutPos.copy(cbh.pos);
+      return { pos: _magLockOutPos, label: cbh.settings.label, id: lt.id };
+    }
+    if (lt.kind === 'bh3') {
+      const cBh3 = cinematicBlackHoles.find((c) => c.id === lt.id);
+      if (!cBh3 || !cBh3.config.visible) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      _magLockOutPos.copy(cBh3.pos);
+      return { pos: _magLockOutPos, label: cBh3.label || 'Hố đen trung tâm', id: lt.id };
+    }
+    if (lt.kind === 'bh2') {
+      if (!isBinaryBh2CompanionEnabled(config) || binaryMerged) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      _magLockOutPos.copy(bh2Pos);
+      return { pos: _magLockOutPos, label: 'Hố đen đồng hành', id: lt.id };
+    }
+    if (lt.kind === 'bh1') {
+      _magLockOutPos.copy(bh1Pos);
+      return { pos: _magLockOutPos, label: 'Hố đen trung tâm', id: lt.id };
+    }
+    if (lt.kind === 'station') {
+      if (!stationSystem.isDeployed()) {
+        setLockEntry(resolvedOwner, null);
+        return null;
+      }
+      _magLockOutPos.copy(stationSystem.getPosition());
+      return { pos: _magLockOutPos, label: 'Trạm không gian', id: lt.id };
+    }
+    return null;
+  }
+
+  function setMagLockTargetId(id: string | null, owner?: 'player' | 'station') {
+    const resolvedOwner = resolveLockOwner(owner);
+    if (!id) {
+      setLockEntry(resolvedOwner, null);
+      emitPlayerJumpTelemetryNow();
+      return;
+    }
+    if (id === 'horizon' || id === 'disk' || id === 'bh1') {
+      setLockEntry(resolvedOwner, { kind: 'bh1', id, label: 'Hố đen trung tâm' });
+    } else if (id === 'blackhole2' || id === 'bh2') {
+      setLockEntry(resolvedOwner, { kind: 'bh2', id, label: 'Hố đen đồng hành' });
+    } else if (id === 'blackhole3' || id.startsWith('bh3_copy_')) {
+      const cBh3 = cinematicBlackHoles.find((c) => c.id === id);
+      if (cBh3) setLockEntry(resolvedOwner, { kind: 'bh3', id, label: cBh3.label || 'Hố đen' });
+    } else if (id.startsWith('custom_bh_')) {
+      const cbh = customBlackHoles.find((c) => c.id === id);
+      if (cbh) setLockEntry(resolvedOwner, { kind: 'custom_bh', id, label: cbh.settings.label });
+    } else if (id === 'station' && resolvedOwner === 'player') {
+      if (stationSystem.isDeployed()) setLockEntry(resolvedOwner, { kind: 'station', id: 'station', label: 'Trạm không gian' });
+    } else if (id.startsWith('fleet:')) {
+      const flId = id.slice(6);
+      const fl = activeFleets.find((f) => f.id === flId);
+      if (fl && fl.ships.length > 0) {
+        const ship = fl.ships[0];
+        setLockEntry(resolvedOwner, {
+          kind: 'fleet_ship',
+          id,
+          fleetId: fl.id,
+          shipRef: ship,
+          label: `Tàu ${fl.factionName}`,
+        });
+      }
+    } else {
+      const b = dynamicBodyMap.get(id);
+      if (b && b.group.visible && !b.permanentlyAbsorbed && b.absorbedTimer <= 0) {
+        setLockEntry(resolvedOwner, { kind: 'body', id: b.id, label: b.label });
+      }
+    }
+    emitPlayerJumpTelemetryNow();
+  }
+
+  function clearMagTargetLock(owner?: 'player' | 'station') {
+    const resolvedOwner = resolveLockOwner(owner);
+    setLockEntry(resolvedOwner, null);
+    if (resolvedOwner === (config.stationMode ? 'station' : 'player')) {
+      magLockReticleMesh.visible = false;
+    }
+    emitPlayerJumpTelemetryNow();
+  }
+
+  function lockNearestMagTarget(owner?: 'player' | 'station') {
+    const resolvedOwner = resolveLockOwner(owner);
+    const refPos = resolvedOwner === 'station' ? stationSystem.getPosition() : playerPos;
+    const candidates: Array<{ entry: MagLockEntry; dist: number }> = [];
+
+    if (resolvedOwner === 'player' && stationSystem.isDeployed()) {
+      const stD = stationSystem.getPosition().distanceTo(refPos);
+      if (stD >= 10 && stD <= 1200) {
+        candidates.push({
+          entry: { kind: 'station', id: 'station', label: 'Trạm không gian' },
+          dist: stD,
+        });
+      }
+    }
+
+    // One closest ship per fleet so cycling smoothly covers both fleets and planets
+    for (let f = 0; f < activeFleets.length; f++) {
+      const fl = activeFleets[f];
+      let bestShip: FleetShip | null = null;
+      let bestShipD = Infinity;
+      for (let s = 0; s < fl.ships.length; s++) {
+        const sh = fl.ships[s];
+        if (sh.hp <= 0) continue;
+        const d = sh.pos.distanceTo(refPos);
+        if (d < 8) continue;
+        if (d < bestShipD) {
+          bestShipD = d;
+          bestShip = sh;
+        }
+      }
+      if (bestShip) {
+        candidates.push({
+          entry: {
+            kind: 'fleet_ship',
+            id: `fleet:${fl.id}`,
+            fleetId: fl.id,
+            shipRef: bestShip,
+            label: `${bestShip.isMothership ? 'Soái hạm' : 'Tàu'} ${fl.factionName}`,
+          },
+          dist: bestShipD,
+        });
+      }
+    }
+
+    // Always include planets & stars alongside fleets
+    for (let i = 0; i < dynamicBodies.length; i++) {
+      const b = dynamicBodies[i];
+      if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') continue;
+      const d = b.pos.distanceTo(refPos);
+      if (d < 6) continue;
+      candidates.push({
+        entry: { kind: 'body', id: b.id, label: b.label },
+        dist: d,
+      });
+    }
+
+    if (candidates.length === 0) {
+      setLockEntry(resolvedOwner, null);
+      emitPlayerJumpTelemetryNow();
+      return;
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+    const curId = getLockEntry(resolvedOwner)?.id ?? null;
+    const curIdx = curId ? candidates.findIndex((c) => c.entry.id === curId) : -1;
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % candidates.length : 0;
+    setLockEntry(resolvedOwner, candidates[nextIdx].entry);
+    emitPlayerJumpTelemetryNow();
+  }
+
+  function tryLockMagTargetFromClick(clientX: number, clientY: number, owner?: 'player' | 'station'): boolean {
+    const resolvedOwner = resolveLockOwner(owner);
+    updatePointerNdc(clientX, clientY);
+    raycaster.setFromCamera(_pointerNdc, camera);
+    const ro = raycaster.ray.origin;
+    const rd = raycaster.ray.direction;
+
+    let bestKind: 'station' | 'fleet_ship' | 'proxy' | null = null;
+    let bestDist = Infinity;
+    let bestShip: { fl: SpaceFleet; sh: FleetShip } | null = null;
+    let bestProxyId: string | null = null;
+
+    // 1. Space Station (in Pilot mode)
+    if (resolvedOwner === 'player' && stationSystem.isDeployed()) {
+      const stPos = stationSystem.getPosition();
+      const alongSt = _fleetVecA.copy(stPos).sub(ro).dot(rd);
+      if (alongSt > 2 && alongSt < 1600) {
+        const perpSt = _fleetVecA.addScaledVector(rd, -alongSt).length();
+        const stPickR = Math.max(18.0, stationSystem.getHitRadius() * 1.18);
+        if (perpSt <= stPickR && alongSt < bestDist) {
+          bestDist = alongSt;
+          bestKind = 'station';
+        }
+      }
+    }
+
+    // 2. Fleet ships close to ray (tighter cone so nearby planets can be clicked accurately)
+    for (let f = 0; f < activeFleets.length; f++) {
+      const fl = activeFleets[f];
+      for (let s = 0; s < fl.ships.length; s++) {
+        const sh = fl.ships[s];
+        if (sh.hp <= 0) continue;
+        const along = _fleetVecA.copy(sh.pos).sub(ro).dot(rd);
+        if (along < 2 || along > 1400 || along >= bestDist) continue;
+        const perp = _fleetVecA.addScaledVector(rd, -along).length();
+        const hitR = Math.max(sh.radius * 2.2, Math.min(3.6, along * 0.022));
+        if (perp < hitR) {
+          bestDist = along;
+          bestKind = 'fleet_ship';
+          bestShip = { fl, sh };
+        }
+      }
+    }
+
+    // 3. Planets / stars / black holes via clickableProxies — wins if closer to camera than any fleet ship!
+    const hits = raycaster.intersectObjects(clickableProxies, false);
+    for (const hit of hits) {
+      const id = hit.object.userData.inspectId as string | undefined;
+      if (!id) continue;
+      if (hit.distance < bestDist) {
+        bestDist = hit.distance;
+        bestKind = 'proxy';
+        bestProxyId = id;
+      }
+      break;
+    }
+
+    if (bestKind === 'station') {
+      setLockEntry(resolvedOwner, { kind: 'station', id: 'station', label: 'Trạm không gian' });
+      emitPlayerJumpTelemetryNow();
+      return true;
+    }
+    if (bestKind === 'fleet_ship' && bestShip) {
+      setLockEntry(resolvedOwner, {
+        kind: 'fleet_ship',
+        id: `fleet:${bestShip.fl.id}`,
+        fleetId: bestShip.fl.id,
+        shipRef: bestShip.sh,
+        label: `${bestShip.sh.isMothership ? 'Soái hạm' : 'Tàu'} ${bestShip.fl.factionName}`,
+      });
+      emitPlayerJumpTelemetryNow();
+      return true;
+    }
+    if (bestKind === 'proxy' && bestProxyId) {
+      setMagLockTargetId(bestProxyId, resolvedOwner);
+      callbacks.onSelectTarget(bestProxyId);
+      return true;
+    }
+    return false;
+  }
+
+  function updateMagLockReticle(elapsed: number) {
+    const activeOwner: 'player' | 'station' = config.stationMode ? 'station' : 'player';
+    const activeEntry = getLockEntry(activeOwner);
+    const locked = getMagLockedTargetWorld(activeOwner);
+    const show = Boolean(locked && (config.pilotMode || config.stationMode));
+    magLockReticleMesh.visible = show;
+    if (!show || !locked) return;
+    magLockReticleMesh.position.copy(locked.pos);
+    magLockReticleMesh.quaternion.copy(camera.quaternion);
+    const camDist = camera.position.distanceTo(locked.pos);
+    const s =
+      activeEntry?.kind === 'station'
+        ? THREE.MathUtils.clamp(Math.max(camDist * 0.095, 24.0), 20.0, 44.0)
+        : THREE.MathUtils.clamp(camDist * 0.085, 3.2, 22.0);
+    magLockReticleMesh.scale.setScalar(s);
+    magLockReticleMat.uniforms.uTime.value = elapsed;
+    magLockReticleMat.uniforms.uSafe.value = 1.0;
+    magLockReticleMat.uniforms.uColor.value.setHex(
+      activeEntry?.kind === 'station' ? 0xfb7185 : activeOwner === 'station' ? 0x38bdf8 : 0xf472b6,
+    );
+  }
+
+  function detonateMagneticBlastArea(
+    center: THREE.Vector3,
+    radius: number,
+    damage: number,
+    creditPlayer: boolean,
+  ): number {
+    const rSq = radius * radius;
+    let kills = 0;
+    let statsChanged = false;
+    for (let f = activeFleets.length - 1; f >= 0; f--) {
+      const fl = activeFleets[f];
+      for (let s = fl.ships.length - 1; s >= 0; s--) {
+        const sh = fl.ships[s];
+        const hitR = radius + sh.radius;
+        const dSq = sh.pos.distanceToSquared(center);
+        if (dSq <= hitR * hitR) {
+          // Magnetic cannon ALWAYS destroys fleet ships immediately (bypasses shields & HP)
+          sh.shieldBlocks = 0;
+          sh.shieldActive = false;
+          sh.shieldRechargeTimer = sh.shieldRechargeDuration;
+          if (sh.shieldMesh) sh.shieldMesh.visible = false;
+          sh.hp = 0;
+          if (creditPlayer) recordPlayerShipKill(sh.isMothership);
+          destroyShipWithBurst(fl, s, fl.colorHex);
+          kills += 1;
+          statsChanged = true;
+        }
+      }
+    }
+    for (let mi = 0; mi < MISSILE_POOL_SIZE; mi++) {
+      const hm = homingMissilePool[mi];
+      if (!hm.active) continue;
+      if (hm.pos.distanceToSquared(center) <= rSq) {
+        emitCollisionBurst(hm.pos, 1.0, 0.62, 0.24, 6, 2.2, 0.24);
+        hm.active = false;
+        hm.targetShip = null;
+        hm.mesh.visible = false;
+        kills += 1;
+      }
+    }
+    if (config.visibleBodies.asteroids) {
+      let astDirty = false;
+      for (let ai = 0; ai < asteroidStates.length; ai++) {
+        const ast = asteroidStates[ai];
+        if (ast.absorbed) continue;
+        if (ast.pos.distanceToSquared(center) <= rSq) {
+          // Do not instant-destroy asteroids; apply shock impulse & damage only
+          ast.hits += 2;
+          if (ast.pos.distanceToSquared(center) > 0.001) {
+            _vec3A.copy(ast.pos).sub(center).normalize();
+            ast.vel.addScaledVector(_vec3A, 8.5);
+          }
+          emitCollisionBurst(ast.pos, 1.0, 0.65, 0.22, 8, 3.0, 0.28);
+          if (ast.hits >= ast.maxHits) {
+            shatterAsteroid(ast, ast.pos, 4.2, ast.isFragment || ast.scale < 0.75);
+            astDirty = true;
+            kills += 1;
+          }
+        }
+      }
+      if (astDirty) {
+        astMeshes.forEach((im) => {
+          im.instanceMatrix.needsUpdate = true;
+        });
+      }
+    }
+    for (let i = dynamicBodies.length - 1; i >= 0; i--) {
+      const b = dynamicBodies[i];
+      if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') continue;
+      if (b.pos.distanceToSquared(center) <= (radius + b.radius) * (radius + b.radius)) {
+        // Non-lethal heavy blast damage on planets/stars (only fleets are instant-killed)
+        const hits = Math.max(1, Math.min(Math.floor(b.maxHits * 0.3), Math.max(1, b.maxHits - 1)));
+        if (creditPlayer) {
+          damageBodyFromPlayer(b, hits);
+        } else {
+          b.collisionHits += hits;
+          refreshBodyCatalogInfo(b);
+          if (b.collisionHits >= b.maxHits) {
+            destroyBodyFromFleetCombat(b, null);
+            kills += 1;
+          } else {
+            planetExplosionSystem.emitPlanetImpactSpall(b.pos, b.vel, b.radius, 0xf97316, 1.5);
+            markCatalogDirty();
+          }
+        }
+        statsChanged = true;
+      }
+    }
+    // Damage Space Station when player fires magnetic blast at it in neutral/enemy stance
+    if (creditPlayer && stationSystem.isDeployed()) {
+      const rel = config.stationConfig?.playerRelation ?? 'ally';
+      if (rel === 'enemy' || rel === 'neutral') {
+        const stPos = stationSystem.getPosition();
+        const stHitR = radius + stationSystem.getHitRadius();
+        if (stPos.distanceToSquared(center) <= stHitR * stHitR) {
+          stationSystem.applyIncomingDamage(damage * 48.0, center, 'Pháo từ trường tàu người chơi', '__player__');
+          statsChanged = true;
+        }
+        if (stationSystem.damageFortressesSplash(center, radius, damage * 30.0, 'Pháo từ trường tàu người chơi') > 0) {
+          statsChanged = true;
+        }
+      }
+    }
+    // Full planet-explosion VFX localized to the actual target blast radius (prevents swallowing the camera)
+    planetExplosionSystem.emitPlanetDestructionExplosion(
+      center,
+      _magZeroVel,
+      THREE.MathUtils.clamp(radius * 0.13, 1.8, 4.2),
+      0xff7a29,
+      creditPlayer ? 1.15 : 1.30,
+      creditPlayer ? 0.72 : 0.34,
+    );
+    registerMagHeatBlast(center, THREE.MathUtils.clamp(radius * 0.85, 14, 34));
+    if (statsChanged) emitStats(false);
+    return kills;
+  }
+
+  // Player Hexagonal Rift Jump Portal System (matching Space Station 5-phase cinematic warp)
+  const playerRiftGeo = new THREE.PlaneGeometry(1, 1);
+  const playerEntryRiftMat = createHexRiftPortalMaterial('#38bdf8');
+  const playerExitRiftMat = createHexRiftPortalMaterial('#2dd4bf');
+  const playerEntryRift = new THREE.Mesh(playerRiftGeo, playerEntryRiftMat);
+  const playerExitRift = new THREE.Mesh(playerRiftGeo, playerExitRiftMat);
+  playerEntryRift.visible = false;
+  playerExitRift.visible = false;
+  playerEntryRift.renderOrder = 22;
+  playerExitRift.renderOrder = 22;
+  scene.add(playerEntryRift, playerExitRift);
+  const playerFiveBeamEntryRig = createFiveLaserTearRig(scene, '#38bdf8');
+  const playerFiveBeamExitRig = createFiveLaserTearRig(scene, '#2dd4bf');
+
+  const _playerJumpOrigin = new THREE.Vector3();
+  const _playerJumpDest = new THREE.Vector3();
+  const _playerJumpEntryPos = new THREE.Vector3();
+  const _playerJumpExitPos = new THREE.Vector3();
+  const _playerJumpDir = new THREE.Vector3(0, 0, 1);
+  const _playerJumpTmpA = new THREE.Vector3();
+  const _playerJumpTmpB = new THREE.Vector3();
+  const _playerJumpQuat = new THREE.Quaternion();
+  const _jumpForwardZ = new THREE.Vector3(0, 0, 1);
+  const _playerFiveBeamOrigins: THREE.Vector3[] = [];
+  const _playerFiveBeamNegDir = new THREE.Vector3();
+  const _playerFiveBeamRight = new THREE.Vector3();
+  const _playerFiveBeamUp = new THREE.Vector3();
+  const _playerFiveBeamGoal = new THREE.Vector3();
+  const _playerFiveBeamAim = new THREE.Vector3();
+  const playerFiveBeamEscortIndices = new Set<number>();
+  let playerJumpUsesFiveBeam = false;
+  let playerJumpPhase: StationJumpPhase = 'idle';
+  let playerJumpTimer = 0;
+  let playerJumpProgress = 0;
+  let playerJumpLabel = '';
+  let playerJumpTelemetryCooldown = 0;
+  let playerClipPlaneActive = false;
+  const playerClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+
+  function pushClearOfAllBlackHoles(targetPos: THREE.Vector3, extraMargin = 14) {
+    const pushOne = (bhPosVec: THREE.Vector3, horizonR: number) => {
+      _playerJumpTmpA.copy(targetPos).sub(bhPosVec);
+      const d = _playerJumpTmpA.length();
+      const safeR = Math.max(horizonR * 3.1, horizonR + extraMargin);
+      if (d < safeR) {
+        if (d < 0.01) _playerJumpTmpA.set(0, 0.35, 1);
+        targetPos.copy(bhPosVec).addScaledVector(_playerJumpTmpA.normalize(), safeR);
+      }
+    };
+    if (isCentralBlackHoleVisible(config)) {
+      pushOne(bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale);
+    }
+    if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+      pushOne(bh2Pos, HORIZON_CAPTURE_BASE * currentBh2Scale);
+    }
+    for (let c = 0; c < customBlackHoles.length; c++) {
+      const cbh = customBlackHoles[c];
+      pushOne(cbh.pos, cbh.baseHorizonRadius * cbh.settings.size);
+    }
+    for (let c = 0; c < cinematicBlackHoles.length; c++) {
+      const cBh3 = cinematicBlackHoles[c];
+      if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
+      pushOne(cBh3.pos, cBh3.baseHorizonRadius * cBh3.config.size);
+    }
+  }
+
+  function isPositionSafeFromBlackHoles(p: THREE.Vector3): boolean {
+    const unsafe = (bhPosVec: THREE.Vector3, horizonR: number) =>
+      p.distanceTo(bhPosVec) < horizonR * 2.25;
+    if (isCentralBlackHoleVisible(config) && unsafe(bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale)) return false;
+    if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+      if (unsafe(bh2Pos, HORIZON_CAPTURE_BASE * currentBh2Scale)) return false;
+    }
+    for (let c = 0; c < customBlackHoles.length; c++) {
+      const cbh = customBlackHoles[c];
+      if (unsafe(cbh.pos, cbh.baseHorizonRadius * cbh.settings.size)) return false;
+    }
+    for (let c = 0; c < cinematicBlackHoles.length; c++) {
+      const cBh3 = cinematicBlackHoles[c];
+      if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
+      if (unsafe(cBh3.pos, cBh3.baseHorizonRadius * cBh3.config.size)) return false;
+    }
+    return true;
+  }
+
+  function getJumpTargets(forTarget: 'station' | 'player'): JumpTargetOption[] {
+    const refPos = forTarget === 'station' ? stationSystem.getPosition() : playerPos;
+    const out: JumpTargetOption[] = [];
+    out.push({
+      id: 'bh1',
+      label: 'Hố đen trung tâm',
+      entityType: 'blackhole',
+      pos: { x: bh1Pos.x, y: bh1Pos.y, z: bh1Pos.z },
+      distance: Math.round(refPos.distanceTo(bh1Pos)),
+    });
+    if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+      out.push({
+        id: 'bh2',
+        label: 'Hố đen đồng hành',
+        entityType: 'blackhole',
+        pos: { x: bh2Pos.x, y: bh2Pos.y, z: bh2Pos.z },
+        distance: Math.round(refPos.distanceTo(bh2Pos)),
+      });
+    }
+    for (let c = 0; c < customBlackHoles.length; c++) {
+      const cbh = customBlackHoles[c];
+      out.push({
+        id: cbh.id,
+        label: cbh.settings.label,
+        entityType: 'blackhole',
+        pos: { x: cbh.pos.x, y: cbh.pos.y, z: cbh.pos.z },
+        distance: Math.round(refPos.distanceTo(cbh.pos)),
+      });
+    }
+    if (forTarget === 'player' && stationSystem.isDeployed()) {
+      const sp = stationSystem.getPosition();
+      out.push({
+        id: 'station',
+        label: 'Trạm không gian cá nhân',
+        entityType: 'station',
+        pos: { x: sp.x, y: sp.y, z: sp.z },
+        distance: Math.round(refPos.distanceTo(sp)),
+      });
+    }
+    if (forTarget === 'station' && config.pilotMode) {
+      out.push({
+        id: 'player',
+        label: 'Tàu chỉ huy của bạn',
+        entityType: 'player',
+        pos: { x: playerPos.x, y: playerPos.y, z: playerPos.z },
+        distance: Math.round(refPos.distanceTo(playerPos)),
+      });
+    }
+    for (let i = 0; i < dynamicBodies.length; i++) {
+      const b = dynamicBodies[i];
+      if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0) continue;
+      out.push({
+        id: b.id,
+        label: b.label,
+        entityType: b.isHostStar ? 'star' : 'planet',
+        pos: { x: b.pos.x, y: b.pos.y, z: b.pos.z },
+        distance: Math.round(refPos.distanceTo(b.pos)),
+      });
+    }
+    for (let f = 0; f < activeFleets.length; f++) {
+      const fl = activeFleets[f];
+      if (fl.ships.length === 0) continue;
+      out.push({
+        id: `fleet:${fl.id}`,
+        label: `Hạm đội ${fl.factionName} (${fl.ships.length})`,
+        entityType: 'fleet',
+        pos: { x: fl.center.x, y: fl.center.y, z: fl.center.z },
+        distance: Math.round(refPos.distanceTo(fl.center)),
+      });
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    return out;
+  }
+
+  function setPlayerShipClipping(plane: THREE.Plane | null) {
+    const planes = plane ? [plane] : [];
+    playerShipGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mat = (obj as THREE.Mesh).material;
+        const list = Array.isArray(mat) ? mat : [mat];
+        for (let i = 0; i < list.length; i++) {
+          if (list[i]) list[i].clippingPlanes = planes;
+        }
+      }
+    });
+    playerClipPlaneActive = Boolean(plane);
+  }
+
+  function emitPlayerJumpTelemetryNow() {
+    const playerLocked = getMagLockedTargetWorld('player');
+    const stationLocked = getMagLockedTargetWorld('station');
+    callbacks.onPlayerJumpTelemetry?.({
+      phase: playerJumpPhase,
+      progress: playerJumpProgress,
+      label: playerJumpLabel,
+      magPhase: playerMagCannon.phase(),
+      magCooldown: playerMagCannon.cooldownRemaining(),
+      magCooldownMax: playerMagCannon.cooldownMax(),
+      lockedTargetLabel: playerLocked?.label ?? null,
+      stationLockedTargetLabel: stationLocked?.label ?? null,
+    });
+  }
+
+  function cancelPlayerJump() {
+    if (playerClipPlaneActive) setPlayerShipClipping(null);
+    playerJumpPhase = 'idle';
+    playerJumpTimer = 0;
+    playerJumpProgress = 0;
+    playerJumpLabel = '';
+    playerEntryRift.visible = false;
+    playerExitRift.visible = false;
+    playerFiveBeamEntryRig.hide();
+    playerFiveBeamExitRig.hide();
+    playerFiveBeamEscortIndices.clear();
+    playerJumpUsesFiveBeam = false;
+    emitPlayerJumpTelemetryNow();
+  }
+
+  function startPlayerJumpPortal(spec: JumpDestinationSpec) {
+    if (playerJumpPhase !== 'idle') return;
+    _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+    _playerQuat.setFromEuler(_playerEuler);
+    _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+    _playerJumpOrigin.copy(playerPos);
+
+    if (spec.kind === 'point' || spec.kind === 'entity') {
+      _playerJumpDest.set(spec.pos.x, spec.pos.y, spec.pos.z);
+      playerJumpLabel =
+        spec.kind === 'entity'
+          ? spec.label
+          : spec.label || `Tọa độ (${Math.round(spec.pos.x)}, ${Math.round(spec.pos.y)}, ${Math.round(spec.pos.z)})`;
+      if (spec.kind === 'entity') {
+        _playerJumpTmpA.copy(_playerJumpOrigin).sub(_playerJumpDest);
+        if (_playerJumpTmpA.lengthSq() < 0.01) _playerJumpTmpA.set(0, 0.2, 1);
+        _playerJumpDest.addScaledVector(_playerJumpTmpA.normalize(), 22);
+      }
+    } else if (spec.preset === 'random') {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 135 + Math.random() * 140;
+      _playerJumpDest.set(Math.cos(ang) * dist, (Math.random() - 0.5) * 90, Math.sin(ang) * dist);
+      playerJumpLabel = 'Tọa độ ngẫu nhiên';
+    } else if (spec.preset === 'deep_space') {
+      _playerJumpDest.copy(playerPos).normalize().multiplyScalar(280);
+      if (!Number.isFinite(_playerJumpDest.x)) _playerJumpDest.set(220, 42, -160);
+      _playerJumpDest.y = Math.max(-90, Math.min(90, _playerJumpDest.y + 28));
+      playerJumpLabel = 'Không gian sâu';
+    } else if (spec.preset === 'near_bh') {
+      _playerJumpTmpA.copy(playerPos).sub(bh1Pos);
+      if (_playerJumpTmpA.lengthSq() < 1) _playerJumpTmpA.set(0, 0.15, 1);
+      _playerJumpDest.copy(bh1Pos).addScaledVector(_playerJumpTmpA.normalize(), Math.max(48, HORIZON_CAPTURE_BASE * currentBhScale * 4.5));
+      playerJumpLabel = 'Gần hố đen';
+    } else {
+      const tier = config.pilotSpeedTier ?? 2;
+      const jumpDist = 96.0 + tier * 14.0;
+      _playerJumpDest.copy(playerPos).addScaledVector(_playerForward, jumpDist);
+      playerJumpLabel = 'Phía trước (+100u)';
+    }
+
+    pushClearOfAllBlackHoles(_playerJumpDest, 18);
+    _playerJumpDir.copy(_playerJumpDest).sub(_playerJumpOrigin);
+    if (_playerJumpDir.lengthSq() < 1) _playerJumpDir.copy(_playerForward);
+    _playerJumpDir.normalize();
+
+    const isFortress = config.pilotShipClass === 'fortress';
+    const useFiveBeam = Boolean(config.pilotEscortsEnabled && config.pilotFiveBeamPortal);
+    const standOff = useFiveBeam ? (isFortress ? 18 : 2.8) : isFortress ? 20 : 8.5;
+    _playerJumpEntryPos.copy(_playerJumpOrigin).addScaledVector(_playerJumpDir, standOff);
+    _playerJumpExitPos.copy(_playerJumpDest).addScaledVector(_playerJumpDir, -standOff * 0.85);
+
+    _playerJumpQuat.setFromUnitVectors(_jumpForwardZ, _playerJumpDir);
+    playerEntryRift.position.copy(_playerJumpEntryPos);
+    playerEntryRift.quaternion.copy(_playerJumpQuat);
+    playerExitRift.position.copy(_playerJumpExitPos);
+    playerExitRift.quaternion.copy(_playerJumpQuat);
+    playerJumpUsesFiveBeam = useFiveBeam;
+    playerFiveBeamEscortIndices.clear();
+    const pAccentHex = config.playerShipDesigns?.[config.pilotShipClass]?.accentHex || '#38bdf8';
+    playerFiveBeamEntryRig.setAccent(pAccentHex);
+    playerFiveBeamExitRig.setAccent(pAccentHex);
+
+    if (useFiveBeam) {
+      const escortLvNow = isFortress ? playerFortressLevel : playerCruiserLevel;
+      const escortCapNow = getEscortCountForClass(config.pilotShipClass, escortLvNow);
+      for (let ei = 0; ei < escortCapNow && ei < playerEscorts.length; ei++) {
+        if (playerEscorts[ei].alive) {
+          playerFiveBeamEscortIndices.add(ei);
+          if (playerFiveBeamEscortIndices.size >= 5) break;
+        }
+      }
+      playerEntryRift.visible = false;
+      playerExitRift.visible = false;
+      playerFiveBeamExitRig.hide();
+    } else {
+      playerFiveBeamEntryRig.hide();
+      playerFiveBeamExitRig.hide();
+      playerEntryRift.visible = true;
+      playerExitRift.visible = false;
+      playerEntryRift.scale.setScalar(0.1);
+    }
+
+    playerYaw = Math.atan2(_playerJumpDir.x, _playerJumpDir.z);
+    playerPitch = Math.asin(THREE.MathUtils.clamp(_playerJumpDir.y, -0.7, 0.7));
+    playerSpeed = 0;
+    playerWarpCharge = 0;
+    playerWarpCooldown = 3.2;
+    playerJumpPhase = 'opening';
+    playerJumpTimer = 0;
+    playerJumpProgress = 0;
+    triggerShockwave(
+      _playerJumpEntryPos,
+      useFiveBeam ? new THREE.Color(pAccentHex).getHex() : 0x38bdf8,
+      isFortress ? 12 : 6,
+      0.75,
+    );
+    emitPlayerJumpTelemetryNow();
+  }
+
+  function updatePlayerRiftAndMagCannon(dt: number, elapsed: number) {
+    const isFortress = config.pilotShipClass === 'fortress';
+    _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+    _playerQuat.setFromEuler(_playerEuler);
+    _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+    _magRight.set(1, 0, 0).applyQuaternion(_playerQuat).normalize();
+    _magOrigin.copy(playerPos).addScaledVector(_playerForward, isFortress ? 1.85 : 0.42);
+
+    const lockedLive = playerMagTracksLocked ? getMagLockedTargetWorld('player') : null;
+    playerMagCannon.update(
+      dt,
+      elapsed,
+      _magOrigin,
+      _playerForward,
+      _magRight,
+      {
+        onDetonate: (center, radius, damage) => {
+          playerMagTracksLocked = false;
+          detonateMagneticBlastArea(center, radius, damage, true);
+        },
+        onEmitBurst: (pt, r, g, b, count, speedScale, baseSize) => {
+          emitCollisionBurst(pt, r, g, b, count, speedScale, baseSize);
+        },
+        onShockwave: (pt, colorHex, maxScale, duration) => {
+          triggerShockwave(pt, colorHex, maxScale, duration ?? 0.75);
+        },
+      },
+      lockedLive?.pos ?? null,
+    );
+
+    if (playerJumpPhase !== 'idle') {
+      // Slow, majestic pacing matching the Space Station portal opening
+      const openDur = 8.5;
+      const enterDur = 5.0;
+      const transitDur = 1.1;
+      const exitDur = 5.0;
+      const closeDur = 10.0;
+      const riftScaleMax = isFortress ? 24 : 10.5;
+      // Player 5-beam portal diameter strictly = 3x player ship length (fortress ~9.03u -> r=15.9, cruiser ~0.80u -> r=1.42)
+      const fiveBeamScale = isFortress ? 15.9 : 1.42;
+      playerJumpTimer += Math.max(0, dt);
+      playerEntryRiftMat.uniforms.uTime.value = elapsed;
+      playerExitRiftMat.uniforms.uTime.value = elapsed;
+
+      if (playerJumpUsesFiveBeam && playerJumpPhase === 'opening') {
+        // Compute orthonormal frame perpendicular to jump direction for up-to-5 active escorts
+        if (Math.abs(_playerJumpDir.y) > 0.9) _playerFiveBeamRight.set(1, 0, 0);
+        else _playerFiveBeamRight.set(0, 1, 0);
+        _playerFiveBeamRight.cross(_playerJumpDir).normalize();
+        _playerFiveBeamUp.copy(_playerJumpDir).cross(_playerFiveBeamRight).normalize();
+
+        _playerFiveBeamOrigins.length = 0;
+        const participants: number[] = [];
+        playerFiveBeamEscortIndices.forEach((ei) => {
+          const esc = playerEscorts[ei];
+          if (esc && esc.alive) participants.push(ei);
+        });
+        const pCount = participants.length;
+        const arcR = isFortress ? 11.5 : 2.1;
+        const backOff = isFortress ? 6.5 : 1.5;
+        for (let k = 0; k < pCount; k++) {
+          const esc = playerEscorts[participants[k]];
+          const ang = (k / Math.max(1, pCount)) * Math.PI * 2 + Math.PI * 0.5;
+          _playerFiveBeamGoal
+            .copy(_playerJumpEntryPos)
+            .addScaledVector(_playerJumpDir, -backOff)
+            .addScaledVector(_playerFiveBeamRight, Math.cos(ang) * arcR)
+            .addScaledVector(_playerFiveBeamUp, Math.sin(ang) * arcR);
+          esc.pos.lerp(_playerFiveBeamGoal, Math.min(1, Math.max(0.02, dt) * 4.5));
+          esc.mesh.position.copy(esc.pos);
+          esc.mesh.visible = true;
+          _playerFiveBeamAim.copy(_playerJumpEntryPos).sub(esc.pos);
+          if (_playerFiveBeamAim.lengthSq() > 0.001) {
+            _playerFiveBeamAim.normalize();
+            _shipQuat.setFromUnitVectors(_shipForward, _playerFiveBeamAim);
+            esc.mesh.quaternion.slerp(_shipQuat, Math.min(1, Math.max(0.04, dt) * 10.0));
+          }
+          _playerFiveBeamOrigins.push(esc.pos);
+        }
+      }
+
+      if (playerJumpPhase === 'opening') {
+        const t = Math.min(1, playerJumpTimer / openDur);
+        const ease = 1 - Math.pow(1 - t, 3);
+        if (playerJumpUsesFiveBeam) {
+          playerEntryRift.visible = false;
+          playerFiveBeamEntryRig.update(
+            _playerFiveBeamOrigins,
+            _playerJumpEntryPos,
+            _playerFiveBeamNegDir.copy(_playerJumpDir).negate(),
+            ease,
+            Math.min(1, t * 1.45),
+            fiveBeamScale,
+            elapsed,
+            false,
+          );
+        } else {
+          playerEntryRift.visible = true;
+          playerEntryRift.scale.setScalar(0.15 + ease * riftScaleMax);
+          playerEntryRiftMat.uniforms.uOpen.value = ease;
+          playerEntryRiftMat.uniforms.uPulse.value = 0.6 + ease * 0.7;
+          if (dt > 0 && Math.random() < 0.45) {
+            emitCollisionBurst(_playerJumpEntryPos, 0.35, 0.85, 1.0, 2, 2.2, 0.22);
+          }
+        }
+        playerJumpProgress = t * 0.22;
+        if (t >= 1) {
+          playerJumpPhase = 'entering';
+          playerJumpTimer = 0;
+        }
+      } else if (playerJumpPhase === 'entering') {
+        const t = Math.min(1, playerJumpTimer / enterDur);
+        const ease = t * t * (3 - 2 * t);
+        if (playerJumpUsesFiveBeam) {
+          playerEntryRift.visible = false;
+          playerFiveBeamEntryRig.update(
+            [],
+            _playerJumpEntryPos,
+            _playerFiveBeamNegDir.copy(_playerJumpDir).negate(),
+            1.0,
+            0,
+            fiveBeamScale,
+            elapsed,
+            false,
+          );
+        } else {
+          playerEntryRift.scale.setScalar(riftScaleMax);
+          playerEntryRiftMat.uniforms.uOpen.value = 1.0;
+          playerEntryRiftMat.uniforms.uPulse.value = 1.15;
+        }
+        const distPast = ease * (isFortress ? 34 : 15);
+        playerPos.copy(_playerJumpOrigin).addScaledVector(_playerJumpDir, distPast);
+        playerShipGroup.position.copy(playerPos);
+        playerClipPlane.setFromNormalAndCoplanarPoint(
+          _playerJumpTmpB.copy(_playerJumpDir).negate(),
+          _playerJumpEntryPos,
+        );
+        setPlayerShipClipping(playerClipPlane);
+        playerJumpProgress = 0.22 + t * 0.28;
+        if (t >= 1) {
+          playerJumpPhase = 'transit';
+          playerJumpTimer = 0;
+          playerPos.copy(_playerJumpExitPos).addScaledVector(_playerJumpDir, -(isFortress ? 12 : 6));
+          playerShipGroup.position.copy(playerPos);
+          if (!playerJumpUsesFiveBeam) {
+            playerExitRift.visible = true;
+            playerExitRift.scale.setScalar(0.2);
+            playerExitRiftMat.uniforms.uOpen.value = 0;
+          }
+        }
+      } else if (playerJumpPhase === 'transit') {
+        const t = Math.min(1, playerJumpTimer / transitDur);
+        if (playerJumpUsesFiveBeam) {
+          playerFiveBeamEntryRig.update(
+            [],
+            _playerJumpEntryPos,
+            _playerFiveBeamNegDir.copy(_playerJumpDir).negate(),
+            1 - t,
+            0,
+            fiveBeamScale,
+            elapsed,
+            false,
+            true,
+          );
+          playerFiveBeamExitRig.update(
+            [],
+            _playerJumpExitPos,
+            _playerJumpDir,
+            t,
+            0,
+            fiveBeamScale,
+            elapsed,
+            false,
+          );
+        } else {
+          playerEntryRiftMat.uniforms.uOpen.value = 1 - t;
+          playerEntryRift.scale.setScalar(Math.max(0.1, riftScaleMax * (1 - t)));
+          playerExitRift.scale.setScalar(0.15 + t * riftScaleMax);
+          playerExitRiftMat.uniforms.uOpen.value = t;
+        }
+        playerJumpProgress = 0.5 + t * 0.14;
+        if (t >= 1) {
+          playerEntryRift.visible = false;
+          playerFiveBeamEntryRig.hide();
+          playerJumpPhase = 'exiting';
+          playerJumpTimer = 0;
+          triggerShockwave(_playerJumpExitPos, 0x2dd4bf, isFortress ? 13 : 6.5, 0.72);
+        }
+      } else if (playerJumpPhase === 'exiting') {
+        const t = Math.min(1, playerJumpTimer / exitDur);
+        const ease = 1 - Math.pow(1 - t, 2.5);
+        if (playerJumpUsesFiveBeam) {
+          playerFiveBeamExitRig.update(
+            [],
+            _playerJumpExitPos,
+            _playerJumpDir,
+            1.0,
+            0,
+            fiveBeamScale,
+            elapsed,
+            false,
+          );
+        } else {
+          playerExitRift.scale.setScalar(riftScaleMax);
+          playerExitRiftMat.uniforms.uOpen.value = 1.0;
+          playerExitRiftMat.uniforms.uPulse.value = 1.1;
+        }
+        playerPos.copy(_playerJumpExitPos).lerp(_playerJumpDest, ease);
+        playerShipGroup.position.copy(playerPos);
+        playerClipPlane.setFromNormalAndCoplanarPoint(_playerJumpDir, _playerJumpExitPos);
+        setPlayerShipClipping(playerClipPlane);
+        playerJumpProgress = 0.64 + t * 0.24;
+        if (t >= 1) {
+          setPlayerShipClipping(null);
+          playerJumpPhase = 'closing';
+          playerJumpTimer = 0;
+          playerFiveBeamEscortIndices.clear();
+          playerInvulnTimer = Math.max(playerInvulnTimer, 0.9);
+          for (let ei = 0; ei < playerEscorts.length; ei++) {
+            playerEscorts[ei].pos.copy(playerEscorts[ei].localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
+            playerEscorts[ei].mesh.position.copy(playerEscorts[ei].pos);
+          }
+          emitCollisionBurst(playerPos, 0.45, 0.94, 1.0, 26, isFortress ? 5.2 : 3.0, 0.45);
+        }
+      } else if (playerJumpPhase === 'closing') {
+        const t = Math.min(1, playerJumpTimer / closeDur);
+        const ease = 1 - t;
+        if (playerJumpUsesFiveBeam) {
+          playerFiveBeamExitRig.update(
+            [],
+            _playerJumpExitPos,
+            _playerJumpDir,
+            ease,
+            0,
+            fiveBeamScale,
+            elapsed,
+            false,
+            true,
+          );
+        } else {
+          playerExitRift.scale.setScalar(Math.max(0.1, riftScaleMax * ease));
+          playerExitRiftMat.uniforms.uOpen.value = ease;
+        }
+        playerJumpProgress = 0.88 + t * 0.12;
+        if (t >= 1) {
+          cancelPlayerJump();
+        }
+      }
+    }
+
+    playerJumpTelemetryCooldown -= Math.max(0, dt);
+    if (playerJumpTelemetryCooldown <= 0 && (playerJumpPhase !== 'idle' || playerMagCannon.isBusy() || playerMagCannon.cooldownRemaining() > 0)) {
+      playerJumpTelemetryCooldown = 0.1;
+      emitPlayerJumpTelemetryNow();
+    }
+  }
+
+  // Interactive 3D Jump Destination Picker (hex beacon + wheel depth adjust + BH safety tint)
+  const jumpMarkerGeo = new THREE.PlaneGeometry(1, 1);
+  const jumpMarkerMat = createHexJumpMarkerMaterial('#38bdf8');
+  const jumpMarkerMesh = new THREE.Mesh(jumpMarkerGeo, jumpMarkerMat);
+  jumpMarkerMesh.visible = false;
+  jumpMarkerMesh.renderOrder = 30;
+  scene.add(jumpMarkerMesh);
+
+  let jumpPickActive = false;
+  let jumpPickTarget: 'station' | 'player' = 'player';
+  let jumpPickDistance = 120;
+  let jumpPickSafe = true;
+  let jumpPickPlaced = false;
+  const jumpPickPos = new THREE.Vector3();
+  const jumpPickCamCenter = new THREE.Vector3();
+  let jumpPickCamYaw = 0;
+  let jumpPickCamPitch = 0.25;
+  let jumpPickCamDist = 140;
+  let jumpPickDragging = false;
+  let jumpPickDragMoved = false;
+  let jumpPickDownX = 0;
+  let jumpPickDownY = 0;
+  let jumpPickLastX = 0;
+  let jumpPickLastY = 0;
+  let jumpPickWasControlsEnabled = true;
+  const _jumpPickPlane = new THREE.Plane();
+  const _jumpPickHit = new THREE.Vector3();
+  const _jumpPickCamDir = new THREE.Vector3();
+  const _jumpPickCamRight = new THREE.Vector3();
+  const _jumpPickCamUp = new THREE.Vector3();
+  const _jumpPickLastPt = new THREE.Vector2(0.5, 0.5);
+
+  function notifyJumpPickState() {
+    callbacks.onJumpPickStateChange?.({
+      active: jumpPickActive,
+      target: jumpPickTarget,
+      distance: Math.round(jumpPickDistance),
+      safe: jumpPickSafe,
+      placed: jumpPickPlaced,
+      coords: {
+        x: Math.round(jumpPickPos.x),
+        y: Math.round(jumpPickPos.y),
+        z: Math.round(jumpPickPos.z),
+      },
+    });
+  }
+
+  function applyJumpPickCamera() {
+    const cosP = Math.cos(jumpPickCamPitch);
+    camera.position.set(
+      jumpPickCamCenter.x + Math.sin(jumpPickCamYaw) * cosP * jumpPickCamDist,
+      jumpPickCamCenter.y + Math.sin(jumpPickCamPitch) * jumpPickCamDist,
+      jumpPickCamCenter.z + Math.cos(jumpPickCamYaw) * cosP * jumpPickCamDist,
+    );
+    camera.up.set(0, 1, 0);
+    camera.lookAt(jumpPickCamCenter);
+    camera.updateMatrixWorld(true);
+  }
+
+  function updateJumpPickFromScreen(clientX: number, clientY: number) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    _jumpPickLastPt.set(clientX, clientY);
+    updatePointerNdc(clientX, clientY);
+    raycaster.setFromCamera(_pointerNdc, camera);
+    camera.getWorldDirection(_jumpPickCamDir);
+    const anchor = _playerJumpTmpA.copy(camera.position).addScaledVector(_jumpPickCamDir, jumpPickDistance);
+    _jumpPickPlane.setFromNormalAndCoplanarPoint(_playerJumpTmpB.copy(_jumpPickCamDir).negate(), anchor);
+    if (!raycaster.ray.intersectPlane(_jumpPickPlane, _jumpPickHit)) {
+      _jumpPickHit.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, jumpPickDistance);
+    }
+    jumpPickPos.copy(_jumpPickHit);
+    jumpPickSafe = isPositionSafeFromBlackHoles(jumpPickPos);
+    jumpMarkerMesh.visible = true;
+    jumpMarkerMesh.position.copy(jumpPickPos);
+    jumpMarkerMesh.quaternion.copy(camera.quaternion);
+    const markerScale = THREE.MathUtils.clamp(jumpPickDistance * 0.14, 7.5, 34.0);
+    jumpMarkerMesh.scale.setScalar(markerScale);
+    jumpMarkerMat.uniforms.uColor.value.setHex(jumpPickSafe ? 0x38bdf8 : 0xf97316);
+    jumpMarkerMat.uniforms.uSafe.value = jumpPickSafe ? 1.0 : 0.0;
+    notifyJumpPickState();
+  }
+
+  function startJumpPointPick(target: 'station' | 'player') {
+    jumpPickActive = true;
+    jumpPickTarget = target;
+    jumpPickPlaced = false;
+    jumpPickDistance = target === 'station' ? 160 : 120;
+    jumpPickDragging = false;
+    jumpPickDragMoved = false;
+    pressedCodes.clear();
+    playerWarpCharge = 0;
+    jumpPickWasControlsEnabled = controls.enabled;
+    controls.enabled = false;
+
+    // Seed free-angle spherical orbit directly from the CURRENT camera view (never lock to station angle!)
+    camera.getWorldDirection(_jumpPickCamDir);
+    const fallbackCenter = target === 'station' && stationSystem.isDeployed()
+      ? stationSystem.getPosition()
+      : config.pilotMode
+        ? playerPos
+        : bh1Pos;
+    const distToFallback = THREE.MathUtils.clamp(camera.position.distanceTo(fallbackCenter), 36, 480);
+    jumpPickCamCenter.copy(camera.position).addScaledVector(_jumpPickCamDir, Math.min(distToFallback, 180));
+    _playerJumpTmpA.copy(camera.position).sub(jumpPickCamCenter);
+    jumpPickCamDist = THREE.MathUtils.clamp(_playerJumpTmpA.length(), 28, 760);
+    jumpPickCamYaw = Math.atan2(_playerJumpTmpA.x, _playerJumpTmpA.z);
+    jumpPickCamPitch = Math.asin(THREE.MathUtils.clamp(_playerJumpTmpA.y / Math.max(jumpPickCamDist, 0.01), -0.96, 0.96));
+
+    jumpMarkerMesh.visible = false;
+    renderer.domElement.style.cursor = 'crosshair';
+    notifyJumpPickState();
+  }
+
+  function confirmJumpPointPick() {
+    if (!jumpPickActive || !jumpPickPlaced) return;
+    const dest: JumpDestinationSpec = {
+      kind: 'point',
+      pos: { x: jumpPickPos.x, y: jumpPickPos.y, z: jumpPickPos.z },
+    };
+    const t = jumpPickTarget;
+    cancelJumpPointPick();
+    if (t === 'station') {
+      stationSystem.handleCommand(
+        { type: 'open_jump_portal', spec: dest },
+        camera,
+        bh1Pos,
+        HORIZON_CAPTURE_BASE * currentBhScale,
+      );
+    } else {
+      startPlayerJumpPortal(dest);
+    }
+  }
+
+  function cancelJumpPointPick() {
+    if (!jumpPickActive) return;
+    jumpPickActive = false;
+    jumpPickPlaced = false;
+    jumpPickDragging = false;
+    jumpPickDragMoved = false;
+    pressedCodes.clear();
+    jumpMarkerMesh.visible = false;
+    controls.enabled = jumpPickWasControlsEnabled && !config.freeCameraMode && !config.pilotMode && !config.stationMode;
+    renderer.domElement.style.cursor = config.pilotMode ? 'crosshair' : 'pointer';
+    notifyJumpPickState();
+  }
+
   syncPlayerShipEvolutionMeshes(false);
   syncFortressEscortsForLevel(true);
+  syncPlayerShieldStats(true);
 
   function stopPilotShip() {
     playerSpeed = 0;
@@ -16961,21 +19518,18 @@ export function initBlackHoleScene(
 
     if (playerCruiserLevel > prevCruiserLv || playerFortressLevel > prevFortressLv) {
       leveledUp = true;
-      const prevMax = getPlayerMaxHpForClass(
-        config.pilotShipClass,
-        config.pilotShipClass === 'fortress' ? prevFortressLv : prevCruiserLv,
-      );
+      const prevLv = config.pilotShipClass === 'fortress' ? prevFortressLv : prevCruiserLv;
+      const prevMax = getPlayerMaxHpForClass(config.pilotShipClass, prevLv);
       const nextMax = getPlayerMaxHp();
       playerHp = Math.min(nextMax, playerHp + Math.max(0, nextMax - prevMax));
       syncPlayerShipEvolutionMeshes(true);
-      if (playerFortressLevel > prevFortressLv && prevFortressLv < 20) {
-        syncFortressEscortsForLevel(true);
-      }
+      syncFortressEscortsForLevel(true);
+      syncPlayerShieldStats(false, getPlayerShieldEvoTier(prevLv));
       if (config.pilotMode) {
         triggerShockwave(
           playerPos,
           config.pilotShipClass === 'fortress' ? 0xfacc15 : 0x38bdf8,
-          config.pilotShipClass === 'fortress' ? 18.0 : 10.5,
+          config.pilotShipClass === 'fortress' ? 8.8 : 5.4,
           0.78,
         );
         emitCollisionBurst(playerPos, 1.0, 0.88, 0.35, 36, 4.8, 0.58);
@@ -16995,8 +19549,8 @@ export function initBlackHoleScene(
 
   function getPlayerWeaponPowerMult(): number {
     return config.pilotShipClass === 'fortress'
-      ? 1 + (Math.min(playerFortressLevel, 20) - 1) * 0.16
-      : 1 + (Math.min(playerCruiserLevel, 10) - 1) * 0.22;
+      ? 1 + (Math.min(playerFortressLevel, 35) - 1) * 0.16
+      : 1 + (Math.min(playerCruiserLevel, 35) - 1) * 0.18;
   }
 
   function applyDamageToPlayer(
@@ -17007,13 +19561,77 @@ export function initBlackHoleScene(
   ) {
     if (!config.pilotMode || playerInvulnTimer > 0 || amount <= 0) return;
     const isFortress = config.pilotShipClass === 'fortress';
+    const activeLv = getActivePlayerLevel();
+    if (!forceHullBypass) {
+      playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+    }
     const armorMult = isFortress
-      ? 1 / (1 + (Math.min(playerFortressLevel, 20) - 1) * 0.06)
-      : 1 / (1 + (Math.min(playerCruiserLevel, 10) - 1) * 0.08);
-    const mitigated = amount * armorMult;
+      ? 1 / (1 + (Math.min(playerFortressLevel, 35) - 1) * 0.06)
+      : 1 / (1 + (Math.min(playerCruiserLevel, 35) - 1) * 0.065);
+    let mitigated = amount * armorMult;
 
-    if (isFortress && !forceHullBypass) {
-      const targetEscorts = getFortressEscortCount(playerFortressLevel);
+    // 1. Toggleable Multi-Layer Evolving Honeycomb Shield Absorption
+    if (config.pilotShieldEnabled && !forceHullBypass && playerShieldRechargeTimer <= 0) {
+      const enabledLayers = THREE.MathUtils.clamp(config.pilotShieldLayers ?? 2, 1, PLAYER_SHIELD_MAX_LAYERS);
+      const evoTier = getPlayerShieldEvoTier(activeLv);
+      const shieldMitigation = 1 / (1 + evoTier * 0.14 + (enabledLayers - 1) * 0.10);
+      let remaining = mitigated * shieldMitigation;
+
+      for (let li = enabledLayers - 1; li >= 0 && remaining > 0; li--) {
+        const layer = playerShieldLayersState[li];
+        if (layer.hp <= 0) continue;
+
+        if (sourcePos) {
+          layer.interceptDir.copy(sourcePos).sub(playerPos);
+          if (layer.interceptDir.lengthSq() > 0.0001) {
+            layer.interceptDir.normalize();
+          } else {
+            layer.interceptDir.set(0, 0, 1);
+          }
+        } else {
+          layer.interceptDir.set(0, 0, 1);
+        }
+        layer.interceptTimer = 1.15;
+        layer.hitFlash = 1.0;
+
+        const shieldVisualR = (isFortress ? 6.8 : 1.08) + li * (isFortress ? 1.45 : 0.34);
+        _playerVecA.copy(playerPos).addScaledVector(layer.interceptDir, shieldVisualR);
+        emitCollisionBurst(_playerVecA, 0.32, 0.85, 1.0, 10, 2.8, 0.24);
+
+        if (layer.hp >= remaining) {
+          layer.hp -= remaining;
+          remaining = 0;
+        } else {
+          remaining -= layer.hp;
+          layer.hp = 0;
+          triggerShockwave(_playerVecA, PLAYER_SHIELD_LAYER_PALETTES[li][0], isFortress ? 5.8 : 2.8, 0.42);
+        }
+      }
+
+      playerSinceLastHit = 0;
+      if (remaining <= 0) {
+        emitStats(false);
+        return;
+      }
+
+      // All active shield layers collapsed -> start recharge cooldown and pass leftover damage onward
+      let anyLayerUp = false;
+      for (let li = 0; li < enabledLayers; li++) {
+        if (playerShieldLayersState[li].hp > 0) {
+          anyLayerUp = true;
+          break;
+        }
+      }
+      if (!anyLayerUp) {
+        playerShieldRechargeTimer = Math.max(2.6, 5.8 - evoTier * 0.42);
+        triggerShockwave(playerPos, 0x38bdf8, isFortress ? 7.6 : 3.6, 0.56);
+      }
+      mitigated = remaining;
+    }
+
+    // 2. Loyal Escort Perimeter Interception (Cruiser & Fortress)
+    if (!forceHullBypass && config.pilotEscortsEnabled) {
+      const targetEscorts = getEscortCountForClass(config.pilotShipClass, activeLv);
       let aliveCount = 0;
       let nearestGuard: PlayerEscortShip | null = null;
       let bestGuardScore = Infinity;
@@ -17034,24 +19652,27 @@ export function initBlackHoleScene(
       }
 
       if (aliveCount > 0) {
+        const breachRadius = isFortress ? 7.8 : 3.4;
         let breachedLine = false;
         if (sourcePos) {
           const dSource = _playerVecA.copy(sourcePos).sub(playerPos).length();
-          if (dSource <= 7.8) {
+          if (dSource <= breachRadius) {
             breachedLine = true;
           }
         }
-        // Outside breach radius (7.8 units), guarding escorts intercept incoming attacks first
+        // Outside breach radius, guarding escorts intercept incoming attacks first
         if (!breachedLine && nearestGuard) {
-          nearestGuard.hp -= mitigated * 0.88;
+          nearestGuard.hp -= mitigated * 0.72;
           playerSinceLastHit = 0;
           emitCollisionBurst(nearestGuard.pos, 0.45, 0.9, 1.0, 10, 2.5, 0.28);
           if (nearestGuard.hp <= 0) {
             nearestGuard.hp = 0;
             nearestGuard.alive = false;
-            nearestGuard.respawnTimer = 8.5;
+            nearestGuard.respawnTimer = 8.0;
+            nearestGuard.state = 'formation';
+            nearestGuard.targetShip = null;
             nearestGuard.mesh.visible = false;
-            triggerExplosion(nearestGuard.pos, 0.85, {
+            triggerExplosion(nearestGuard.pos, isFortress ? 0.85 : 0.48, {
               coreHex: 0xffffff,
               midHex: 0x38bdf8,
               edgeHex: 0x0f172a,
@@ -17065,9 +19686,9 @@ export function initBlackHoleScene(
           emitStats(false);
           return;
         }
-        // Even on an unblocked glancing hit while escorts hold perimeter, hull cannot die until breached or escorts wiped
+        // Even on an unblocked glancing hit while escorts hold perimeter, hull takes reduced damage
         if (!breachedLine) {
-          playerHp = Math.max(1, playerHp - mitigated * 0.45);
+          playerHp = Math.max(1, playerHp - mitigated * 0.35);
           playerSinceLastHit = 0;
           playerDamageFlashTimer = 0.26;
           emitStats(false);
@@ -17112,12 +19733,18 @@ export function initBlackHoleScene(
       playerBank = 0;
       playerWarpCharge = 0;
       playerPlasmaBurstTimer = 0;
+      playerIonPreFireTimer = 0;
       playerIonBeamTimer = 0;
+      pilotIonMuzzleRig.group.visible = false;
+      pilotIonMuzzleRig.hullLight.intensity = 0;
+      pilotIonAfterglowPool.clear();
       ionBeamGroup.visible = false;
       ionBeamImpactGroup.visible = false;
+      ionImpactLight.intensity = 0;
       ionImpactActive = false;
       playerHp = getPlayerMaxHp();
       syncFortressEscortsForLevel(true);
+      syncPlayerShieldStats(true);
       playerInvulnTimer = 2.4;
     }
     emitStats(false);
@@ -17133,6 +19760,13 @@ export function initBlackHoleScene(
       destroyBodyFromFleetCombat(body, null);
       awardPlayerXp(xpReward);
     } else {
+      planetExplosionSystem.emitPlanetImpactSpall(
+        body.pos,
+        body.vel,
+        body.radius,
+        0xff8c24,
+        hitGain >= 2 ? 1.25 : 0.85,
+      );
       markCatalogDirty();
     }
   }
@@ -17145,7 +19779,7 @@ export function initBlackHoleScene(
     bomb.active = false;
     bomb.mesh.visible = false;
     triggerNovaBlast(bomb.pos, blastScale, blastColor);
-    triggerShockwave(bomb.pos, blastColor, 13.5 * blastScale, 0.88);
+    triggerShockwave(bomb.pos, blastColor, Math.min(5.4 * blastScale, 9.2), 0.78);
     triggerExplosion(bomb.pos, 3.8 * blastScale, {
       coreHex: 0xf5feff,
       midHex: blastColor,
@@ -17187,6 +19821,7 @@ export function initBlackHoleScene(
           if (b.collisionHits >= b.maxHits) {
             destroyBodyFromFleetCombat(b, bomb.ownerHomeBodyId);
           } else {
+            planetExplosionSystem.emitPlanetImpactSpall(b.pos, b.vel, b.radius, blastColor, 1.15);
             markCatalogDirty();
           }
         } else {
@@ -17198,6 +19833,27 @@ export function initBlackHoleScene(
     if (isFleetBomb && config.pilotMode && playerInvulnTimer <= 0) {
       if (_playerVecA.copy(playerPos).sub(bomb.pos).lengthSq() <= blastRadSq) {
         applyDamageToPlayer(48, bomb.pos, blastColor);
+      }
+    }
+
+    if (!isFleetBomb && stationSystem.isDeployed()) {
+      const rel = config.stationConfig?.playerRelation ?? 'ally';
+      if (rel === 'enemy' || rel === 'neutral') {
+        const stHitR = blastR + stationSystem.getHitRadius();
+        if (_playerVecA.copy(stationSystem.getPosition()).sub(bomb.pos).lengthSq() <= stHitR * stHitR) {
+          stationSystem.applyIncomingDamage(
+            (isFortress ? 4600 : 3200) * getPlayerWeaponPowerMult(),
+            bomb.pos,
+            'Bom Nova tàu người chơi',
+            '__player__',
+          );
+        }
+        stationSystem.damageFortressesSplash(
+          bomb.pos,
+          blastR,
+          (isFortress ? 4200 : 2800) * getPlayerWeaponPowerMult(),
+          'Bom Nova tàu người chơi',
+        );
       }
     }
 
@@ -17219,16 +19875,21 @@ export function initBlackHoleScene(
         continue;
       }
       for (let s = fl.ships.length - 1; s >= 0; s--) {
-        if (_playerVecA.copy(fl.ships[s].pos).sub(bomb.pos).lengthSq() <= blastRadSq) {
-          fl.ships[s].hp -= isFleetBomb
+        const sh = fl.ships[s];
+        if (sh.hp <= 0) continue;
+        if (_playerVecA.copy(sh.pos).sub(bomb.pos).lengthSq() <= blastRadSq) {
+          sh.hp -= isFleetBomb
             ? bomb.damagePower
-            : (isFortress ? 360 : 240) * getPlayerWeaponPowerMult();
+            : Math.max(
+                (isFortress ? 3600 : 2600) * getPlayerWeaponPowerMult(),
+                sh.maxHp * (sh.isMothership ? 0.72 : 1.25),
+              );
           if (isFleetBomb && bomb.ownerHomeBodyId) {
-            fl.ships[s].lastAttackerHomeBodyId = bomb.ownerHomeBodyId;
-            fl.ships[s].lastAttackerFleetId = bomb.ownerFleetId;
+            sh.lastAttackerHomeBodyId = bomb.ownerHomeBodyId;
+            sh.lastAttackerFleetId = bomb.ownerFleetId;
           }
-          if (fl.ships[s].hp <= 0) {
-            const wasMother = fl.ships[s].isMothership;
+          if (sh.hp <= 0) {
+            const wasMother = sh.isMothership;
             if (!isFleetBomb) {
               recordPlayerShipKill(wasMother);
             } else {
@@ -17268,26 +19929,32 @@ export function initBlackHoleScene(
     _playerVecB.set(1, 0, 0).applyQuaternion(_playerQuat).normalize();
 
     plasmaAlternator = (plasmaAlternator + 1) % 2;
-    const sides = isFortress
-      ? plasmaAlternator === 0
-        ? [-0.95, 0.95, -2.15, 2.15]
-        : [-1.45, 1.45, -3.1, 3.1]
-      : plasmaAlternator === 0
-        ? [-0.15, 0.15]
-        : [-0.27, 0.27];
-    const fwdDist = isFortress
-      ? plasmaAlternator === 0
-        ? 4.4
-        : 2.6
-      : plasmaAlternator === 0
-        ? 0.54
-        : 0.42;
     const boltColor = plasmaAlternator === 0 ? 0x22d3ee : 0x38bdf8;
-    const maxRange = isFortress ? 88 : 68;
+    const maxRange = isFortress ? 150 : 115;
     const aimPoint = _playerLookGoal.copy(playerPos).addScaledVector(_playerForward, maxRange - 2);
 
-    for (const side of sides) {
-      _playerVecA.copy(playerPos).addScaledVector(_playerForward, fwdDist).addScaledVector(_playerVecB, side);
+    // Sync world matrices so every rotating turret barrel reports its exact 3D tip
+    playerShipGroup.updateMatrixWorld(true);
+    const activeCustom = isFortress
+      ? fortressCustomRoot.visible
+        ? fortressCustomHandle
+        : null
+      : cruiserCustomRoot.visible
+        ? cruiserCustomHandle
+        : null;
+    const activeMuzzles =
+      !isFortress && cruiserGunmetalSpecialRoot.visible && cruiserGunmetalSpecialMuzzles.length > 0
+        ? cruiserGunmetalSpecialMuzzles
+        : !isFortress && cruiserFighterSpecialRoot.visible && cruiserFighterSpecialMuzzles.length > 0
+          ? cruiserFighterSpecialMuzzles
+          : activeCustom && activeCustom.muzzleMarkers.length > 0
+            ? activeCustom.muzzleMarkers
+            : isFortress
+              ? classicFortressMuzzles
+              : classicCruiserMuzzles;
+
+    for (let mi = 0; mi < activeMuzzles.length; mi++) {
+      activeMuzzles[mi].getWorldPosition(_playerVecA);
       emitSpark(
         _playerVecA.x,
         _playerVecA.y,
@@ -17302,55 +19969,163 @@ export function initBlackHoleScene(
         0.24,
       );
 
-      let hitTarget: THREE.Vector3 | null = null;
+      // Find the SINGLE closest hit across planets, fleet ships, and the Space Station
+      // so a planet behind a fleet ship never blocks shots meant for the ship!
       let bestT = maxRange;
+      let hitBody: DynamicBodySpec | null = null;
+      let hitFleetIdx = -1;
+      let hitShipIdx = -1;
+      let hitStationDist = -1;
+
+      // Converge bolt ray slightly toward the crosshair aimPoint for accurate hit detection on Fortress/Cruiser
+      _fleetVecC.copy(aimPoint).sub(_playerVecA);
+      const rayLen = _fleetVecC.length();
+      if (rayLen > 0.001) _fleetVecC.divideScalar(rayLen);
+      else _fleetVecC.copy(_playerForward);
+
       for (let i = 0; i < dynamicBodies.length; i++) {
         const b = dynamicBodies[i];
         if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0) continue;
-        const dAlong = _fleetVecA.copy(b.pos).sub(_playerVecA).dot(_playerForward);
+        const dAlong = _fleetVecA.copy(b.pos).sub(_playerVecA).dot(_fleetVecC);
         if (dAlong > 0 && dAlong < bestT) {
-          const perpSq = _fleetVecA.addScaledVector(_playerForward, -dAlong).lengthSq();
+          const perpSq = _fleetVecA.addScaledVector(_fleetVecC, -dAlong).lengthSq();
           const hitR = b.radius + (isFortress ? 1.15 : 0.42);
           if (perpSq <= hitR * hitR) {
             bestT = dAlong;
-            hitTarget = b.pos;
-            emitCollisionBurst(b.pos, 0.35, 0.9, 1.0, 8, 2.4, 0.26);
-            damageBodyFromPlayer(b, 1);
+            hitBody = b;
+            hitFleetIdx = -1;
+            hitShipIdx = -1;
+            hitStationDist = -1;
           }
         }
       }
-      if (!hitTarget) {
-        for (let f = activeFleets.length - 1; f >= 0; f--) {
-          const fl = activeFleets[f];
-          for (let s = fl.ships.length - 1; s >= 0; s--) {
-            const sh = fl.ships[s];
-            const dAlong = _fleetVecA.copy(sh.pos).sub(_playerVecA).dot(_playerForward);
-            if (dAlong > 0 && dAlong < bestT) {
-              const perpSq = _fleetVecA.addScaledVector(_playerForward, -dAlong).lengthSq();
-              const hitR = sh.radius + (isFortress ? 1.1 : 0.42);
-              if (perpSq <= hitR * hitR) {
-                bestT = dAlong;
-                hitTarget = sh.pos;
-                sh.hp -= (isFortress ? 82 : 54) * getPlayerWeaponPowerMult();
-                emitCollisionBurst(sh.pos, 0.4, 0.88, 1.0, 12, 2.6, 0.3);
-                if (sh.hp <= 0) {
-                  recordPlayerShipKill(sh.isMothership);
-                  destroyShipWithBurst(fl, s, fl.colorHex);
+
+      for (let f = activeFleets.length - 1; f >= 0; f--) {
+        const fl = activeFleets[f];
+        for (let s = fl.ships.length - 1; s >= 0; s--) {
+          const sh = fl.ships[s];
+          if (sh.hp <= 0) continue;
+          const dAlong = _fleetVecA.copy(sh.pos).sub(_playerVecA).dot(_fleetVecC);
+          if (dAlong > -sh.radius * 0.5 && dAlong < bestT) {
+            const clampedAlong = Math.max(0, dAlong);
+            const perpSq = _fleetVecA.addScaledVector(_fleetVecC, -clampedAlong).lengthSq();
+            const shieldPad = sh.hasShield && sh.shieldRechargeTimer <= 0 && sh.shieldBlocks > 0 ? 0.65 : 0.0;
+            const hitR = sh.radius + shieldPad + (isFortress ? 2.1 : 1.25) + clampedAlong * 0.028;
+            if (perpSq <= hitR * hitR) {
+              bestT = clampedAlong;
+              hitBody = null;
+              hitFleetIdx = f;
+              hitShipIdx = s;
+              hitStationDist = -1;
+            }
+          }
+        }
+      }
+
+      if (stationSystem.isDeployed()) {
+        const rel = config.stationConfig?.playerRelation ?? 'ally';
+        if (rel === 'enemy' || rel === 'neutral') {
+          const stPos = stationSystem.getPosition();
+          const dAlong = _fleetVecA.copy(stPos).sub(_playerVecA).dot(_fleetVecC);
+          if (dAlong > 0 && dAlong < bestT) {
+            const perpSq = _fleetVecA.addScaledVector(_fleetVecC, -dAlong).lengthSq();
+            const stHitR = stationSystem.getHitRadius() + (isFortress ? 1.2 : 0.6);
+            if (perpSq <= stHitR * stHitR) {
+              const hitDist = Math.max(0, dAlong - stationSystem.getHitRadius() * 0.88);
+              if (hitDist < bestT) {
+                bestT = hitDist;
+                hitBody = null;
+                hitFleetIdx = -1;
+                hitShipIdx = -1;
+                hitStationDist = hitDist;
+              }
+            }
+          }
+          const forts = stationSystem.getAliveFortresses();
+          for (let fi = 0; fi < forts.length; fi++) {
+            const ft = forts[fi];
+            const fAlong = _fleetVecA.copy(ft.pos).sub(_playerVecA).dot(_fleetVecC);
+            if (fAlong > 0 && fAlong < bestT) {
+              const fPerpSq = _fleetVecA.addScaledVector(_fleetVecC, -fAlong).lengthSq();
+              const fHitR = ft.radius + (isFortress ? 1.4 : 0.8);
+              if (fPerpSq <= fHitR * fHitR) {
+                const fHitDist = Math.max(0, fAlong - ft.radius * 0.6);
+                if (fHitDist < bestT) {
+                  stationSystem.damageFortress(
+                    ft.index,
+                    (isFortress ? 580 : 360) * getPlayerWeaponPowerMult(),
+                    ft.pos,
+                    'Pháo Plasma tàu người chơi',
+                  );
                 }
               }
             }
           }
         }
       }
-      spawnLaserBolt(_playerVecA, hitTarget ?? aimPoint, boltColor, 96.0, isFortress ? 1.55 : 0.56);
+
+      let hitTarget: THREE.Vector3 | null = null;
+      if (hitFleetIdx >= 0 && hitShipIdx >= 0) {
+        const fl = activeFleets[hitFleetIdx];
+        const sh = fl?.ships[hitShipIdx];
+        if (fl && sh && sh.hp > 0) {
+          playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+          sh.playerPlasmaHits = (sh.playerPlasmaHits ?? 0) + 1;
+          const plasmaDmg = Math.max(
+            (isFortress ? 820 : 560) * getPlayerWeaponPowerMult(),
+            sh.maxHp * (sh.isMothership ? 0.17 : 0.34),
+          );
+          const blocked = tryAbsorbFleetShieldHit(sh, _playerVecA, 'plasma', true);
+          if (blocked) {
+            const standOff = sh.radius * (sh.isMothership ? 2.45 : 2.35);
+            _shieldDirTmp.copy(_playerVecA).sub(sh.pos);
+            if (_shieldDirTmp.lengthSq() > 0.0001) {
+              _shieldDirTmp.normalize();
+            } else {
+              _shieldDirTmp.copy(_fleetVecC).negate();
+            }
+            _fleetVecB.copy(sh.pos).addScaledVector(_shieldDirTmp, standOff);
+            hitTarget = _fleetVecB;
+            // Player plasma punches decisively through shields (85%) on the struck individual ship only
+            sh.hp -= plasmaDmg * 0.85;
+          } else {
+            hitTarget = sh.pos;
+            sh.hp -= plasmaDmg;
+            emitCollisionBurst(sh.pos, 0.4, 0.88, 1.0, 12, 2.6, 0.3);
+          }
+          const maxPlasmaHits = sh.isMothership ? 6 : 3;
+          if (sh.hp <= 0 || sh.playerPlasmaHits >= maxPlasmaHits) {
+            recordPlayerShipKill(sh.isMothership);
+            destroyShipWithBurst(fl, hitShipIdx, fl.colorHex);
+          }
+        }
+      } else if (hitStationDist >= 0) {
+        _fleetVecB.copy(_playerVecA).addScaledVector(_fleetVecC, hitStationDist);
+        hitTarget = _fleetVecB;
+        playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+        stationSystem.applyIncomingDamage(
+          (isFortress ? 720 : 480) * getPlayerWeaponPowerMult(),
+          _fleetVecB,
+          'Pháo Plasma tàu người chơi',
+          '__player__',
+        );
+        emitCollisionBurst(_fleetVecB, 0.4, 0.88, 1.0, 10, 2.8, 0.34);
+      } else if (hitBody) {
+        hitTarget = hitBody.pos;
+        emitCollisionBurst(hitBody.pos, 0.35, 0.9, 1.0, 8, 2.4, 0.26);
+        damageBodyFromPlayer(hitBody, 1);
+      }
+      spawnLaserBolt(_playerVecA, hitTarget ?? aimPoint, boltColor, 145.0, isFortress ? 1.55 : 0.56, true);
     }
     emitStats(false);
   }
 
   function applyIonBeamSweepDamage() {
     const isFortress = config.pilotShipClass === 'fortress';
+    const ionTier = config.ionCannonGraphics ?? DEFAULT_ION_CANNON_GRAPHICS_TIER;
+    const ionPreset = ION_CANNON_PRESETS[ionTier];
     const beamRange = isFortress ? 220.0 : 165.0;
-    const hitPad = isFortress ? 2.35 : 0.95;
+    const hitPad = (isFortress ? 4.2 : 2.5) * ionPreset.coreThicknessScale;
     _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
     _playerQuat.setFromEuler(_playerEuler);
     _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
@@ -17363,15 +20138,16 @@ export function initBlackHoleScene(
       const b = dynamicBodies[i];
       if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') continue;
       const dAlong = _fleetVecA.copy(b.pos).sub(playerPos).dot(_playerForward);
-      if (dAlong > 0 && dAlong < beamRange) {
-        const perpSq = _fleetVecA.addScaledVector(_playerForward, -dAlong).lengthSq();
-        const hitR = b.radius + hitPad;
+      if (dAlong >= -b.radius * 0.75 && dAlong < beamRange) {
+        const clampAlong = THREE.MathUtils.clamp(dAlong, 0, beamRange);
+        const perpSq = _fleetVecA.addScaledVector(_playerForward, -clampAlong).lengthSq();
+        const hitR = b.radius + hitPad + clampAlong * 0.022;
         if (perpSq <= hitR * hitR) {
-          if (dAlong < bestHitDist) {
-            bestHitDist = dAlong;
+          if (clampAlong < bestHitDist) {
+            bestHitDist = clampAlong;
             ionImpactPos
               .copy(playerPos)
-              .addScaledVector(_playerForward, dAlong)
+              .addScaledVector(_playerForward, clampAlong)
               .lerp(b.pos, 0.35);
             ionImpactScale = Math.max(0.78, Math.min(2.6, b.radius * 1.25));
             ionImpactActive = true;
@@ -17380,33 +20156,133 @@ export function initBlackHoleScene(
           if (Math.random() < 0.42) {
             triggerShockwave(b.pos, 0x38bdf8, Math.max(b.radius * 2.6, 1.6), 0.38);
           }
-          damageBodyFromPlayer(b, isFortress ? 2 : 1);
+          const baseIonHits = isFortress ? 4 : 2;
+          const pctIonHits = Math.ceil(b.maxHits * (isFortress ? 0.18 : 0.13));
+          damageBodyFromPlayer(b, Math.max(baseIonHits, pctIonHits));
           statsChanged = true;
         }
       }
     }
+    const ionBeamOrigin = _playerJumpTmpA
+      .copy(playerPos)
+      .addScaledVector(_playerForward, isFortress ? 5.8 : 0.48);
+    // Strict visual Ion Beam radius — hits ONLY individual ships actually intersecting the beam line!
+    const ionBeamLineR = (isFortress ? 1.85 : 0.68) * ionPreset.coreThicknessScale;
     for (let f = activeFleets.length - 1; f >= 0; f--) {
       const fl = activeFleets[f];
       for (let s = fl.ships.length - 1; s >= 0; s--) {
         const sh = fl.ships[s];
-        const dAlong = _fleetVecA.copy(sh.pos).sub(playerPos).dot(_playerForward);
-        if (dAlong > 0 && dAlong < beamRange) {
-          const perpSq = _fleetVecA.addScaledVector(_playerForward, -dAlong).lengthSq();
-          const hitR = sh.radius + hitPad + 0.15;
+        if (sh.hp <= 0) continue;
+        const dAlong = _fleetVecA.copy(sh.pos).sub(ionBeamOrigin).dot(_playerForward);
+        if (dAlong > -sh.radius * 0.5 && dAlong < beamRange) {
+          const clampedAlong = Math.max(0, dAlong);
+          const perpSq = _fleetVecA.addScaledVector(_playerForward, -clampedAlong).lengthSq();
+          const shieldPad =
+            sh.hasShield && sh.shieldRechargeTimer <= 0 && sh.shieldBlocks > 0 ? sh.radius * 0.45 : 0.0;
+          const hitR = sh.radius + ionBeamLineR + shieldPad;
           if (perpSq <= hitR * hitR) {
-            if (dAlong < bestHitDist) {
-              bestHitDist = dAlong;
-              ionImpactPos.copy(sh.pos);
-              ionImpactScale = Math.max(0.68, sh.radius * 2.1);
-              ionImpactActive = true;
+            playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+            sh.playerIonHits = (sh.playerIonHits ?? 0) + 1;
+            const rawIonDmg = Math.max(
+              (isFortress ? 1800 : 1250) * getPlayerWeaponPowerMult(),
+              sh.maxHp * 0.35,
+            );
+            const blocked = tryAbsorbFleetShieldHit(sh, ionBeamOrigin, 'ion', true);
+            if (blocked) {
+              const standOff = sh.radius * (sh.isMothership ? 2.45 : 2.35);
+              _shieldDirTmp.copy(ionBeamOrigin).sub(sh.pos);
+              if (_shieldDirTmp.lengthSq() > 0.0001) {
+                _shieldDirTmp.normalize();
+              } else {
+                _shieldDirTmp.copy(_playerForward).negate();
+              }
+              if (clampedAlong < bestHitDist) {
+                bestHitDist = clampedAlong;
+                ionImpactPos.copy(sh.pos).addScaledVector(_shieldDirTmp, standOff);
+                ionImpactScale = Math.max(0.72, sh.radius * 2.4);
+                ionImpactActive = true;
+              }
+              sh.hp -= rawIonDmg;
+              emitCollisionBurst(
+                _fleetVecB.copy(sh.pos).addScaledVector(_shieldDirTmp, standOff),
+                0.45,
+                0.88,
+                1.0,
+                6,
+                2.2,
+                0.24,
+              );
+            } else {
+              if (clampedAlong < bestHitDist) {
+                bestHitDist = clampedAlong;
+                ionImpactPos.copy(sh.pos);
+                ionImpactScale = Math.max(0.68, sh.radius * 2.1);
+                ionImpactActive = true;
+              }
+              sh.hp -= rawIonDmg;
+              emitCollisionBurst(sh.pos, 0.55, 0.94, 1.0, 10, 3.1, 0.3);
             }
-            sh.hp -= (isFortress ? 185 : 125) * getPlayerWeaponPowerMult();
-            emitCollisionBurst(sh.pos, 0.55, 0.94, 1.0, 10, 3.1, 0.3);
-            if (sh.hp <= 0) {
+            // Individual ship strictly dies after max 3 hits on the Ion Beam line (never invincible, never splashes off-beam ships)
+            if (sh.hp <= 0 || sh.playerIonHits >= 3) {
               recordPlayerShipKill(sh.isMothership);
               destroyShipWithBurst(fl, s, fl.colorHex);
             }
             statsChanged = true;
+          }
+        }
+      }
+    }
+    if (stationSystem.isDeployed()) {
+      const rel = config.stationConfig?.playerRelation ?? 'ally';
+      if (rel === 'enemy' || rel === 'neutral') {
+        const stPos = stationSystem.getPosition();
+        const dAlong = _fleetVecA.copy(stPos).sub(playerPos).dot(_playerForward);
+        if (dAlong > 0 && dAlong < beamRange) {
+          const perpSq = _fleetVecA.addScaledVector(_playerForward, -dAlong).lengthSq();
+          const stHitR = stationSystem.getHitRadius() + hitPad;
+          if (perpSq <= stHitR * stHitR) {
+            playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+            const hitPt = _fleetVecB.copy(playerPos).addScaledVector(_playerForward, Math.max(0, dAlong - stationSystem.getHitRadius() * 0.72));
+            if (dAlong < bestHitDist) {
+              bestHitDist = dAlong;
+              ionImpactPos.copy(hitPt);
+              ionImpactScale = 2.6;
+              ionImpactActive = true;
+            }
+            stationSystem.applyIncomingDamage(
+              (isFortress ? 42000 : 28000) * getPlayerWeaponPowerMult(),
+              hitPt,
+              'Pháo Ion tàu người chơi',
+              '__player__',
+            );
+            emitCollisionBurst(hitPt, 0.45, 0.94, 1.0, 12, 3.8, 0.36);
+            statsChanged = true;
+          }
+        }
+        const forts = stationSystem.getAliveFortresses();
+        for (let fi = 0; fi < forts.length; fi++) {
+          const ft = forts[fi];
+          const fAlong = _fleetVecA.copy(ft.pos).sub(playerPos).dot(_playerForward);
+          if (fAlong > 0 && fAlong < beamRange) {
+            const fPerpSq = _fleetVecA.addScaledVector(_playerForward, -fAlong).lengthSq();
+            const fHitR = ft.radius + hitPad;
+            if (fPerpSq <= fHitR * fHitR) {
+              playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+              if (fAlong < bestHitDist) {
+                bestHitDist = fAlong;
+                ionImpactPos.copy(ft.pos);
+                ionImpactScale = Math.max(1.4, ft.radius * 0.65);
+                ionImpactActive = true;
+              }
+              stationSystem.damageFortress(
+                ft.index,
+                (isFortress ? 21000 : 14000) * getPlayerWeaponPowerMult(),
+                ft.pos,
+                'Pháo Ion tàu người chơi',
+              );
+              emitCollisionBurst(ft.pos, 0.45, 0.94, 1.0, 10, 3.4, 0.32);
+              statsChanged = true;
+            }
           }
         }
       }
@@ -17472,15 +20348,65 @@ export function initBlackHoleScene(
 
     if (config.pilotWeaponMode === 'missile_salvo') {
       playerFireCooldown = 0.95;
-      const candidates: Array<{ pos: THREE.Vector3; id: string | null }> = [];
+      const bodyCandidates: Array<{ id: string; score: number }> = [];
       for (let i = 0; i < dynamicBodies.length; i++) {
         const b = dynamicBodies[i];
         if (!b.group.visible || b.permanentlyAbsorbed || b.absorbedTimer > 0 || b.singularityForm !== 'none') continue;
-        const dAlong = _fleetVecA.copy(b.pos).sub(playerPos).dot(_playerForward);
-        if (dAlong > 1.5 && dAlong < 155) {
-          candidates.push({ id: b.id, pos: b.pos });
+        _fleetVecA.copy(b.pos).sub(playerPos);
+        const dist = _fleetVecA.length();
+        if (dist > 1.5 && dist < 175) {
+          const forwardDot = _fleetVecA.dot(_playerForward) / dist;
+          if (forwardDot > 0.35) {
+            bodyCandidates.push({
+              id: b.id,
+              score: dist * (1.35 - forwardDot * 0.85) * 1.28,
+            });
+          }
         }
       }
+      if (stationSystem.isDeployed()) {
+        const rel = config.stationConfig?.playerRelation ?? 'ally';
+        if (rel === 'enemy' || rel === 'neutral') {
+          const stPos = stationSystem.getPosition();
+          _fleetVecA.copy(stPos).sub(playerPos);
+          const dist = _fleetVecA.length();
+          if (dist > 4 && dist < 240) {
+            const forwardDot = _fleetVecA.dot(_playerForward) / dist;
+            if (forwardDot > 0.28) {
+              bodyCandidates.push({
+                id: 'station',
+                score: dist * (1.2 - forwardDot * 0.9),
+              });
+            }
+          }
+        }
+      }
+      bodyCandidates.sort((a, b) => a.score - b.score);
+
+      const shipCandidates: Array<{ ship: FleetShip; score: number }> = [];
+      for (let f = 0; f < activeFleets.length; f++) {
+        const fl = activeFleets[f];
+        for (let s = 0; s < fl.ships.length; s++) {
+          const sh = fl.ships[s];
+          if (sh.hp <= 0) continue;
+          _fleetVecA.copy(sh.pos).sub(playerPos);
+          const dSq = _fleetVecA.lengthSq();
+          if (dSq > 260 * 260 || dSq < 0.25) continue;
+          const dist = Math.sqrt(dSq);
+          const forwardDot = _fleetVecA.dot(_playerForward) / dist;
+          if (forwardDot > 0.1 || dist < 44.0) {
+            const score =
+              dist * (1.28 - Math.max(forwardDot, 0) * 0.92) * (sh.isMothership ? 0.86 : 1.0);
+            shipCandidates.push({ ship: sh, score });
+          }
+        }
+      }
+      shipCandidates.sort((a, b) => a.score - b.score);
+
+      const preferShips =
+        shipCandidates.length > 0 &&
+        (bodyCandidates.length === 0 || shipCandidates[0].score <= bodyCandidates[0].score * 1.15);
+
       const missileCount = isFortress ? 24 : 16;
       for (let m = 0; m < missileCount; m++) {
         const item = homingMissilePool.find((hm) => !hm.active) ?? homingMissilePool[m];
@@ -17493,7 +20419,7 @@ export function initBlackHoleScene(
         const fwdOff = (isFortress ? 2.45 : 0.18) - rackCol * (isFortress ? 0.34 : 0.04);
         item.active = true;
         item.age = 0;
-        item.maxAge = 4.1;
+        item.maxAge = 4.5;
         item.pos
           .copy(playerPos)
           .addScaledVector(_playerVecB, sideOffset)
@@ -17504,15 +20430,25 @@ export function initBlackHoleScene(
           .multiplyScalar(28.0)
           .addScaledVector(_playerVecB, sideSign * (3.4 + rackCol * 1.85))
           .addScaledVector(_playerVecC, 2.2 + rackRow * 2.4);
-        const pick = candidates.length > 0 ? candidates[m % candidates.length] : null;
-        item.targetBodyId = pick ? pick.id : null;
+
+        if (shipCandidates.length > 0 && (preferShips || m % 3 === 2)) {
+          item.targetShip = shipCandidates[m % shipCandidates.length].ship;
+          item.targetBodyId = null;
+        } else if (bodyCandidates.length > 0) {
+          item.targetBodyId = bodyCandidates[m % bodyCandidates.length].id;
+          item.targetShip = null;
+        } else {
+          item.targetBodyId = null;
+          item.targetShip = null;
+        }
+
         item.hostileFactionId = null;
         item.ownerType = 'player';
         item.ownerFleetId = null;
         item.ownerHomeBodyId = null;
         item.ownerStarSystemId = null;
         item.ownerHostStarId = null;
-        item.damagePower = (isFortress ? 185 : 145) * getPlayerWeaponPowerMult();
+        item.damagePower = (isFortress ? 980 : 720) * getPlayerWeaponPowerMult();
         item.flareMat.color.setHex(m % 2 === 0 ? 0xff8c24 : 0xfacc15);
         item.mesh.position.copy(item.pos);
         item.mesh.scale.setScalar(isFortress ? 1.65 : 0.85);
@@ -17520,30 +20456,9 @@ export function initBlackHoleScene(
         emitCollisionBurst(item.pos, 1.0, 0.72, 0.28, 5, 2.1, 0.22);
       }
     } else if (config.pilotWeaponMode === 'ion_beam') {
-      playerFireCooldown = 1.4;
-      playerIonBeamTimer = 1.25;
-      playerIonTickCooldown = 0;
-      const beamLen = isFortress ? 220.0 : 165.0;
-      const beamW = isFortress ? 2.15 : 0.76;
-      ionBeamGroup.position.copy(playerPos).addScaledVector(_playerForward, isFortress ? 5.8 : 0.48);
-      ionBeamGroup.quaternion.copy(_playerQuat);
-      ionBeamGroup.scale.set(beamW, beamW, beamLen);
-      ionBeamShaderMat.uniforms.uTime.value = performance.now() * 0.001;
-      ionBeamShaderMat.uniforms.uOpacity.value = 0.85;
-      ionBeamOuterShaderMat.uniforms.uTime.value = performance.now() * 0.001;
-      ionBeamOuterShaderMat.uniforms.uOpacity.value = 0.7;
-      ionBeamGroup.visible = true;
-      emitCollisionBurst(ionBeamGroup.position, 0.55, 0.94, 1.0, isFortress ? 24 : 14, isFortress ? 4.4 : 2.6, 0.36);
-      triggerShockwave(ionBeamGroup.position, 0x38bdf8, isFortress ? 5.8 : 2.4, 0.34);
-      applyIonBeamSweepDamage();
-      if (ionImpactActive) {
-        ionBeamImpactGroup.position.copy(ionImpactPos);
-        ionBeamImpactGroup.scale.setScalar(ionImpactScale);
-        ionBeamImpactGroup.visible = true;
-      } else {
-        ionBeamImpactGroup.visible = false;
-      }
-      playerIonTickCooldown = 0.11;
+      if (playerIonPreFireTimer > 0) return;
+      playerFireCooldown = 0.6;
+      playerIonPreFireTimer = 0.15;
     } else if (config.pilotWeaponMode === 'nova_bomb') {
       playerFireCooldown = 1.45;
       const bomb = novaBombPool.find((nb) => !nb.active) ?? novaBombPool[0];
@@ -17557,7 +20472,7 @@ export function initBlackHoleScene(
       bomb.ownerStarSystemId = null;
       bomb.ownerHostStarId = null;
       bomb.blastColorHex = 0xc084fc;
-      bomb.damagePower = (isFortress ? 360 : 240) * getPlayerWeaponPowerMult();
+      bomb.damagePower = (isFortress ? 2400 : 1650) * getPlayerWeaponPowerMult();
       bomb.shellMat.color.setHex(0xc084fc);
       bomb.pos.copy(playerPos).addScaledVector(_playerForward, isFortress ? 5.8 : 0.56);
       bomb.vel.copy(_playerForward).multiplyScalar(32.0);
@@ -17569,6 +20484,7 @@ export function initBlackHoleScene(
       const orb = miniBlackHolePool.find((o) => !o.active) ?? miniBlackHolePool[0];
       orb.active = true;
       orb.age = 0;
+      orb.diskTime = 0;
       orb.suctionDuration = 5.0;
       orb.collapseDuration = 0.75;
       orb.flightTime = 0.62;
@@ -17579,18 +20495,80 @@ export function initBlackHoleScene(
       orb.vel.copy(_playerForward).multiplyScalar(24.0);
       orb.group.position.copy(orb.pos);
       orb.group.scale.setScalar(0.08);
-      orb.lensingMat.uniforms.uIntensity.value = 1.18;
-      orb.diskMat.uniforms.uOpacity.value = 1.0;
-      orb.diskMat.uniforms.uCollapse.value = 0.0;
-      orb.photonMat.opacity = 0.92;
-      orb.ringMat.opacity = 0.92;
+      orb.horizonMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity;
+      orb.lensingMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity;
+      orb.lensingMat.uniforms.uGlowIntensity.value = DEFAULT_BH3_CONFIG.glowIntensity;
+      orb.lensingMat.uniforms.uDiskBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+      orb.plasmaMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+      orb.plasmaMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity;
+      orb.diskMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness;
+      orb.diskMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity;
+      orb.dustMat.uniforms.uDustDensity.value = 0.85;
+      orb.photonMat.opacity = 0.44;
       orb.group.visible = true;
-      triggerShockwave(orb.pos, 0xffa834, orb.baseScale * 3.8, 0.45);
-      emitCollisionBurst(orb.pos, 1.0, 0.76, 0.25, 22, 4.2, 0.34);
+      triggerShockwave(orb.pos, 0xffd199, orb.baseScale * 3.8, 0.45);
+      emitCollisionBurst(orb.pos, 0.92, 0.88, 1.0, 22, 4.2, 0.34);
+    } else if (config.pilotWeaponMode === 'magnetic_sphere') {
+      const aimDist = isFortress ? 340 : 260;
+      _magRight.set(1, 0, 0).applyQuaternion(_playerQuat).normalize();
+      _magOrigin.copy(playerPos).addScaledVector(_playerForward, isFortress ? 2.4 : 0.65);
+      _magTarget.copy(playerPos).addScaledVector(_playerForward, aimDist);
+      let useLocked = false;
+      const lockedTarget = getMagLockedTargetWorld('player');
+      if (lockedTarget) {
+        _magTarget.copy(lockedTarget.pos);
+        useLocked = true;
+      } else {
+        let bestSnapDist = aimDist * 1.35;
+        const stRel = config.stationConfig?.playerRelation ?? 'ally';
+        if (stationSystem.isDeployed() && (stRel === 'enemy' || stRel === 'neutral')) {
+          const stPos = stationSystem.getPosition();
+          const alongSt = _fleetVecA.copy(stPos).sub(playerPos).dot(_playerForward);
+          if (alongSt > 12 && alongSt < bestSnapDist) {
+            const perpSt = _fleetVecA.addScaledVector(_playerForward, -alongSt).length();
+            const snapConeSt = Math.max(22, alongSt * 0.11);
+            if (perpSt < snapConeSt) {
+              bestSnapDist = alongSt;
+              _magTarget.copy(stPos);
+            }
+          }
+        }
+        for (let f = 0; f < activeFleets.length; f++) {
+          const fl = activeFleets[f];
+          for (let s = 0; s < fl.ships.length; s++) {
+            const sh = fl.ships[s];
+            const along = _fleetVecA.copy(sh.pos).sub(playerPos).dot(_playerForward);
+            if (along > 12 && along < bestSnapDist) {
+              const perp = _fleetVecA.addScaledVector(_playerForward, -along).length();
+              const snapCone = Math.max(16, along * 0.085);
+              if (perp < snapCone) {
+                bestSnapDist = along;
+                _magTarget.copy(sh.pos);
+              }
+            }
+          }
+        }
+      }
+      if (
+        playerMagCannon.trigger(
+          _magOrigin,
+          _playerForward,
+          _magRight,
+          _magTarget,
+          isFortress ? 0.88 : 0.24,
+          isFortress ? 34 : 24,
+          (isFortress ? 2800 : 1850) * getPlayerWeaponPowerMult(),
+        )
+      ) {
+        _playerMagThreatAim.copy(_magTarget);
+        playerMagTracksLocked = useLocked;
+        playerFireCooldown = 0.45;
+        emitPlayerJumpTelemetryNow();
+      }
     }
   }
 
-  function updatePlayerShipAndProjectiles(dt: number, simElapsedNow: number) {
+  function updatePlayerShipAndProjectiles(dt: number, simElapsedNow: number, npcDt = dt) {
     const isFortress = config.pilotShipClass === 'fortress';
     playerTierAnimator.update(dt, (wp) => emitCollisionBurst(wp, 0.45, 0.92, 1.0, 5, 2.2, 0.24));
     playerFireCooldown = Math.max(0, playerFireCooldown - dt);
@@ -17603,6 +20581,60 @@ export function initBlackHoleScene(
     playerWarpCooldown = Math.max(0, playerWarpCooldown - dt);
     playerSinceLastHit += dt;
 
+    const ionTier = config.ionCannonGraphics ?? DEFAULT_ION_CANNON_GRAPHICS_TIER;
+    const ionPreset = ION_CANNON_PRESETS[ionTier];
+    pilotIonPerfGovernor.update(dt > 0 ? dt : 1 / 60);
+    const ionDetailScale = pilotIonPerfGovernor.getDetailScale(camera.position.distanceTo(playerPos));
+    ionAfterglowSpawnCooldown = Math.max(0, ionAfterglowSpawnCooldown - dt);
+
+    const ignitePilotIonBeam = () => {
+      _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+      _playerQuat.setFromEuler(_playerEuler);
+      _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+      _playerBankQuat.setFromAxisAngle(_shipForward, playerBank);
+
+      playerIonBeamTimer = 1.25;
+      playerIonTickCooldown = 0;
+      const beamLen = isFortress ? 220.0 : 165.0;
+      const beamW = (isFortress ? 2.15 : 0.76) * ionPreset.coreThicknessScale;
+      ionBeamGroup.position.copy(playerPos).addScaledVector(_playerForward, isFortress ? 5.8 : 0.48);
+      ionBeamGroup.quaternion.copy(_playerQuat).multiply(_playerBankQuat);
+      ionBeamGroup.scale.set(beamW, beamW, beamLen);
+      const tNow = performance.now() * 0.001;
+      ionBeamCoreMat.opacity = ionPreset.coreOpacity;
+      ionBeamShaderMat.uniforms.uTime.value = tNow;
+      ionBeamShaderMat.uniforms.uOpacity.value = ionPreset.innerMantleOpacity;
+      ionBeamOuterMesh.visible = ionPreset.outerSwirlOpacity > 0.01;
+      ionBeamOuterShaderMat.uniforms.uTime.value = tNow;
+      ionBeamOuterShaderMat.uniforms.uOpacity.value = ionPreset.outerSwirlOpacity;
+      ionBeamDistortionMesh.visible = ionPreset.distortionOpacity > 0.01;
+      ionBeamDistortionMat.uniforms.uTime.value = tNow;
+      ionBeamDistortionMat.uniforms.uOpacity.value = ionPreset.distortionOpacity;
+      ionBeamDistortionMat.uniforms.uDistortion.value = ionPreset.distortionStrength;
+      ionBeamGroup.visible = true;
+      const burstCount = Math.max(8, Math.round((isFortress ? 24 : 14) * (0.45 + ionDetailScale * 0.55)));
+      emitCollisionBurst(ionBeamGroup.position, 0.55, 0.94, 1.0, burstCount, isFortress ? 4.4 : 2.6, 0.36);
+      triggerShockwave(ionBeamGroup.position, 0x38bdf8, isFortress ? 5.8 : 2.4, 0.34);
+      applyIonBeamSweepDamage();
+      if (ionImpactActive) {
+        ionBeamImpactGroup.position.copy(ionImpactPos);
+        ionBeamImpactGroup.scale.setScalar(ionImpactScale * ionPreset.impactBloomScale);
+        ionBeamImpactGroup.visible = true;
+        if (ionPreset.afterglowDuration > 0.02) {
+          pilotIonAfterglowPool.spawn(
+            ionImpactPos,
+            ionImpactScale * (isFortress ? 1.35 : 0.78),
+            ionPreset,
+            ionDetailScale,
+          );
+          ionAfterglowSpawnCooldown = 0.16;
+        }
+      } else {
+        ionBeamImpactGroup.visible = false;
+      }
+      playerIonTickCooldown = 0.11;
+    };
+
     // Continuous 10-second Plasma Laser Auto-Fire Loop
     if (!config.pilotMode || config.pilotWeaponMode !== 'plasma_cannon') {
       playerPlasmaBurstTimer = 0;
@@ -17614,27 +20646,171 @@ export function initBlackHoleScene(
       }
     }
 
+    // Continuous Prow Capacitor + 0.15s Pre-Fire Surge Rig (locked to playerShipGroup)
+    const ionArmed = config.pilotMode && config.pilotWeaponMode === 'ion_beam';
+    if (!ionArmed) {
+      playerIonPreFireTimer = 0;
+      pilotIonMuzzleRig.group.visible = false;
+      pilotIonMuzzleRig.hullLight.intensity = 0;
+    } else {
+      pilotIonMuzzleRig.group.visible = true;
+      pilotIonMuzzleRig.group.position.set(0, isFortress ? 0.028 : 0.0056, isFortress ? 5.82 : 0.47);
+      const rigBaseScale = isFortress ? 2.15 : 0.62;
+      pilotIonMuzzleRig.group.scale.setScalar(rigBaseScale);
+
+      let surge01 = 0;
+      if (playerIonPreFireTimer > 0) {
+        if (dt > 0) {
+          playerIonPreFireTimer = Math.max(0, playerIonPreFireTimer - dt);
+        }
+        surge01 = 1.0 - playerIonPreFireTimer / 0.15;
+        if (playerIonPreFireTimer <= 0 && dt > 0) {
+          ignitePilotIonBeam();
+          surge01 = 1.0;
+        }
+      } else if (playerIonBeamTimer > 0) {
+        surge01 = Math.min(1.0, playerIonBeamTimer / 0.35) * 0.65;
+      }
+
+      const humPulse = 0.88 + Math.sin(simElapsedNow * 14.0) * 0.12;
+      const coreScale = 0.68 * humPulse + surge01 * 0.55;
+      pilotIonMuzzleRig.coreOrb.scale.setScalar(coreScale);
+      pilotIonMuzzleRig.coreMat.opacity = THREE.MathUtils.clamp(
+        ionPreset.barrelGlowOpacity * (0.55 + surge01 * 0.55),
+        0.15,
+        1.0,
+      );
+
+      pilotIonMuzzleRig.haloRing.scale.setScalar(0.85 + Math.sin(simElapsedNow * 9.0) * 0.1 + surge01 * 0.45);
+      pilotIonMuzzleRig.haloRing.rotation.z = simElapsedNow * 2.4;
+      pilotIonMuzzleRig.haloMat.opacity = THREE.MathUtils.clamp(
+        ionPreset.barrelHaloOpacity * (0.65 + surge01 * 0.55),
+        0,
+        0.95,
+      );
+
+      const showRing1 = ionPreset.barrelRingCount >= 1;
+      const showRing2 = ionPreset.barrelRingCount >= 2;
+      const showRing3 = ionPreset.barrelRingCount >= 3 || surge01 > 0.05;
+      pilotIonMuzzleRig.innerRing.visible = showRing1;
+      pilotIonMuzzleRig.outerRing.visible = showRing2;
+      pilotIonMuzzleRig.surgeRing.visible = showRing3;
+
+      if (showRing1) {
+        pilotIonMuzzleRig.innerRing.rotation.z = simElapsedNow * (3.6 + surge01 * 12.0);
+        pilotIonMuzzleRig.innerRing.rotation.x = Math.sin(simElapsedNow * 2.4) * 0.38;
+        pilotIonMuzzleRig.innerRing.scale.setScalar(1.0 - surge01 * 0.36);
+      }
+      if (showRing2) {
+        pilotIonMuzzleRig.outerRing.rotation.z = -simElapsedNow * (2.8 + surge01 * 10.0);
+        pilotIonMuzzleRig.outerRing.rotation.y = Math.cos(simElapsedNow * 2.1) * 0.42;
+        pilotIonMuzzleRig.outerRing.scale.setScalar(1.05 - surge01 * 0.44);
+      }
+      pilotIonMuzzleRig.ringMat.opacity = THREE.MathUtils.clamp(
+        0.45 + surge01 * 0.5,
+        0,
+        0.95,
+      );
+      if (showRing3) {
+        const contractScale = surge01 > 0 ? 1.38 - surge01 * 0.88 : 1.15;
+        pilotIonMuzzleRig.surgeRing.scale.setScalar(Math.max(0.32, contractScale));
+        pilotIonMuzzleRig.surgeRing.rotation.z = simElapsedNow * 8.5;
+        pilotIonMuzzleRig.surgeMat.opacity = THREE.MathUtils.clamp(
+          (ionPreset.barrelRingCount >= 3 ? 0.34 : 0.0) + surge01 * 0.92,
+          0,
+          1.0,
+        );
+      }
+
+      const activeMuzzleArcs = Math.round(
+        ionPreset.barrelArcCount * (0.45 + surge01 * 0.85) * ionDetailScale,
+      );
+      pilotIonMuzzleRig.arcLines.visible = activeMuzzleArcs > 0;
+      if (activeMuzzleArcs > 0) {
+        const arcRad = (0.58 - surge01 * 0.24) * (isFortress ? 1.12 : 0.92);
+        updateMuzzleArcGeometry(
+          pilotIonMuzzleRig.arcAttr,
+          16,
+          activeMuzzleArcs,
+          arcRad,
+          0.42,
+          simElapsedNow,
+          surge01,
+        );
+        pilotIonMuzzleRig.arcMat.opacity = THREE.MathUtils.clamp(0.45 + surge01 * 0.55, 0, 1.0);
+      }
+
+      _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+      _playerQuat.setFromEuler(_playerEuler);
+      pilotIonMuzzleRig.hullLight.position
+        .set(0, isFortress ? 0.25 : 0.08, isFortress ? 5.9 : 0.52)
+        .applyQuaternion(_playerQuat)
+        .add(playerPos);
+      pilotIonMuzzleRig.hullLight.intensity =
+        ionPreset.hullLightIntensity * (0.38 + surge01 * 0.85) * (isFortress ? 1.45 : 0.85);
+      pilotIonMuzzleRig.hullLight.distance = ionPreset.hullLightDistance * (isFortress ? 1.45 : 0.72);
+    }
+
     // Advance Homing Missiles (Player Salvos, Fleet Missile Salvos, & Civ Defense Interceptors)
     for (let i = 0; i < MISSILE_POOL_SIZE; i++) {
       const m = homingMissilePool[i];
       if (!m.active) continue;
-      m.age += dt;
+      const isPlayerMissile = m.ownerType === 'player';
+      const mDt = isPlayerMissile ? dt : npcDt;
+      if (mDt <= 0) continue;
+      m.age += mDt;
       if (m.age >= m.maxAge) {
         m.active = false;
+        m.targetShip = null;
         m.mesh.visible = false;
         continue;
       }
 
-      const isPlayerMissile = m.ownerType === 'player';
+      const isStationMissile = m.ownerType === 'station';
       const isFleetMissile = m.ownerType === 'fleet';
-      const isHostileToPlayer = !isPlayerMissile;
+      const isFriendlyMissile = isPlayerMissile || isStationMissile;
+      const isHostileToPlayer =
+        !isPlayerMissile &&
+        !(isStationMissile && (config.stationConfig?.playerRelation ?? 'ally') !== 'enemy');
       let seekPos: THREE.Vector3 | null = null;
-      if ((isPlayerMissile || isFleetMissile) && m.targetBodyId) {
-        const tb = dynamicBodyMap.get(m.targetBodyId);
-        if (tb && tb.group.visible && !tb.permanentlyAbsorbed && tb.absorbedTimer <= 0) seekPos = tb.pos;
+
+      if (m.targetShip) {
+        if (m.targetShip.hp > 0) {
+          const distShip = _playerVecA.copy(m.targetShip.pos).sub(m.pos).length();
+          if (
+            distShip < 30 &&
+            m.targetShip.hasShield &&
+            m.targetShip.shieldRechargeTimer <= 0 &&
+            m.targetShip.shieldBlocks > 0 &&
+            _playerVecA.dot(m.vel) > 0
+          ) {
+            _shieldDirTmp.copy(m.pos).sub(m.targetShip.pos);
+            if (_shieldDirTmp.lengthSq() > 0.0001) {
+              m.targetShip.shieldGoalDir.copy(_shieldDirTmp.normalize());
+              m.targetShip.shieldInterceptTimer = Math.max(m.targetShip.shieldInterceptTimer, 0.55);
+              m.targetShip.shieldAlertTimer = Math.max(m.targetShip.shieldAlertTimer, 5.0);
+            }
+          }
+          const leadSec = THREE.MathUtils.clamp(distShip / (isPlayerMissile ? 36.0 : 22.0), 0.0, 0.55);
+          _missAimPos.copy(m.targetShip.pos).addScaledVector(m.targetShip.vel, leadSec);
+          seekPos = _missAimPos;
+        } else {
+          m.targetShip = null;
+        }
       }
+
+      if (!seekPos && (isPlayerMissile || isFleetMissile) && m.targetBodyId) {
+        if (m.targetBodyId === 'station') {
+          if (stationSystem.isDeployed()) seekPos = stationSystem.getPosition();
+        } else {
+          const tb = dynamicBodyMap.get(m.targetBodyId);
+          if (tb && tb.group.visible && !tb.permanentlyAbsorbed && tb.absorbedTimer <= 0) seekPos = tb.pos;
+        }
+      }
+
       if (!seekPos) {
-        let bestSq = 75 * 75;
+        const scanRadius = isPlayerMissile ? 170 : 85;
+        let bestSq = scanRadius * scanRadius;
         if (isHostileToPlayer && config.pilotMode && playerInvulnTimer <= 0) {
           const dPSq = _playerVecA.copy(playerPos).sub(m.pos).lengthSq();
           if (dPSq < bestSq) {
@@ -17642,6 +20818,7 @@ export function initBlackHoleScene(
             seekPos = playerPos;
           }
         }
+        let acquiredShip: FleetShip | null = null;
         for (let f = 0; f < activeFleets.length; f++) {
           const fl = activeFleets[f];
           if (
@@ -17660,24 +20837,48 @@ export function initBlackHoleScene(
             continue;
           }
           for (let s = 0; s < fl.ships.length; s++) {
-            const dSq = _playerVecA.copy(fl.ships[s].pos).sub(m.pos).lengthSq();
+            const candShip = fl.ships[s];
+            if (candShip.hp <= 0) continue;
+            const dSq = _playerVecA.copy(candShip.pos).sub(m.pos).lengthSq();
+            if (
+              dSq < 28 * 28 &&
+              candShip.hasShield &&
+              candShip.shieldRechargeTimer <= 0 &&
+              candShip.shieldBlocks > 0 &&
+              _playerVecA.dot(m.vel) > 0
+            ) {
+              _shieldDirTmp.copy(m.pos).sub(candShip.pos);
+              if (_shieldDirTmp.lengthSq() > 0.0001) {
+                candShip.shieldGoalDir.copy(_shieldDirTmp.normalize());
+                candShip.shieldInterceptTimer = Math.max(candShip.shieldInterceptTimer, 0.55);
+                candShip.shieldAlertTimer = Math.max(candShip.shieldAlertTimer, 5.0);
+              }
+            }
             if (dSq < bestSq) {
               bestSq = dSq;
-              seekPos = fl.ships[s].pos;
+              acquiredShip = candShip;
             }
           }
         }
+        if (acquiredShip) {
+          m.targetShip = acquiredShip;
+          const distShip = Math.sqrt(bestSq);
+          const leadSec = THREE.MathUtils.clamp(distShip / (isPlayerMissile ? 36.0 : 22.0), 0.0, 0.55);
+          _missAimPos.copy(acquiredShip.pos).addScaledVector(acquiredShip.vel, leadSec);
+          seekPos = _missAimPos;
+        }
       }
-      if (seekPos && (!isPlayerMissile || m.age > 0.14)) {
+      if (seekPos && (!isPlayerMissile || m.age > 0.11)) {
         const isCivDefense = m.ownerType === 'civ_defense';
-        const seekSpeed = isPlayerMissile ? 34.0 : isCivDefense ? 22.5 : 17.5;
-        const turnRate = isPlayerMissile ? 6.5 : isCivDefense ? 5.2 : 3.0;
-        const maxTurnStep = isPlayerMissile ? 0.5 : isCivDefense ? 0.44 : 0.28;
+        const seekSpeed = isStationMissile ? 38.0 : isPlayerMissile ? 36.0 : isCivDefense ? 22.5 : 18.0;
+        const turnRate = isStationMissile ? 9.2 : isPlayerMissile ? 8.2 : isCivDefense ? 5.2 : 3.2;
+        const maxTurnStep = isStationMissile ? 0.62 : isPlayerMissile ? 0.58 : isCivDefense ? 0.44 : 0.28;
         _playerVecA.copy(seekPos).sub(m.pos).normalize().multiplyScalar(seekSpeed);
-        m.vel.lerp(_playerVecA, Math.min(dt * turnRate, maxTurnStep));
+        m.vel.lerp(_playerVecA, Math.min(mDt * turnRate, maxTurnStep));
       }
 
-      m.pos.addScaledVector(m.vel, dt);
+      _missPrevPos.copy(m.pos);
+      m.pos.addScaledVector(m.vel, mDt);
       m.mesh.position.copy(m.pos);
       if (m.vel.lengthSq() > 0.01) {
         _playerVecA.copy(m.vel).normalize();
@@ -17688,7 +20889,7 @@ export function initBlackHoleScene(
       // Pulsing thruster cone + continuous luminous missile exhaust sparks
       const mPulse = 0.85 + Math.sin(simElapsedNow * 42 + i * 1.9) * 0.25;
       m.flameMesh.scale.set(1.0, 1.0, mPulse);
-      if (dt > 0) {
+      if (mDt > 0) {
         _playerVecB.copy(m.vel).normalize();
         emitSpark(
           m.pos.x - _playerVecB.x * 0.12 + (Math.random() - 0.5) * 0.03,
@@ -17736,6 +20937,7 @@ export function initBlackHoleScene(
               if (b.collisionHits >= b.maxHits) {
                 destroyBodyFromFleetCombat(b, m.ownerHomeBodyId);
               } else {
+                planetExplosionSystem.emitPlanetImpactSpall(b.pos, b.vel, b.radius, 0xf59e0b, 0.95);
                 markCatalogDirty();
               }
             }
@@ -17750,6 +20952,24 @@ export function initBlackHoleScene(
           emitCollisionBurst(m.pos, 1.0, 0.45, 0.35, 18, 2.8, 0.4);
           applyDamageToPlayer(38, m.pos, 0xf43f5e);
           detonated = true;
+        }
+      }
+      if (!detonated && !isStationMissile && stationSystem.isDeployed()) {
+        const playerRel = config.stationConfig?.playerRelation ?? 'ally';
+        const canHitStation =
+          isHostileToPlayer || (isPlayerMissile && (playerRel === 'enemy' || playerRel === 'neutral'));
+        if (canHitStation) {
+          const stHitR = stationSystem.getHitRadius() + 0.6;
+          if (_playerVecA.copy(stationSystem.getPosition()).sub(m.pos).lengthSq() <= stHitR * stHitR) {
+            emitCollisionBurst(m.pos, 1.0, 0.55, 0.25, 14, 2.8, 0.36);
+            stationSystem.applyIncomingDamage(
+              isPlayerMissile ? 950 * getPlayerWeaponPowerMult() : Math.max(260, (m.damagePower || 42) * 5.2),
+              m.pos,
+              isPlayerMissile ? 'Tên lửa tàu người chơi' : 'Tên lửa địch',
+              isPlayerMissile ? '__player__' : m.ownerFleetId,
+            );
+            detonated = true;
+          }
         }
       }
       if (!detonated) {
@@ -17770,20 +20990,54 @@ export function initBlackHoleScene(
           ) {
             continue;
           }
+          _missSegVec.copy(m.pos).sub(_missPrevPos);
+          const segLenSq = _missSegVec.lengthSq();
           for (let s = fl.ships.length - 1; s >= 0; s--) {
             const sh = fl.ships[s];
-            const hitR = sh.radius + 0.62;
-            if (_playerVecA.copy(sh.pos).sub(m.pos).lengthSq() <= hitR * hitR) {
-              sh.hp -= m.damagePower;
+            if (sh.hp <= 0) continue;
+            const shieldPad = sh.hasShield && sh.shieldRechargeTimer <= 0 && sh.shieldBlocks > 0 ? 0.45 : 0.0;
+            const hitR = sh.radius + shieldPad + (isPlayerMissile ? 1.45 : 0.62);
+            // Segment-vs-sphere check so fast missiles never tunnel past flying escort ships
+            let segT = 1.0;
+            if (segLenSq > 0.00001) {
+              segT = THREE.MathUtils.clamp(
+                _playerVecA.copy(sh.pos).sub(_missPrevPos).dot(_missSegVec) / segLenSq,
+                0,
+                1,
+              );
+            }
+            const distSq = _playerVecA
+              .copy(_missPrevPos)
+              .addScaledVector(_missSegVec, segT)
+              .sub(sh.pos)
+              .lengthSq();
+            if (distSq <= hitR * hitR) {
+              if (isPlayerMissile) {
+                playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
+              }
+              const shieldHit = tryAbsorbFleetShieldHit(sh, m.pos, 'missile', isPlayerMissile);
+              if (shieldHit && !isPlayerMissile) {
+                detonated = true;
+                break;
+              }
+              const effectiveDmg = isPlayerMissile
+                ? Math.max(m.damagePower * 1.4, sh.maxHp * (sh.isMothership ? 0.4 : 0.95))
+                : m.damagePower;
+              // Player heavy missiles punch 85% damage through shields; full damage once shattered
+              sh.hp -= shieldHit ? effectiveDmg * 0.85 : effectiveDmg;
               if (isHostileToPlayer && m.ownerHomeBodyId) {
                 sh.lastAttackerHomeBodyId = m.ownerHomeBodyId;
                 sh.lastAttackerFleetId = m.ownerFleetId;
               }
-              emitCollisionBurst(m.pos, 1.0, 0.78, 0.3, 22, 3.4, 0.42);
+              if (isStationMissile) {
+                emitCollisionBurst(m.pos, 0.35, 0.85, 1.0, 22, 3.6, 0.44);
+              } else {
+                emitCollisionBurst(m.pos, 1.0, 0.78, 0.3, 22, 3.4, 0.42);
+              }
               if (sh.hp <= 0) {
                 if (isPlayerMissile) {
                   recordPlayerShipKill(sh.isMothership);
-                } else {
+                } else if (!isFriendlyMissile) {
                   const attFl = m.ownerFleetId
                     ? activeFleets.find((af) => af.id === m.ownerFleetId) ?? null
                     : null;
@@ -17803,6 +21057,7 @@ export function initBlackHoleScene(
         m.hostileFactionId = null;
         m.ownerFleetId = null;
         m.ownerHomeBodyId = null;
+        m.targetShip = null;
         m.mesh.visible = false;
         emitStats(false);
       }
@@ -17812,20 +21067,22 @@ export function initBlackHoleScene(
     for (let i = 0; i < NOVA_POOL_SIZE; i++) {
       const nb = novaBombPool[i];
       if (!nb.active) continue;
-      nb.age += dt;
-      nb.pos.addScaledVector(nb.vel, dt);
+      const nbDt = nb.ownerType === 'player' ? dt : npcDt;
+      if (nbDt <= 0) continue;
+      nb.age += nbDt;
+      nb.pos.addScaledVector(nb.vel, nbDt);
       nb.mesh.position.copy(nb.pos);
-      nb.mesh.rotation.y += dt * 4.5;
-      nb.ringMeshA.rotation.x += dt * 5.2;
-      nb.ringMeshA.rotation.y += dt * 3.8;
-      nb.ringMeshB.rotation.y -= dt * 4.8;
-      nb.ringMeshB.rotation.z += dt * 4.1;
+      nb.mesh.rotation.y += nbDt * 4.5;
+      nb.ringMeshA.rotation.x += nbDt * 5.2;
+      nb.ringMeshA.rotation.y += nbDt * 3.8;
+      nb.ringMeshB.rotation.y -= nbDt * 4.8;
+      nb.ringMeshB.rotation.z += nbDt * 4.1;
       nb.ringMatA.color.setHex(0x67e8f9);
       nb.ringMatB.color.setHex(nb.blastColorHex);
       nb.mesh.scale.setScalar(
         (nb.ownerType === 'fleet' ? 0.85 : 1.0) * (1.0 + Math.sin(nb.age * 16.0) * 0.14),
       );
-      if (dt > 0 && Math.random() < 0.78) {
+      if (nbDt > 0 && Math.random() < 0.78) {
         _playerVecA.copy(nb.vel).normalize();
         const isCyanTrail = Math.random() < 0.45;
         emitSpark(
@@ -17866,6 +21123,15 @@ export function initBlackHoleScene(
           if (_playerVecA.copy(b.pos).sub(nb.pos).lengthSq() <= hitR * hitR) {
             shouldBlast = true;
             break;
+          }
+        }
+      }
+      if (!shouldBlast && nb.ownerType === 'player' && stationSystem.isDeployed()) {
+        const playerRel = config.stationConfig?.playerRelation ?? 'ally';
+        if (playerRel === 'enemy' || playerRel === 'neutral') {
+          const stNovaHitR = stationSystem.getHitRadius() + 1.2;
+          if (_playerVecA.copy(stationSystem.getPosition()).sub(nb.pos).lengthSq() <= stNovaHitR * stNovaHitR) {
+            shouldBlast = true;
           }
         }
       }
@@ -17963,30 +21229,54 @@ export function initBlackHoleScene(
       } else {
         curScale = orb.baseScale * (1.0 + Math.sin(orb.age * 7.5 + i) * 0.045);
       }
-      orb.group.scale.setScalar(Math.max(0.002, curScale));
+      const safeScale = Math.max(0.002, curScale);
+      orb.group.scale.setScalar(safeScale);
+      const rEffWorld = 0.66 * safeScale;
+      orb.diskTime += dt * (3.8 + collapseT * 9.5);
 
-      // Billboard lensing halo & spin relativistic accretion disk
-      orb.lensingMesh.quaternion.copy(orb.group.quaternion).invert().multiply(camera.quaternion);
-      orb.lensingMat.uniforms.uTime.value = simElapsedNow;
-      orb.diskMat.uniforms.uTime.value = simElapsedNow;
-      orb.diskMat.uniforms.uCollapse.value = collapseT;
+      // Sync BH3-style billboard lensing arches, Einstein photon torus, and Keplerian disk/particles
+      orb.lensingMesh.quaternion.copy(camera.quaternion);
+      orb.photonMesh.quaternion.copy(camera.quaternion);
+      orb.group.updateMatrixWorld(true);
+      orb.lensingMat.uniforms.uDiskTiltCos.value = computeDiskViewProjection(
+        orb.tiltGroup,
+        orb.pos,
+        orb.lensingMat.uniforms.uDiskRight2D.value as THREE.Vector2,
+        orb.lensingMat.uniforms.uDiskUp2D.value as THREE.Vector2,
+      );
 
-      const spinRate = 3.2 + collapseT * 14.0;
-      orb.diskGroup.rotation.z += dt * spinRate;
-      orb.ringPoints.rotation.z += dt * (2.4 + collapseT * 8.0);
+      orb.horizonMat.uniforms.uTime.value = orb.diskTime;
+      orb.lensingMat.uniforms.uTime.value = orb.diskTime;
+      orb.plasmaMat.uniforms.uTime.value = orb.diskTime;
+      orb.diskMat.uniforms.uTime.value = orb.diskTime;
+      orb.dustMat.uniforms.uTime.value = orb.diskTime;
+
+      orb.plasmaMat.uniforms.uHorizonRadius.value = rEffWorld;
+      orb.diskMat.uniforms.uHorizonRadius.value = rEffWorld;
+      orb.dustMat.uniforms.uHorizonRadius.value = rEffWorld;
 
       if (inCollapse) {
-        const flashBoost = collapseT < 0.22 ? 1.0 + Math.sin((collapseT / 0.22) * Math.PI) * 0.85 : 1.0 - (collapseT - 0.22) / 0.78;
+        const flashBoost =
+          collapseT < 0.22
+            ? 1.0 + Math.sin((collapseT / 0.22) * Math.PI) * 0.85
+            : Math.max(0, 1.0 - (collapseT - 0.22) / 0.78);
         const fadeOut = Math.max(0, 1.0 - Math.pow(collapseT, 1.6));
-        orb.lensingMat.uniforms.uIntensity.value = 1.18 * Math.max(0, flashBoost);
-        orb.diskMat.uniforms.uOpacity.value = fadeOut;
-        orb.photonMat.opacity = 0.92 * fadeOut;
-        orb.ringMat.opacity = 0.92 * fadeOut;
+        const collapseBoost = 1.0 + collapseT * 0.85;
+        orb.horizonMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity * Math.max(0, flashBoost);
+        orb.lensingMat.uniforms.uLensingIntensity.value = DEFAULT_BH3_CONFIG.lensingIntensity * Math.max(0, flashBoost);
+        orb.lensingMat.uniforms.uGlowIntensity.value = DEFAULT_BH3_CONFIG.glowIntensity * fadeOut;
+        orb.lensingMat.uniforms.uDiskBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness * collapseBoost * fadeOut;
+        orb.plasmaMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness * collapseBoost * fadeOut;
+        orb.plasmaMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity * fadeOut;
+        orb.diskMat.uniforms.uBrightness.value = DEFAULT_BH3_CONFIG.diskBrightness * collapseBoost * fadeOut;
+        orb.diskMat.uniforms.uDiskIntensity.value = DEFAULT_BH3_CONFIG.diskIntensity * fadeOut;
+        orb.dustMat.uniforms.uDustDensity.value = 0.85 * fadeOut;
+        orb.photonMat.opacity = 0.44 * fadeOut;
 
         if (!orb.collapseBurstDone && collapseT >= 0.82) {
           orb.collapseBurstDone = true;
-          emitCollisionBurst(orb.pos, 1.0, 0.84, 0.45, 28, 4.6, 0.28);
-          triggerShockwave(orb.pos, 0xffd166, orb.baseScale * 3.2, 0.42);
+          emitCollisionBurst(orb.pos, 0.95, 0.9, 1.0, 28, 4.6, 0.28);
+          triggerShockwave(orb.pos, 0xffe2ad, orb.baseScale * 3.2, 0.42);
         }
         continue;
       }
@@ -18062,7 +21352,7 @@ export function initBlackHoleScene(
             sh.pos.addScaledVector(_playerVecA, (4.5 + prox * 11.5) * dt);
             sh.mesh.position.copy(sh.pos);
 
-            sh.hp -= (95 + prox * 155) * powerMult * dt;
+            sh.hp -= (260 + prox * 420) * powerMult * dt;
             if (sh.hp <= 0) {
               recordPlayerShipKill(sh.isMothership);
               destroyShipWithBurst(fl, s, fl.colorHex);
@@ -18082,6 +21372,7 @@ export function initBlackHoleScene(
           if (d <= crushR + 0.75) {
             emitCollisionBurst(hm.pos, 1.0, 0.65, 0.25, 8, 2.2, 0.2);
             hm.active = false;
+            hm.targetShip = null;
             hm.mesh.visible = false;
             continue;
           }
@@ -18125,22 +21416,37 @@ export function initBlackHoleScene(
       }
     }
 
-    // Colossal Multi-Layer Thermal Ion Beam Update + Glare-Controlled Plasma Streams + Target Impact Corona
+    // Colossal Multi-Layer Thermal Ion Beam Update + 5-Tier Shader & Impact Afterglow
     if (playerIonBeamTimer > 0) {
       playerIonBeamTimer = Math.max(0, playerIonBeamTimer - dt);
       const ignT = Math.min(1.0, (1.25 - playerIonBeamTimer) / 0.09);
       const frac = Math.min(1.0, playerIonBeamTimer / 0.34);
       const env = ignT * frac;
       const flicker = 0.92 + Math.sin(simElapsedNow * 52.0) * 0.08;
-      ionBeamCoreMat.opacity = env * (0.68 + 0.08 * flicker);
+      ionBeamCoreMat.opacity = env * ionPreset.coreOpacity * (0.9 + 0.1 * flicker);
       ionBeamShaderMat.uniforms.uTime.value = simElapsedNow;
-      ionBeamShaderMat.uniforms.uOpacity.value = env * 0.88;
+      ionBeamShaderMat.uniforms.uOpacity.value = env * ionPreset.innerMantleOpacity;
       ionBeamShaderMat.uniforms.uIntensity.value = 0.96 + Math.sin(simElapsedNow * 38.0) * 0.12;
-      ionBeamOuterShaderMat.uniforms.uTime.value = simElapsedNow + 0.45;
-      ionBeamOuterShaderMat.uniforms.uOpacity.value = env * 0.7;
-      ionBeamOuterShaderMat.uniforms.uIntensity.value = 0.9 + Math.cos(simElapsedNow * 32.0) * 0.1;
-      ionHelixMat.opacity = env * 0.62;
-      ionArcMat.opacity = env * 0.52;
+
+      ionBeamOuterMesh.visible = ionPreset.outerSwirlOpacity > 0.01;
+      if (ionBeamOuterMesh.visible) {
+        ionBeamOuterShaderMat.uniforms.uTime.value = simElapsedNow + 0.45;
+        ionBeamOuterShaderMat.uniforms.uOpacity.value = env * ionPreset.outerSwirlOpacity;
+        ionBeamOuterShaderMat.uniforms.uIntensity.value = 0.9 + Math.cos(simElapsedNow * 32.0) * 0.1;
+      }
+
+      ionBeamDistortionMesh.visible = ionPreset.distortionOpacity > 0.01;
+      if (ionBeamDistortionMesh.visible) {
+        ionBeamDistortionMat.uniforms.uTime.value = simElapsedNow;
+        ionBeamDistortionMat.uniforms.uOpacity.value = env * ionPreset.distortionOpacity;
+        ionBeamDistortionMat.uniforms.uDistortion.value = ionPreset.distortionStrength;
+      }
+
+      ionHelixMeshA.visible = ionPreset.helixCount >= 1;
+      ionHelixMeshB.visible = ionPreset.helixCount >= 2;
+      ionHelixMeshC.visible = ionPreset.helixCount >= 3;
+      ionHelixMat.opacity = env * (ionPreset.level >= 4 ? 0.72 : 0.58);
+      ionArcMat.opacity = env * (ionPreset.level >= 4 ? 0.62 : 0.48);
       ionRingMat.opacity = env * 0.56;
       ionMuzzleOrbMat.opacity = env * (0.68 + Math.sin(simElapsedNow * 44.0) * 0.1);
 
@@ -18149,11 +21455,15 @@ export function initBlackHoleScene(
       _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
       _playerVecB.set(1, 0, 0).applyQuaternion(_playerQuat).normalize();
       _playerVecC.set(0, 1, 0).applyQuaternion(_playerQuat).normalize();
+      _playerBankQuat.setFromAxisAngle(_shipForward, playerBank);
 
       const beamLen = isFortress ? 220.0 : 165.0;
       ionBeamGroup.position.copy(playerPos).addScaledVector(_playerForward, isFortress ? 5.8 : 0.48);
-      ionBeamGroup.quaternion.copy(_playerQuat);
-      const radialPulse = ((isFortress ? 2.02 : 0.72) + Math.sin(simElapsedNow * 40.0) * 0.06) * Math.max(0.26, env);
+      ionBeamGroup.quaternion.copy(_playerQuat).multiply(_playerBankQuat);
+      const radialPulse =
+        ((isFortress ? 2.02 : 0.72) + Math.sin(simElapsedNow * 40.0) * 0.06) *
+        ionPreset.coreThicknessScale *
+        Math.max(0.26, env);
       ionBeamGroup.scale.set(radialPulse, radialPulse, beamLen);
       ionHelixMeshA.rotation.z += dt * 16.0;
       ionHelixMeshB.rotation.z -= dt * 13.0;
@@ -18166,32 +21476,76 @@ export function initBlackHoleScene(
       const orbPulse = 0.86 + Math.sin(simElapsedNow * 46.0) * 0.16;
       ionMuzzleOrbMesh.scale.set(orbPulse, orbPulse, (1.1 / beamLen) * orbPulse);
       ionMuzzleConeMesh.scale.set(muzzleS * 1.12, muzzleS * 1.12, 2.2 / beamLen);
+
+      const activeRingCount = ionPreset.beamRingCount;
       for (let ir = 0; ir < ionBeamRings.length; ir++) {
+        const ring = ionBeamRings[ir];
+        ring.visible = ir < activeRingCount;
+        if (!ring.visible) continue;
         const ringT = (simElapsedNow * 2.6 + ir * 0.125) % 1.0;
-        ionBeamRings[ir].position.z = 0.015 + ringT * 0.86;
+        ring.position.z = 0.015 + ringT * 0.86;
         const rs = (0.46 + Math.sin(ringT * Math.PI) * 0.4) * (1.0 - ringT * 0.18);
-        ionBeamRings[ir].scale.set(rs, rs, 1.0 / beamLen);
+        ring.scale.set(rs, rs, 1.0 / beamLen);
+      }
+
+      const activeBeamArcs = Math.round(ionPreset.beamArcCount * ionDetailScale);
+      ionBeamArcLines.visible = activeBeamArcs > 0 && env > 0.04;
+      if (ionBeamArcLines.visible) {
+        updateBeamArcGeometry(
+          ionBeamArcAttr,
+          64,
+          activeBeamArcs,
+          simElapsedNow,
+          ionPreset.level >= 4,
+        );
+        ionBeamArcMat.opacity = env * (ionPreset.level >= 5 ? 0.88 : 0.72);
       }
 
       if (ionImpactActive && env > 0.02) {
         ionBeamImpactGroup.visible = true;
         ionBeamImpactGroup.position.copy(ionImpactPos);
-        const impPulse = ionImpactScale * (0.92 + Math.sin(simElapsedNow * 36.0) * 0.14) * Math.max(0.35, env);
+        const impPulse =
+          ionImpactScale *
+          ionPreset.impactBloomScale *
+          (0.92 + Math.sin(simElapsedNow * 36.0) * 0.14) *
+          Math.max(0.35, env);
         ionBeamImpactGroup.scale.setScalar(impPulse);
-        ionImpactCoreMat.opacity = env * 0.68;
+        ionImpactCoreMat.opacity = env * 0.72;
         ionImpactSphereMat.uniforms.uProgress.value = (simElapsedNow * 1.35) % 1.0;
         ionImpactRingMat.uniforms.uProgress.value = (simElapsedNow * 1.75) % 1.0;
+        ionImpactRingMesh.visible = ionPreset.impactRings >= 1;
+        ionImpactRingMeshB.visible = ionPreset.impactRings >= 2;
         ionImpactRingMesh.rotation.z += dt * 4.8;
         ionImpactRingMeshB.rotation.z -= dt * 5.6;
         ionImpactRingMeshB.rotation.y += dt * 3.2;
+
+        const activeImpactArcs = Math.round(ionPreset.impactArcCount * ionDetailScale);
+        ionImpactArcLines.visible = activeImpactArcs > 0;
+        if (ionImpactArcLines.visible) {
+          updateImpactArcGeometry(ionImpactArcAttr, 24, activeImpactArcs, simElapsedNow, 1.15);
+          ionImpactArcMat.opacity = env * 0.9;
+        }
+        ionImpactLight.position.copy(ionImpactPos);
+        ionImpactLight.intensity = env * ionPreset.impactLightIntensity;
+
+        if (dt > 0 && ionAfterglowSpawnCooldown <= 0 && ionPreset.afterglowDuration > 0.02) {
+          pilotIonAfterglowPool.spawn(
+            ionImpactPos,
+            ionImpactScale * (isFortress ? 1.35 : 0.78),
+            ionPreset,
+            ionDetailScale,
+          );
+          ionAfterglowSpawnCooldown = 0.18;
+        }
       } else {
         ionBeamImpactGroup.visible = false;
+        ionImpactLight.intensity = 0;
       }
 
       if (dt > 0) {
-        // Crisp fine glowing thermal + violet-arc ion particles without obscuring the lance core
-        const sparkRadiusSpread = isFortress ? 0.82 : 0.36;
-        for (let p = 0; p < 16; p++) {
+        const sparkRadiusSpread = (isFortress ? 0.82 : 0.36) * ionPreset.coreThicknessScale;
+        const sparkCount = Math.max(1, Math.round(ionPreset.trailParticlesPerFrame * ionDetailScale));
+        for (let p = 0; p < sparkCount; p++) {
           const distAlong = 0.8 + Math.random() * (beamLen * 0.88);
           const ang = Math.random() * Math.PI * 2;
           const radOff = 0.08 + Math.random() * sparkRadiusSpread;
@@ -18236,16 +21590,34 @@ export function initBlackHoleScene(
       }
 
       if (playerIonBeamTimer <= 0) {
+        if (ionImpactActive && ionPreset.afterglowDuration > 0.02) {
+          pilotIonAfterglowPool.spawn(
+            ionImpactPos,
+            ionImpactScale * (isFortress ? 1.55 : 0.9),
+            ionPreset,
+            ionDetailScale,
+          );
+        }
         ionBeamGroup.visible = false;
         ionBeamImpactGroup.visible = false;
+        ionImpactLight.intensity = 0;
         ionImpactActive = false;
       }
+    }
+
+    if (dt > 0) {
+      pilotIonAfterglowPool.update(dt, simElapsedNow);
     }
 
     if (!config.pilotMode) {
       playerShipGroup.visible = false;
       for (let ei = 0; ei < playerEscorts.length; ei++) {
         playerEscorts[ei].mesh.visible = false;
+      }
+      for (let li = 0; li < playerShieldPanels.length; li++) {
+        for (let pi = 0; pi < playerShieldPanels[li].length; pi++) {
+          playerShieldPanels[li][pi].visible = false;
+        }
       }
       return;
     }
@@ -18254,39 +21626,88 @@ export function initBlackHoleScene(
     playerCruiserGroup.visible = !isFortress;
     playerFortressGroup.visible = isFortress;
 
-    // Passive Hull Nano-Repair when out of danger
+    // Passive Hull Nano-Repair & Multi-Layer Hexagonal Shield Recharge
+    const activeLvNow = getActivePlayerLevel();
+    const evoTierNow = getPlayerShieldEvoTier(activeLvNow);
     const curMaxHp = getPlayerMaxHp();
-    if (playerSinceLastHit > 3.2 && playerHp < curMaxHp && dt > 0) {
-      playerHp = Math.min(curMaxHp, playerHp + dt * (isFortress ? 36.0 : 20.0));
-      playerStatsTimer += dt;
-      if (playerStatsTimer >= 0.35) {
-        playerStatsTimer = 0;
-        emitStats(false);
+    if (dt > 0) {
+      playerCombatAlertTimer = Math.max(0, playerCombatAlertTimer - dt);
+      let shieldChanged = false;
+      const enabledLayersNow = THREE.MathUtils.clamp(config.pilotShieldLayers ?? 2, 1, PLAYER_SHIELD_MAX_LAYERS);
+
+      if (playerShieldRechargeTimer > 0) {
+        playerShieldRechargeTimer = Math.max(0, playerShieldRechargeTimer - dt);
+        if (playerShieldRechargeTimer <= 0) {
+          for (let li = 0; li < enabledLayersNow; li++) {
+            playerShieldLayersState[li].hp = playerShieldLayersState[li].maxHp;
+            playerShieldLayersState[li].hitFlash = 0.65;
+          }
+          shieldChanged = true;
+          if (config.pilotShieldEnabled) {
+            triggerShockwave(playerPos, 0x38bdf8, isFortress ? 11.0 : 4.2, 0.45);
+          }
+        }
+      } else if (config.pilotShieldEnabled && playerSinceLastHit > 2.8) {
+        const shieldRegenRate = (isFortress ? 480 : 210) * (1 + evoTierNow * 0.22);
+        for (let li = 0; li < enabledLayersNow; li++) {
+          const st = playerShieldLayersState[li];
+          if (st.hp < st.maxHp) {
+            st.hp = Math.min(st.maxHp, st.hp + shieldRegenRate * dt);
+            shieldChanged = true;
+          }
+        }
+      }
+
+      if (playerSinceLastHit > 3.2 && playerHp < curMaxHp) {
+        const hullRegenRate = (isFortress ? 140 : 65) + activeLvNow * (isFortress ? 18 : 9);
+        playerHp = Math.min(curMaxHp, playerHp + dt * hullRegenRate);
+        shieldChanged = true;
+      }
+      if (shieldChanged) {
+        playerStatsTimer += dt;
+        if (playerStatsTimer >= 0.3) {
+          playerStatsTimer = 0;
+          emitStats(false);
+        }
       }
     }
 
     // Physical Key + Mouse-Drag Steering: W/S = Pitch Up/Down, A/D = Yaw Left/Right, Shift = Boost
-    const yawLeft = pressedCodes.has('KeyA') || pressedCodes.has('ArrowLeft');
-    const yawRight = pressedCodes.has('KeyD') || pressedCodes.has('ArrowRight');
-    const pitchDown = pressedCodes.has('KeyS') || pressedCodes.has('ArrowDown');
-    const pitchUp = pressedCodes.has('KeyW') || pressedCodes.has('ArrowUp');
+    // Freeze ship controls completely while picking a 3D jump destination so Shift+wheel zooms the picker camera
+    const flightFrozen = jumpPickActive;
+    const yawLeft = !flightFrozen && (pressedCodes.has('KeyA') || pressedCodes.has('ArrowLeft'));
+    const yawRight = !flightFrozen && (pressedCodes.has('KeyD') || pressedCodes.has('ArrowRight'));
+    const pitchDown = !flightFrozen && (pressedCodes.has('KeyS') || pressedCodes.has('ArrowDown'));
+    const pitchUp = !flightFrozen && (pressedCodes.has('KeyW') || pressedCodes.has('ArrowUp'));
     const yawInput = (yawLeft ? 1 : 0) - (yawRight ? 1 : 0);
     const pitchInput = (pitchDown ? 1 : 0) - (pitchUp ? 1 : 0);
-    const boosting = pressedCodes.has('ShiftLeft') || pressedCodes.has('ShiftRight');
-    const thrustFwd = boosting || pressedCodes.has('KeyE');
-    const thrustBack = pressedCodes.has('KeyQ');
+    const inspect360Active = Boolean(config.pilotInspect360);
+    const inspectThrottle = inspect360Active
+      ? THREE.MathUtils.clamp(config.pilotInspectThrottle ?? 0, 0, 1)
+      : 0;
+    const manualBoosting = !flightFrozen && (pressedCodes.has('ShiftLeft') || pressedCodes.has('ShiftRight'));
+    const manualThrustFwd = manualBoosting || (!flightFrozen && pressedCodes.has('KeyE'));
+    const boosting = manualBoosting || (inspect360Active && inspectThrottle >= 0.85);
+    const thrustFwd = manualThrustFwd || (inspect360Active && inspectThrottle > 0.01);
+    const thrustBack = !flightFrozen && pressedCodes.has('KeyQ');
     const thrustInput = thrustFwd ? 1 : thrustBack ? -0.65 : 0;
-    const braking = pressedCodes.has('KeyX');
+    const braking = !flightFrozen && pressedCodes.has('KeyX');
 
     const turnRate = isFortress ? 1.48 : 1.95;
     const pitchRate = isFortress ? 1.22 : 1.58;
     if (dt > 0.0001) {
-      playerYawVel = THREE.MathUtils.damp(playerYawVel, yawInput * turnRate, 13.5, dt);
-      playerPitchVel = THREE.MathUtils.damp(playerPitchVel, pitchInput * pitchRate, 13.5, dt);
-      const dragYawStep = pilotDragYawPending * Math.min(1, dt * 22.0);
-      const dragPitchStep = pilotDragPitchPending * Math.min(1, dt * 22.0);
-      pilotDragYawPending -= dragYawStep;
-      pilotDragPitchPending -= dragPitchStep;
+      const steerLocked = inspect360Active || flightFrozen;
+      playerYawVel = THREE.MathUtils.damp(playerYawVel, steerLocked ? 0 : yawInput * turnRate, 13.5, dt);
+      playerPitchVel = THREE.MathUtils.damp(playerPitchVel, steerLocked ? 0 : pitchInput * pitchRate, 13.5, dt);
+      const dragYawStep = steerLocked ? 0 : pilotDragYawPending * Math.min(1, dt * 22.0);
+      const dragPitchStep = steerLocked ? 0 : pilotDragPitchPending * Math.min(1, dt * 22.0);
+      if (!steerLocked) {
+        pilotDragYawPending -= dragYawStep;
+        pilotDragPitchPending -= dragPitchStep;
+      } else {
+        pilotDragYawPending = 0;
+        pilotDragPitchPending = 0;
+      }
       playerYaw += playerYawVel * dt + dragYawStep;
       playerPitch = THREE.MathUtils.clamp(
         playerPitch + playerPitchVel * dt + dragPitchStep,
@@ -18294,8 +21715,9 @@ export function initBlackHoleScene(
         Math.PI * 0.42,
       );
       const effYawRate = playerYawVel + dragYawStep / dt;
-      const bankTarget =
-        THREE.MathUtils.clamp(-effYawRate / turnRate, -1.25, 1.25) * (isFortress ? 0.24 : 0.42);
+      const bankTarget = steerLocked
+        ? 0
+        : THREE.MathUtils.clamp(-effYawRate / turnRate, -1.25, 1.25) * (isFortress ? 0.24 : 0.42);
       playerBank = THREE.MathUtils.damp(playerBank, bankTarget, 9.0, dt);
     }
 
@@ -18305,30 +21727,65 @@ export function initBlackHoleScene(
     const tierBoost = [22.0, 40.0, 68.0, 110.0, 185.0, 275.0][tierIdx];
     const tierReverse = [-8.0, -14.0, -22.0, -34.0, -52.0, -76.0][tierIdx];
 
-    let targetSpeed = 0;
-    if (!braking) {
-      if (thrustInput > 0) {
-        targetSpeed = boosting ? tierBoost : tierCruise;
-      } else if (thrustInput < 0) {
-        targetSpeed = tierReverse;
-      }
-    }
-
-    playerSpeed = THREE.MathUtils.damp(playerSpeed, targetSpeed, braking ? 12.0 : 5.6, dt);
-    if (thrustInput === 0 && Math.abs(playerSpeed) < 0.08) {
+    const effectiveInspectThrottle = inspect360Active
+      ? manualBoosting
+        ? 1.0
+        : pressedCodes.has('KeyE')
+          ? Math.max(inspectThrottle, 0.6)
+          : inspectThrottle
+      : 0;
+    if (inspect360Active) {
+      // Strictly keep the hull stationary in 360° Inspect Mode; only visual engine effects rev up (slider or Shift/E).
       playerSpeed = 0;
+      playerVel.set(0, 0, 0);
+      const targetEffectSpeed = THREE.MathUtils.lerp(0, tierBoost, effectiveInspectThrottle);
+      pilotInspectEffectSpeed = THREE.MathUtils.damp(
+        pilotInspectEffectSpeed,
+        targetEffectSpeed,
+        manualBoosting ? 10.0 : 6.5,
+        dt || 0.016,
+      );
+      if (effectiveInspectThrottle <= 0.01 && Math.abs(pilotInspectEffectSpeed) < 0.08) {
+        pilotInspectEffectSpeed = 0;
+      }
+    } else {
+      pilotInspectEffectSpeed = 0;
+      let targetSpeed = 0;
+      if (!braking) {
+        if (thrustInput > 0) {
+          targetSpeed = boosting ? tierBoost : tierCruise;
+        } else if (thrustInput < 0) {
+          targetSpeed = tierReverse;
+        }
+      }
+
+      playerSpeed = THREE.MathUtils.damp(playerSpeed, targetSpeed, braking ? 12.0 : 5.6, dt);
+      if (thrustInput === 0 && Math.abs(playerSpeed) < 0.08) {
+        playerSpeed = 0;
+      }
+
+      _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+      _playerQuat.setFromEuler(_playerEuler);
+      _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+
+      playerVel.copy(_playerForward).multiplyScalar(playerSpeed);
+      playerPos.addScaledVector(playerVel, dt);
     }
 
-    _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
-    _playerQuat.setFromEuler(_playerEuler);
-    _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+    if (inspect360Active) {
+      _playerEuler.set(playerPitch, playerYaw, 0, 'YXZ');
+      _playerQuat.setFromEuler(_playerEuler);
+      _playerForward.set(0, 0, 1).applyQuaternion(_playerQuat).normalize();
+    }
 
-    playerVel.copy(_playerForward).multiplyScalar(playerSpeed);
-    playerPos.addScaledVector(playerVel, dt);
+    const effectSpeed = inspect360Active ? pilotInspectEffectSpeed : playerSpeed;
 
-    // Free Spatial Hyper-Jump when pilotHyperJumpEnabled toggle is active and player boosts
+    // Independent Spatial Hyper-Jump Warp when pilotHyperJumpEnabled is ON (separate from Hex Rift Portal!)
     if (
+      !inspect360Active &&
+      !flightFrozen &&
       config.pilotHyperJumpEnabled &&
+      playerJumpPhase === 'idle' &&
       boosting &&
       !braking &&
       playerSpeed >= tierBoost * 0.85 &&
@@ -18362,73 +21819,33 @@ export function initBlackHoleScene(
       }
       if (playerWarpCharge >= 0.42) {
         playerWarpCharge = 0;
-        playerWarpCooldown = 2.4;
-        triggerShockwave(playerPos, 0x38bdf8, isFortress ? 15.0 : 6.0, 0.65);
-        const jumpDist = 92.0 + tierIdx * 13.0;
-        _warpDestPos.copy(playerPos).addScaledVector(_playerForward, jumpDist);
-
-        const pushClearOfBh = (bhPosVec: THREE.Vector3, horizonR: number) => {
-          _playerVecA.copy(_warpDestPos).sub(bhPosVec);
-          const d = _playerVecA.length();
-          const safeR = horizonR * 2.85;
-          if (d < safeR) {
-            if (d < 0.01) _playerVecA.set(0, 0.35, 1);
-            _warpDestPos.copy(bhPosVec).addScaledVector(_playerVecA.normalize(), safeR);
-          }
-        };
-        pushClearOfBh(bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale);
-        if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
-          pushClearOfBh(bh2Pos, HORIZON_CAPTURE_BASE * currentBh2Scale);
-        }
-        for (let c = 0; c < customBlackHoles.length; c++) {
-          const cbh = customBlackHoles[c];
-          pushClearOfBh(cbh.pos, cbh.baseHorizonRadius * cbh.settings.size);
-        }
-        for (let c = 0; c < cinematicBlackHoles.length; c++) {
-          const cBh3 = cinematicBlackHoles[c];
-          if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
-          pushClearOfBh(cBh3.pos, cBh3.baseHorizonRadius * cBh3.config.size);
-        }
-
-        for (let ws = 0; ws < 96; ws++) {
-          const t = ws / 95;
-          _playerVecA.copy(playerPos).lerp(_warpDestPos, t);
-          emitSpark(
-            _playerVecA.x + (Math.random() - 0.5) * 2.2,
-            _playerVecA.y + (Math.random() - 0.5) * 2.2,
-            _playerVecA.z + (Math.random() - 0.5) * 2.2,
-            _playerForward.x * 18 + (Math.random() - 0.5) * 4,
-            _playerForward.y * 18 + (Math.random() - 0.5) * 4,
-            _playerForward.z * 18 + (Math.random() - 0.5) * 4,
-            0.5,
-            0.94,
-            1.0,
-            0.42,
-            isFortress ? 0.42 : 0.24,
-          );
-        }
-
-        const jumpDelta = _playerVecB.copy(_warpDestPos).sub(playerPos);
-        playerPos.copy(_warpDestPos);
+        playerWarpCooldown = 2.6;
+        const warpTier = config.pilotSpeedTier ?? 2;
+        const warpDist = 88.0 + warpTier * 16.0;
+        triggerShockwave(playerPos, 0x38bdf8, isFortress ? 10 : 5, 0.55);
+        emitCollisionBurst(playerPos, 0.45, 0.92, 1.0, 22, 4.2, 0.34);
+        playerPos.addScaledVector(_playerForward, warpDist);
+        pushClearOfAllBlackHoles(playerPos, 16);
+        playerShipGroup.position.copy(playerPos);
         for (let ei = 0; ei < playerEscorts.length; ei++) {
-          playerEscorts[ei].pos.add(jumpDelta);
+          playerEscorts[ei].pos.copy(playerEscorts[ei].localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
           playerEscorts[ei].mesh.position.copy(playerEscorts[ei].pos);
         }
-        triggerShockwave(playerPos, 0xc084fc, isFortress ? 18.0 : 7.5, 0.72);
-        emitCollisionBurst(playerPos, 0.45, 0.92, 1.0, 28, isFortress ? 5.4 : 3.2, 0.48);
-        playerInvulnTimer = Math.max(playerInvulnTimer, 0.75);
+        playerInvulnTimer = Math.max(playerInvulnTimer, 0.8);
+        triggerShockwave(playerPos, 0xa855f7, isFortress ? 12 : 6, 0.65);
+        emitCollisionBurst(playerPos, 0.72, 0.55, 1.0, 28, 5.2, 0.4);
       }
-    } else {
+    } else if (playerJumpPhase === 'idle') {
       playerWarpCharge = Math.max(0, playerWarpCharge - dt * 2.5);
     }
 
     // Keep within expanded outer observable cosmos
-    if (playerPos.lengthSq() > 1650 * 1650) {
-      playerPos.multiplyScalar(1650 / playerPos.length());
+    if (playerPos.lengthSq() > 2200 * 2200) {
+      playerPos.multiplyScalar(2200 / playerPos.length());
     }
 
     // Black Hole Proximity Thermal/Tidal Damage (BH1, BH2, Custom BHs, & Evolved Singularities)
-    if (dt > 0 && playerInvulnTimer <= 0) {
+    if (!inspect360Active && !config.paused && dt > 0 && playerInvulnTimer <= 0) {
       const checkBhHazard = (bhPosVec: THREE.Vector3, horizonR: number) => {
         const dBh = _playerVecA.copy(playerPos).sub(bhPosVec).length();
         if (dBh < horizonR * 1.15) {
@@ -18444,7 +21861,9 @@ export function initBlackHoleScene(
         return false;
       };
 
-      let fatal = checkBhHazard(bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale);
+      let fatal = isCentralBlackHoleVisible(config)
+        ? checkBhHazard(bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale)
+        : false;
       if (!fatal && isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
         fatal = checkBhHazard(bh2Pos, HORIZON_CAPTURE_BASE * currentBh2Scale);
       }
@@ -18554,14 +21973,14 @@ export function initBlackHoleScene(
 
       // Smooth planetary deflection & gentle bounce (avoids sticky surface jitter)
       const minD = b.radius + shipBodyRadius;
-      if (d < minD && d > 0.0001) {
+      if (!inspect360Active && d < minD && d > 0.0001) {
         _playerVecA.divideScalar(d);
         playerPos.copy(b.pos).addScaledVector(_playerVecA, -(minD + 0.14));
         const intoNorm = playerVel.dot(_playerVecA);
         if (intoNorm > 0) {
           playerSpeed *= 0.68;
         }
-        if (playerDamageFlashTimer <= 0 && b.singularityForm === 'none') {
+        if (!config.paused && playerDamageFlashTimer <= 0 && b.singularityForm === 'none') {
           applyDamageToPlayer(isFortress ? 12 : 18, b.pos, 0xfbbf24);
         }
       }
@@ -18574,6 +21993,16 @@ export function initBlackHoleScene(
       if (!isFortress) {
         playerAutoTurretDorsal.rotation.y = localYaw;
         playerAutoTurretVentral.rotation.y = localYaw;
+        if (cruiserCustomHandle && cruiserCustomRoot.visible) {
+          for (let ti = 0; ti < cruiserCustomHandle.turretHeads.length; ti++) {
+            cruiserCustomHandle.turretHeads[ti].rotation.y = THREE.MathUtils.damp(
+              cruiserCustomHandle.turretHeads[ti].rotation.y,
+              localYaw,
+              10.0,
+              dt,
+            );
+          }
+        }
       } else {
         for (let ti = 0; ti < fortressTurrets.length; ti++) {
           fortressTurrets[ti].group.rotation.y = THREE.MathUtils.damp(
@@ -18583,6 +22012,16 @@ export function initBlackHoleScene(
             dt,
           );
         }
+        if (fortressCustomHandle && fortressCustomRoot.visible) {
+          for (let ti = 0; ti < fortressCustomHandle.turretHeads.length; ti++) {
+            fortressCustomHandle.turretHeads[ti].rotation.y = THREE.MathUtils.damp(
+              fortressCustomHandle.turretHeads[ti].rotation.y,
+              localYaw,
+              10.0,
+              dt,
+            );
+          }
+        }
       }
 
       if (playerAutoTurretCooldown <= 0) {
@@ -18590,11 +22029,11 @@ export function initBlackHoleScene(
         if (!isFortress) {
           const mountY = _playerVecC.y >= 0 ? 0.07 : -0.075;
           _playerVecA.set(0, mountY, 0.08).applyQuaternion(_playerQuat).add(playerPos);
-          spawnLaserBolt(_playerVecA, autoThreatPos, 0xfde047, 72.0, 0.48);
+          spawnLaserBolt(_playerVecA, autoThreatPos, 0xfde047, 72.0, 0.48, true);
         } else {
           const turretPick = fortressTurrets[Math.floor(simElapsedNow * 18) % fortressTurrets.length];
           _playerVecA.copy(turretPick.mountLocal).multiplyScalar(1.38 * 1.24).applyQuaternion(_playerQuat).add(playerPos);
-          spawnLaserBolt(_playerVecA, autoThreatPos, 0xfde047, 86.0, 1.35);
+          spawnLaserBolt(_playerVecA, autoThreatPos, 0xfde047, 86.0, 1.35, true);
         }
 
         if (autoThreatAst) {
@@ -18605,8 +22044,9 @@ export function initBlackHoleScene(
           astMeshes[autoThreatAst.classIndex].instanceMatrix.needsUpdate = true;
           emitCollisionBurst(autoThreatAst.pos, 1.0, 0.78, 0.3, 14, 2.8, 0.36);
         } else if (autoThreatFleet && autoThreatShipIdx >= 0 && autoThreatFleet.ships[autoThreatShipIdx]) {
+          playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 7.5);
           const sh = autoThreatFleet.ships[autoThreatShipIdx];
-          sh.hp -= 55 * getPlayerWeaponPowerMult();
+          sh.hp -= 195 * getPlayerWeaponPowerMult();
           emitCollisionBurst(sh.pos, 0.7, 0.9, 1.0, 10, 2.4, 0.3);
           if (sh.hp <= 0) {
             recordPlayerShipKill(sh.isMothership);
@@ -18627,6 +22067,16 @@ export function initBlackHoleScene(
     } else if (!isFortress) {
       playerAutoTurretDorsal.rotation.y = THREE.MathUtils.damp(playerAutoTurretDorsal.rotation.y, 0, 5.0, dt);
       playerAutoTurretVentral.rotation.y = THREE.MathUtils.damp(playerAutoTurretVentral.rotation.y, 0, 5.0, dt);
+      if (cruiserCustomHandle && cruiserCustomRoot.visible) {
+        for (let ti = 0; ti < cruiserCustomHandle.turretHeads.length; ti++) {
+          cruiserCustomHandle.turretHeads[ti].rotation.y = THREE.MathUtils.damp(
+            cruiserCustomHandle.turretHeads[ti].rotation.y,
+            0,
+            5.0,
+            dt,
+          );
+        }
+      }
     } else {
       for (let ti = 0; ti < fortressTurrets.length; ti++) {
         fortressTurrets[ti].group.rotation.y = THREE.MathUtils.damp(
@@ -18636,43 +22086,235 @@ export function initBlackHoleScene(
           dt,
         );
       }
+      if (fortressCustomHandle && fortressCustomRoot.visible) {
+        for (let ti = 0; ti < fortressCustomHandle.turretHeads.length; ti++) {
+          fortressCustomHandle.turretHeads[ti].rotation.y = THREE.MathUtils.damp(
+            fortressCustomHandle.turretHeads[ti].rotation.y,
+            0,
+            4.0,
+            dt,
+          );
+        }
+      }
     }
 
     playerShipGroup.position.copy(playerPos);
     _playerBankQuat.setFromAxisAngle(_shipForward, playerBank);
     playerShipGroup.quaternion.copy(_playerQuat).multiply(_playerBankQuat);
+    for (let sm = 0; sm < playerSaberMats.length; sm++) {
+      playerSaberMats[sm].uniforms.uTime.value = simElapsedNow;
+    }
     if (!isFortress) {
       playerReactorRingMesh.rotation.z = simElapsedNow * 4.2;
       playerReactorRingInnerMesh.rotation.z = -simElapsedNow * 6.4;
-      playerRadarDishGroup.rotation.y = simElapsedNow * 2.8;
       for (let cr = 0; cr < cruiserSpinRings.length; cr++) {
-        cruiserSpinRings[cr].rotation.z = simElapsedNow * (cr % 2 === 0 ? 2.6 : -2.2);
+        if (cr >= 4) {
+          cruiserSpinRings[cr].visible = false;
+        } else {
+          cruiserSpinRings[cr].rotation.set(0, 0, simElapsedNow * (1.2 + cr * 0.4) * (cr % 2 === 0 ? 1 : -1));
+        }
       }
     } else {
-      fortressRadarGroup.rotation.y = simElapsedNow * 1.9;
       fortressProwRingOuter.rotation.z = simElapsedNow * 1.4;
       fortressProwRingInner.rotation.z = -simElapsedNow * 2.2;
       for (let sr = 0; sr < fortressShieldRings.length; sr++) {
         fortressShieldRings[sr].rotation.z = simElapsedNow * (sr === 0 ? 3.2 : -3.2);
       }
       for (let fr = 0; fr < fortressSpinRings.length; fr++) {
-        fortressSpinRings[fr].rotation.z = simElapsedNow * (fr % 2 === 0 ? 1.8 : -1.5);
-        fortressSpinRings[fr].rotation.x = Math.sin(simElapsedNow * 0.8 + fr) * 0.28;
+        if (fr >= 4) {
+          fortressSpinRings[fr].visible = false;
+        } else {
+          fortressSpinRings[fr].rotation.set(0, 0, simElapsedNow * (1.05 + fr * 0.35) * (fr % 2 === 0 ? 1 : -1));
+        }
       }
     }
 
-    // Update Loyal Escort Fleet Squadron around Class 2 Fortress (Wide Perimeter + Defense + Respawn)
-    const activeEscortCap = getFortressEscortCount(playerFortressLevel);
-    if (isFortress && dt > 0) {
+    const activeCustomHandle = !isFortress
+      ? cruiserCustomRoot.visible
+        ? cruiserCustomHandle
+        : null
+      : fortressCustomRoot.visible
+        ? fortressCustomHandle
+        : null;
+    if (activeCustomHandle) {
+      const targetDeployed = !isFortress
+        ? Boolean(config.playerShipDesigns?.cruiser?.deployed)
+        : Boolean(config.playerShipDesigns?.fortress?.deployed);
+      activeCustomHandle.updateDeployAnimation(targetDeployed, dt);
+      const ringSpeed = isFortress ? 1.05 : 1.25;
+      for (let ri = 0; ri < activeCustomHandle.upgradeRings.length; ri++) {
+        const ringObj = activeCustomHandle.upgradeRings[ri].object;
+        if (ri >= 3) {
+          ringObj.visible = false;
+        } else if (ringObj.visible) {
+          ringObj.rotation.set(0, 0, simElapsedNow * (ringSpeed + ri * 0.32) * (ri % 2 === 0 ? 1 : -1));
+        }
+      }
+      for (let sm = 0; sm < activeCustomHandle.saberMaterials.length; sm++) {
+        activeCustomHandle.saberMaterials[sm].uniforms.uTime.value = simElapsedNow;
+      }
+      if (!activeCustomHandle.fireRig) {
+        const thrustFactor =
+          (0.58 + Math.min(Math.abs(effectSpeed) / 14, 1.35)) *
+          (0.92 + Math.sin(simElapsedNow * 24.0) * 0.08);
+        scaleCustomThrusterCones(activeCustomHandle.thrusterCones, thrustFactor);
+        if (activeCustomHandle.plumeMaterial) {
+          const slotDesign = isFortress
+            ? config.playerShipDesigns?.fortress
+            : config.playerShipDesigns?.cruiser;
+          const customBri = THREE.MathUtils.clamp(
+            slotDesign?.exhaustBrightness ?? 1.0,
+            0.25,
+            2.0,
+          );
+          const customStyleOpt = getPlayerExhaustStyleOption(slotDesign?.exhaustStyle);
+          activeCustomHandle.plumeMaterial.uniforms.uTime.value = simElapsedNow;
+          activeCustomHandle.plumeMaterial.uniforms.uIntensity.value = THREE.MathUtils.clamp(
+            0.65 + Math.min(Math.abs(effectSpeed) / 22, 0.65),
+            0.5,
+            1.35,
+          );
+          activeCustomHandle.plumeMaterial.uniforms.uBrightness.value = customBri;
+          if (activeCustomHandle.plumeMaterial.uniforms.uStyle) {
+            activeCustomHandle.plumeMaterial.uniforms.uStyle.value = customStyleOpt.index;
+          }
+          activeCustomHandle.plumeMaterial.uniforms.uTier.value = Math.max(0, Math.min(6, Math.abs(effectSpeed) / 12));
+          activeCustomHandle.plumeMaterial.uniforms.uThrustPulse.value = THREE.MathUtils.clamp(
+            0.35 + Math.abs(effectSpeed) / 28,
+            0.25,
+            1.0,
+          );
+        }
+      }
+    }
+
+    // Multi-Layer Evolving Honeycomb Hexagonal Shield Panels (ONLY visible when toggled ON)
+    const activeShieldLv = getActivePlayerLevel();
+    const shieldEvoTier = getPlayerShieldEvoTier(activeShieldLv);
+    const shieldEnabledNow = Boolean(config.pilotShieldEnabled);
+    const enabledShieldLayers = THREE.MathUtils.clamp(config.pilotShieldLayers ?? 2, 1, PLAYER_SHIELD_MAX_LAYERS);
+    const panelsPerLayer = Math.min(
+      PLAYER_SHIELD_PANELS_PER_LAYER,
+      2 + Math.floor((shieldEvoTier + 1) / 2),
+    );
+    const baseShieldOrbitR = isFortress ? 4.35 : 0.68;
+    const baseShieldScale = (isFortress ? 2.55 : 0.48) + shieldEvoTier * (isFortress ? 0.16 : 0.032);
+
+    for (let li = 0; li < PLAYER_SHIELD_MAX_LAYERS; li++) {
+      const layerState = playerShieldLayersState[li];
+      const mat = playerShieldMaterials[li];
+      if (dt > 0) {
+        layerState.hitFlash = Math.max(0, layerState.hitFlash - dt * 3.4);
+        layerState.interceptTimer = Math.max(0, layerState.interceptTimer - dt);
+      }
+      const layerVisible =
+        shieldEnabledNow &&
+        li < enabledShieldLayers &&
+        playerShieldRechargeTimer <= 0 &&
+        layerState.hp > 0;
+
+      const panels = playerShieldPanels[li];
+      if (!layerVisible) {
+        for (let pi = 0; pi < panels.length; pi++) {
+          panels[pi].visible = false;
+        }
+        continue;
+      }
+
+      const chargeFrac = layerState.maxHp > 0 ? layerState.hp / layerState.maxHp : 1;
+      mat.uniforms.uTime.value = simElapsedNow;
+      mat.uniforms.uTier.value = shieldEvoTier;
+      mat.uniforms.uLayer.value = li;
+      mat.uniforms.uChargeFrac.value = chargeFrac;
+      mat.uniforms.uHitFlash.value = layerState.hitFlash;
+      mat.uniforms.uDeploy.value = 1.0;
+
+      const orbitR = baseShieldOrbitR + li * (isFortress ? 0.52 : 0.14);
+      const layerSpeed = (li % 2 === 0 ? 1 : -1) * (1.28 + li * 0.34 + shieldEvoTier * 0.08);
+      const tiltPitch = li === 0 ? 0.14 : li === 1 ? -0.44 : 0.56;
+      const tiltRoll = li === 0 ? 0.0 : li === 1 ? 0.32 : -0.36;
+      const panelScale = baseShieldScale * (1.0 + li * 0.06);
+
+      for (let pi = 0; pi < panels.length; pi++) {
+        const pm = panels[pi];
+        if (pi >= panelsPerLayer) {
+          pm.visible = false;
+          continue;
+        }
+        pm.visible = true;
+        const orbAng = simElapsedNow * layerSpeed + (pi / panelsPerLayer) * Math.PI * 2 + li * 0.85;
+        const localX = Math.cos(orbAng) * orbitR;
+        const localZ = Math.sin(orbAng) * orbitR;
+        const cosT = Math.cos(tiltPitch);
+        const sinT = Math.sin(tiltPitch);
+        const rotY = -localZ * sinT + Math.sin(orbAng * 2 + li) * (isFortress ? 0.35 : 0.06);
+        const rotZ = localZ * cosT;
+        const cosR = Math.cos(tiltRoll);
+        const sinR = Math.sin(tiltRoll);
+        _shieldNormTmp.set(
+          localX * cosR - rotY * sinR,
+          localX * sinR + rotY * cosR,
+          rotZ,
+        );
+        if (_shieldNormTmp.lengthSq() < 0.0001) _shieldNormTmp.set(0, 0, 1);
+        _shieldNormTmp.normalize();
+
+        if (pi === 0 && layerState.interceptTimer > 0) {
+          _shieldNormTmp
+            .lerp(layerState.interceptDir, Math.min(1, layerState.interceptTimer * 0.9))
+            .normalize();
+        }
+
+        _shieldPosTmp.copy(playerPos).addScaledVector(_shieldNormTmp, orbitR);
+        pm.position.copy(_shieldPosTmp);
+        _shieldTargetVec.copy(_shieldPosTmp).add(_shieldNormTmp);
+        _shieldLookMat.lookAt(_shieldPosTmp, _shieldTargetVec, _unitY);
+        _shieldQuatTmp.setFromRotationMatrix(_shieldLookMat);
+        pm.quaternion.copy(_shieldQuatTmp);
+        pm.scale.setScalar(panelScale);
+      }
+    }
+
+    // Update Loyal Escort Fleet Squadron (Cruiser + Fortress): Observable Formations + Combat Break-Off & Return
+    const activeEscortLv = isFortress ? playerFortressLevel : playerCruiserLevel;
+    const activeEscortCap = config.pilotEscortsEnabled
+      ? getEscortCountForClass(config.pilotShipClass, activeEscortLv)
+      : 0;
+    let anyEnemyThreatNearby = false;
+    let nearestEnemyAlertDistSq = 34.0 * 34.0;
+    const escortEngageRangeSq = 95.0 * 95.0;
+
+    if (dt > 0) {
       hostileMissileIndices.length = 0;
       for (let mi = 0; mi < MISSILE_POOL_SIZE; mi++) {
         const hm = homingMissilePool[mi];
         if (hm.active && hm.ownerType !== 'player') hostileMissileIndices.push(mi);
       }
+      for (let fi = 0; fi < activeFleets.length; fi++) {
+        const fl = activeFleets[fi];
+        if (fl.ships.length === 0) continue;
+        const maxRangeCheck = fl.boundRadius + 98.0;
+        if (fl.center.distanceToSquared(playerPos) > maxRangeCheck * maxRangeCheck) continue;
+        for (let si = 0; si < fl.ships.length; si++) {
+          const sh = fl.ships[si];
+          if (sh.hp <= 0) continue;
+          const dSq = sh.pos.distanceToSquared(playerPos);
+          if (dSq <= escortEngageRangeSq) {
+            anyEnemyThreatNearby = true;
+            if (dSq <= nearestEnemyAlertDistSq) {
+              playerCombatAlertTimer = Math.max(playerCombatAlertTimer, 3.0);
+            }
+          }
+        }
+      }
     }
+
+    const shouldEscortsBreakFormation =
+      anyEnemyThreatNearby && (playerCombatAlertTimer > 0 || hostileMissileIndices.length > 0);
+
     for (let ei = 0; ei < playerEscorts.length; ei++) {
       const esc = playerEscorts[ei];
-      if (!isFortress || ei >= activeEscortCap) {
+      if (ei >= activeEscortCap) {
         esc.mesh.visible = false;
         continue;
       }
@@ -18684,6 +22326,8 @@ export function initBlackHoleScene(
             esc.alive = true;
             esc.hp = esc.maxHp;
             esc.respawnTimer = 0;
+            esc.state = 'formation';
+            esc.targetShip = null;
             esc.pos.copy(esc.localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
             esc.vel.copy(playerVel);
             esc.mesh.position.copy(esc.pos);
@@ -18694,21 +22338,125 @@ export function initBlackHoleScene(
         continue;
       }
       if (!esc.mesh.visible) {
+        esc.state = 'formation';
+        esc.targetShip = null;
         esc.pos.copy(esc.localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
         esc.vel.copy(playerVel);
         esc.mesh.position.copy(esc.pos);
         esc.mesh.visible = true;
       }
       esc.fireCooldown = Math.max(0, esc.fireCooldown - dt);
-      _escortGoalPos.copy(esc.localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
-      _escortGoalPos.y += Math.sin(simElapsedNow * 1.7 + esc.phase) * 0.35;
+      if (esc.spinRing) {
+        esc.spinRing.rotation.z = simElapsedNow * 1.45 + esc.phase;
+      }
+      if (
+        playerJumpUsesFiveBeam &&
+        playerJumpPhase === 'opening' &&
+        playerFiveBeamEscortIndices.has(ei)
+      ) {
+        const escPlumes = esc.mesh.userData.plumes as FleetPlumeRef[] | undefined;
+        if (escPlumes && escPlumes.length > 0) {
+          const escLen = 1.25 + 0.18 * Math.sin(simElapsedNow * 22.0 + esc.phase);
+          for (let pi = 0; pi < escPlumes.length; pi++) {
+            const ep = escPlumes[pi];
+            ep.mesh.scale.set(ep.baseR * 1.15, ep.baseR * 1.15, ep.baseL * escLen);
+          }
+        }
+        continue;
+      }
 
-      _escortDir.copy(_escortGoalPos).sub(esc.pos).multiplyScalar(5.2).add(playerVel);
-      esc.vel.lerp(_escortDir, Math.min(1, dt * 6.5));
-      esc.pos.addScaledVector(esc.vel, dt);
+      // Compute formation slot in world space
+      _escortGoalPos.copy(esc.localOffset).applyQuaternion(playerShipGroup.quaternion).add(playerPos);
+      _escortGoalPos.y += Math.sin(simElapsedNow * 1.7 + esc.phase) * (isFortress ? 0.28 : 0.12);
+
+      // Escort State Transitions: Formation <-> Free Combat <-> Returning
+      if (shouldEscortsBreakFormation) {
+        const needsNewTarget =
+          !esc.targetShip ||
+          esc.targetShip.hp <= 0 ||
+          esc.targetShip.pos.distanceToSquared(playerPos) > 105 * 105;
+        if (needsNewTarget) {
+          let chosen: FleetShip | null = null;
+          let candidateCounter = 0;
+          let fallbackClosest: FleetShip | null = null;
+          let bestDistSq = escortEngageRangeSq;
+          for (let fi = 0; fi < activeFleets.length; fi++) {
+            const fl = activeFleets[fi];
+            if (fl.ships.length === 0) continue;
+            const maxR = fl.boundRadius + 98.0;
+            if (fl.center.distanceToSquared(playerPos) > maxR * maxR) continue;
+            for (let si = 0; si < fl.ships.length; si++) {
+              const sh = fl.ships[si];
+              if (sh.hp <= 0) continue;
+              const dSq = sh.pos.distanceToSquared(playerPos);
+              if (dSq > escortEngageRangeSq) continue;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                fallbackClosest = sh;
+              }
+              if ((candidateCounter % Math.max(1, activeEscortCap)) === (ei % Math.max(1, activeEscortCap))) {
+                chosen = sh;
+              }
+              candidateCounter += 1;
+            }
+          }
+          esc.targetShip = chosen ?? fallbackClosest;
+        }
+        if (esc.targetShip && esc.targetShip.hp > 0) {
+          esc.state = 'engaging';
+        } else if (esc.state === 'engaging') {
+          esc.state = 'returning';
+          esc.targetShip = null;
+        }
+      } else if (esc.state === 'engaging') {
+        esc.state = 'returning';
+        esc.targetShip = null;
+      }
+
+      if (esc.state === 'engaging' && esc.targetShip) {
+        // Free-flight dogfight orbit around target enemy ship
+        const tgt = esc.targetShip;
+        const orbR = tgt.radius + (isFortress ? 6.2 : 3.4);
+        const orbAng = esc.orbitPhase + simElapsedNow * 1.45;
+        _playerVecB.set(
+          tgt.pos.x + Math.cos(orbAng) * orbR,
+          tgt.pos.y + Math.sin(orbAng * 1.3 + esc.phase) * orbR * 0.45,
+          tgt.pos.z + Math.sin(orbAng) * orbR,
+        );
+        _escortDir.copy(_playerVecB).sub(esc.pos);
+        const distToDogfight = _escortDir.length();
+        const combatSpeed = isFortress ? 34.0 : 28.0;
+        if (distToDogfight > 0.05) {
+          _escortDir.multiplyScalar(Math.min(combatSpeed, distToDogfight * 3.4) / distToDogfight);
+        }
+        esc.vel.lerp(_escortDir, Math.min(1, dt * 5.2));
+        esc.pos.addScaledVector(esc.vel, dt);
+      } else if (esc.state === 'returning') {
+        _escortDir.copy(_escortGoalPos).sub(esc.pos);
+        const distHome = _escortDir.length();
+        if (distHome <= (isFortress ? 1.65 : 0.85)) {
+          esc.state = 'formation';
+          esc.vel.copy(playerVel);
+          esc.pos.copy(_escortGoalPos);
+        } else {
+          const returnSpeed = Math.min(isFortress ? 46.0 : 38.0, Math.max(12.0, distHome * 4.2));
+          _escortDir.multiplyScalar(returnSpeed / distHome).add(playerVel);
+          esc.vel.lerp(_escortDir, Math.min(1, dt * 6.0));
+          esc.pos.addScaledVector(esc.vel, dt);
+        }
+      } else {
+        // Crisp formation lock around player flagship
+        _escortDir.copy(_escortGoalPos).sub(esc.pos).multiplyScalar(6.5).add(playerVel);
+        esc.vel.lerp(_escortDir, Math.min(1, dt * 7.8));
+        esc.pos.addScaledVector(esc.vel, dt);
+      }
       esc.mesh.position.copy(esc.pos);
 
-      if (esc.vel.lengthSq() > 1.2) {
+      if (esc.state === 'engaging' && esc.targetShip) {
+        _escortDir.copy(esc.targetShip.pos).sub(esc.pos);
+        if (_escortDir.lengthSq() > 0.01) _escortDir.normalize();
+        else _escortDir.copy(_playerForward);
+      } else if (esc.vel.lengthSq() > 1.2) {
         _escortDir.copy(esc.vel).normalize();
       } else {
         _escortDir.copy(_playerForward);
@@ -18716,10 +22464,21 @@ export function initBlackHoleScene(
       _shipQuat.setFromUnitVectors(_shipForward, _escortDir);
       esc.mesh.quaternion.slerp(_shipQuat, Math.min(1, dt * 10.0));
 
+      const escPlumes = esc.mesh.userData.plumes as FleetPlumeRef[] | undefined;
+      if (escPlumes && escPlumes.length > 0) {
+        const escSpeed = esc.vel.length();
+        const escLen = (0.45 + THREE.MathUtils.clamp(escSpeed / 18.0, 0, 1.45)) * (0.93 + 0.09 * Math.sin(simElapsedNow * 25.0 + esc.phase));
+        const escWid = 0.85 + THREE.MathUtils.clamp(escSpeed / 24.0, 0, 0.35);
+        for (let pi = 0; pi < escPlumes.length; pi++) {
+          const ep = escPlumes[pi];
+          ep.mesh.scale.set(ep.baseR * escWid, ep.baseR * escWid, ep.baseL * escLen);
+        }
+      }
+
       if (esc.fireCooldown <= 0 && dt > 0) {
         // Intercept hostile missiles first using pre-collected active hostile missile list
         let missileIdx = -1;
-        let bestMisSq = 32.0 * 32.0;
+        let bestMisSq = 34.0 * 34.0;
         for (let hi = 0; hi < hostileMissileIndices.length; hi++) {
           const mi = hostileMissileIndices[hi];
           const hm = homingMissilePool[mi];
@@ -18733,9 +22492,10 @@ export function initBlackHoleScene(
         if (missileIdx >= 0) {
           const hm = homingMissilePool[missileIdx];
           esc.fireCooldown = 0.28;
-          spawnLaserBolt(esc.pos, hm.pos, 0x67e8f9, 78.0, 0.9);
+          spawnLaserBolt(esc.pos, hm.pos, 0x67e8f9, 78.0, isFortress ? 0.9 : 0.55, true);
           emitCollisionBurst(hm.pos, 0.45, 0.94, 1.0, 10, 2.5, 0.28);
           hm.active = false;
+          hm.targetShip = null;
           hm.mesh.visible = false;
           continue;
         }
@@ -18743,17 +22503,20 @@ export function initBlackHoleScene(
         let eTargetPos: THREE.Vector3 | null = null;
         let eFleet: SpaceFleet | null = null;
         let eShipIdx = -1;
-        let bestSq = 36.0 * 36.0;
+        let bestSq = (esc.state === 'engaging' ? 54.0 : 38.0) ** 2;
         for (let fi = 0; fi < activeFleets.length; fi++) {
           const fl = activeFleets[fi];
           if (fl.ships.length === 0) continue;
-          const maxFR = fl.boundRadius + 38.0;
+          const maxFR = fl.boundRadius + 56.0;
           if (fl.center.distanceToSquared(esc.pos) > maxFR * maxFR) continue;
           for (let si = 0; si < fl.ships.length; si++) {
-            const dSq = _playerVecA.copy(fl.ships[si].pos).sub(esc.pos).lengthSq();
-            if (dSq < bestSq) {
-              bestSq = dSq;
-              eTargetPos = fl.ships[si].pos;
+            const sh = fl.ships[si];
+            if (sh.hp <= 0) continue;
+            const dSq = _playerVecA.copy(sh.pos).sub(esc.pos).lengthSq();
+            const biasedSq = esc.targetShip === sh ? dSq * 0.45 : dSq;
+            if (dSq < bestSq && biasedSq < bestSq) {
+              bestSq = biasedSq;
+              eTargetPos = sh.pos;
               eFleet = fl;
               eShipIdx = si;
             }
@@ -18778,7 +22541,7 @@ export function initBlackHoleScene(
           }
           if (bestAst) {
             esc.fireCooldown = 0.45;
-            spawnLaserBolt(esc.pos, bestAst.pos, 0x38bdf8, 66.0, 0.85);
+            spawnLaserBolt(esc.pos, bestAst.pos, 0x38bdf8, 66.0, isFortress ? 0.85 : 0.48, true);
             bestAst.absorbed = true;
             _scaleVec.setScalar(0.0001);
             _mat4.compose(bestAst.pos, _quat, _scaleVec);
@@ -18787,12 +22550,12 @@ export function initBlackHoleScene(
             emitCollisionBurst(bestAst.pos, 0.5, 0.9, 1.0, 8, 2.4, 0.25);
           }
         } else if (eTargetPos && eFleet && eShipIdx >= 0) {
-          const clampedFLv = Math.min(20, playerFortressLevel);
-          esc.fireCooldown = Math.max(0.24, 0.38 - clampedFLv * 0.006);
-          spawnLaserBolt(esc.pos, eTargetPos, 0x38bdf8, 76.0, 0.95);
+          const clampedLv = Math.min(35, activeEscortLv);
+          esc.fireCooldown = Math.max(0.22, 0.36 - clampedLv * 0.004);
+          spawnLaserBolt(esc.pos, eTargetPos, 0x38bdf8, 76.0, isFortress ? 0.95 : 0.56, true);
           const sh = eFleet.ships[eShipIdx];
           if (sh) {
-            sh.hp -= 44 + clampedFLv * 4;
+            sh.hp -= (isFortress ? 135 : 95) + clampedLv * 12;
             emitCollisionBurst(sh.pos, 0.5, 0.9, 1.0, 8, 2.2, 0.28);
             if (sh.hp <= 0) {
               recordPlayerShipKill(sh.isMothership);
@@ -18805,7 +22568,9 @@ export function initBlackHoleScene(
     }
 
     // Procedural Shader Thermal Exhaust Plumes: Flowing Plasma + Traveling Mach Shock Rings + 8x Rainbow Spectrum
-    const isIdleHover = Math.abs(playerSpeed) < 0.35 && thrustInput <= 0;
+    const isIdleHover = inspect360Active
+      ? effectiveInspectThrottle <= 0.01 && !boosting && Math.abs(effectSpeed) < 0.35
+      : Math.abs(effectSpeed) < 0.35 && thrustInput <= 0;
     const isEightX = !isIdleHover && tierIdx === 5;
     if (isIdleHover) {
       _thrusterTargetOuter.setHex(0x0284c7);
@@ -18840,19 +22605,32 @@ export function initBlackHoleScene(
     _thrusterColorOuter.lerp(_thrusterTargetOuter, Math.min(1, dt * 10.0 + 0.08));
     _thrusterColorCore.lerp(_thrusterTargetCore, Math.min(1, dt * 10.0 + 0.08));
 
-    const speedFrac = THREE.MathUtils.clamp(Math.abs(playerSpeed) / Math.max(tierBoost, 1), 0, 1.15);
-    const tierLengthBase = [0.78, 1.38, 2.08, 2.95, 3.95, 5.25][tierIdx];
-    const flicker = Math.sin(simElapsedNow * 28.0) * 0.075 + Math.cos(simElapsedNow * 43.0) * 0.04;
+    const speedFrac = THREE.MathUtils.clamp(Math.abs(effectSpeed) / Math.max(tierBoost, 1), 0, 1.15);
+    const tierLengthBase = [1.18, 1.88, 2.68, 3.68, 4.82, 6.25][tierIdx];
+    const flicker = Math.sin(simElapsedNow * 28.0) * 0.085 + Math.cos(simElapsedNow * 43.0) * 0.045;
     const plumeLength = isIdleHover
-      ? 0.25 + Math.sin(simElapsedNow * 9.0) * 0.035
-      : Math.max(0.3, tierLengthBase * (0.4 + speedFrac * 0.95) + flicker);
+      ? 0.68 + Math.sin(simElapsedNow * 9.0) * 0.065
+      : Math.max(0.75, tierLengthBase * (0.52 + speedFrac * 0.96) + flicker);
+    // Keep exhaust base radius snugly locked to each engine bell circle (no overspill!)
     const plumeWidth = isIdleHover
-      ? 0.68
-      : 0.9 + tierIdx * 0.075 + (boosting ? 0.12 : 0) + _thrusterRainbowBlend * 0.08;
+      ? 0.92
+      : THREE.MathUtils.clamp(0.95 + tierIdx * 0.015 + (boosting ? 0.04 : 0), 0.92, 1.06);
     const plumeIntensity = isIdleHover
-      ? 0.48
-      : THREE.MathUtils.clamp(0.8 + speedFrac * 0.45 + tierIdx * 0.065, 0.58, 1.38);
+      ? 0.96
+      : THREE.MathUtils.clamp(1.12 + speedFrac * 0.46 + tierIdx * 0.06, 0.95, 1.56);
     const thrustPulseVal = isIdleHover ? 0.22 : THREE.MathUtils.clamp(0.45 + speedFrac * 0.55, 0.25, 1.0);
+
+    const activeExhaustStyle = isFortress
+      ? config.playerShipDesigns?.fortress?.exhaustStyle
+      : config.playerShipDesigns?.cruiser?.exhaustStyle;
+    const activeStyleOpt = getPlayerExhaustStyleOption(activeExhaustStyle);
+    const activeExhaustBri = THREE.MathUtils.clamp(
+      (isFortress
+        ? config.playerShipDesigns?.fortress?.exhaustBrightness
+        : config.playerShipDesigns?.cruiser?.exhaustBrightness) ?? 1.0,
+      0.25,
+      2.0,
+    );
 
     playerPlumeShaderMat.uniforms.uTime.value = simElapsedNow;
     playerPlumeShaderMat.uniforms.uColorOuter.value.copy(_thrusterColorOuter);
@@ -18861,26 +22639,136 @@ export function initBlackHoleScene(
     playerPlumeShaderMat.uniforms.uIntensity.value = plumeIntensity;
     playerPlumeShaderMat.uniforms.uRainbowMix.value = _thrusterRainbowBlend;
     playerPlumeShaderMat.uniforms.uThrustPulse.value = thrustPulseVal;
+    playerPlumeShaderMat.uniforms.uBrightness.value = activeExhaustBri;
+    playerPlumeShaderMat.uniforms.uStyle.value = activeStyleOpt.index;
 
     playerPlumeHaloMat.uniforms.uTime.value = simElapsedNow;
     playerPlumeHaloMat.uniforms.uColorOuter.value.copy(_thrusterColorOuter);
     playerPlumeHaloMat.uniforms.uTier.value = isIdleHover ? 0 : tierIdx + 1;
     playerPlumeHaloMat.uniforms.uIntensity.value = plumeIntensity;
     playerPlumeHaloMat.uniforms.uRainbowMix.value = _thrusterRainbowBlend;
+    playerPlumeHaloMat.uniforms.uBrightness.value = activeExhaustBri;
+    playerPlumeHaloMat.uniforms.uStyle.value = activeStyleOpt.index;
 
     playerThrusterNozzleMat.color.copy(_thrusterColorCore);
 
+    cruiserRearSlitRig.update({
+      time: simElapsedNow,
+      speedFrac,
+      boosting,
+      brightness: activeExhaustBri,
+      styleId: config.playerShipDesigns?.cruiser?.exhaustStyle,
+      visible:
+        playerShipGroup.visible &&
+        !isFortress &&
+        !cruiserFighterSpecialRoot.visible &&
+        !cruiserGunmetalSpecialRoot.visible,
+    });
+    if (fighterSpecialHandle && cruiserFighterSpecialRoot.visible && playerShipGroup.visible && !isFortress) {
+      const fThrottle = THREE.MathUtils.clamp(isIdleHover ? 0.14 : speedFrac, 0.08, 1.0);
+      const fBoost = boosting ? 1.0 : 0.0;
+      const fOpacity = THREE.MathUtils.clamp(
+        (0.68 + fBoost * 0.24 + fThrottle * 0.18) * (0.35 + activeExhaustBri * 0.65),
+        0.18,
+        0.96,
+      );
+      const fPlumeRadius = 0.92 + fBoost * 0.22 + fThrottle * 0.08;
+      const fPlumeScaleZ = Math.max(0.38, 0.62 + fThrottle * 0.72 + fBoost * 0.68 + flicker * 0.35);
+      const fAuxScaleZ = Math.max(0.32, fPlumeScaleZ * 0.72);
+      const fPitchFlap = THREE.MathUtils.clamp(playerPitchVel * 0.16, -0.28, 0.28);
+      const fRollFlap = THREE.MathUtils.clamp(playerBank * 0.45, -0.32, 0.32);
+      fighterSpecialHandle.leftFlap.rotation.x = fPitchFlap - fRollFlap;
+      fighterSpecialHandle.rightFlap.rotation.x = fPitchFlap + fRollFlap;
+      for (let pi = 0; pi < fighterSpecialHandle.mainPlumes.length; pi++) {
+        fighterSpecialHandle.mainPlumes[pi].scale.set(fPlumeRadius, fPlumeRadius, fPlumeScaleZ * 1.04);
+      }
+      for (let pi = 0; pi < fighterSpecialHandle.corePlumes.length; pi++) {
+        fighterSpecialHandle.corePlumes[pi].scale.set(fPlumeRadius, fPlumeRadius, fPlumeScaleZ * 0.94);
+      }
+      for (let pi = 0; pi < fighterSpecialHandle.auxPlumes.length; pi++) {
+        fighterSpecialHandle.auxPlumes[pi].scale.set(0.85 + fBoost * 0.35, 0.85 + fBoost * 0.35, fAuxScaleZ);
+      }
+      fighterSpecialHandle.afterburnerMat.uniforms.uTime.value = simElapsedNow;
+      fighterSpecialHandle.afterburnerMat.uniforms.uThrottle.value = fThrottle;
+      fighterSpecialHandle.afterburnerMat.uniforms.uBoost.value = fBoost;
+      fighterSpecialHandle.afterburnerMat.uniforms.uOpacity.value = fOpacity;
+      if (fighterSpecialHandle.afterburnerMat.uniforms.uStyle) {
+        fighterSpecialHandle.afterburnerMat.uniforms.uStyle.value = activeStyleOpt.index;
+      }
+      fighterSpecialHandle.plumeCoreMat.uniforms.uTime.value = simElapsedNow;
+      fighterSpecialHandle.plumeCoreMat.uniforms.uThrottle.value = fThrottle;
+      fighterSpecialHandle.plumeCoreMat.uniforms.uBoost.value = fBoost;
+      fighterSpecialHandle.plumeCoreMat.uniforms.uOpacity.value = fOpacity;
+      if (fighterSpecialHandle.plumeCoreMat.uniforms.uStyle) {
+        fighterSpecialHandle.plumeCoreMat.uniforms.uStyle.value = activeStyleOpt.index;
+      }
+      fighterSpecialHandle.nozzleCoreMat.uniforms.uTime.value = simElapsedNow;
+      fighterSpecialHandle.nozzleCoreMat.uniforms.uBoost.value = fBoost;
+      const strobeOn = Math.sin(simElapsedNow * 7.5) > 0.65;
+      fighterSpecialHandle.strobeMat.color.setHex(strobeOn ? 0xf97316 : 0x431407);
+    }
+    if (gunmetalSpecialHandle && cruiserGunmetalSpecialRoot.visible && playerShipGroup.visible && !isFortress) {
+      gunmetalSpecialHandle.update({
+        time: simElapsedNow,
+        throttle: THREE.MathUtils.clamp(isIdleHover ? 0.16 : speedFrac, 0.08, 1.0),
+        boost: boosting ? 1.0 : 0.0,
+        pitchVel: playerPitchVel,
+        bank: playerBank,
+        exhaustBrightness: activeExhaustBri,
+        flicker,
+      });
+    }
+    fortressRearSlitRig.update({
+      time: simElapsedNow,
+      speedFrac,
+      boosting,
+      brightness: activeExhaustBri,
+      styleId: config.playerShipDesigns?.fortress?.exhaustStyle,
+      visible: playerShipGroup.visible && isFortress,
+    });
+
+    let activeFortressRig: FortressFireRig | null = null;
+    let activeFortressVisualTier = 0;
+
     if (!isFortress) {
+      classicFortressFireRig.group.visible = false;
+      if (fortressCustomHandle?.fireRig) {
+        fortressCustomHandle.fireRig.group.visible = false;
+      }
+      const speedTrim = isIdleHover
+        ? 1.0
+        : THREE.MathUtils.lerp(1.0, boosting ? 0.72 : 0.8, THREE.MathUtils.clamp(speedFrac, 0, 1));
       for (let pi = 0; pi < playerEnginePlumes.length; pi++) {
         const w = playerEngineWeights[pi] ?? 0.9;
-        const lenScale = Math.max(0.2, plumeLength * w);
-        playerEnginePlumes[pi].scale.set(w * plumeWidth, w * plumeWidth, lenScale);
+        const lenScale = Math.max(0.25, plumeLength * speedTrim * w * activeStyleOpt.lengthScale);
+        // Lock plume cone width tightly to the nozzle bell scale factor `w`
+        const widScale = w * plumeWidth * THREE.MathUtils.lerp(1.0, activeStyleOpt.widthScale, 0.45);
+        playerEnginePlumes[pi].scale.set(widScale, widScale, lenScale);
         if (playerEngineHalos[pi]) {
           playerEngineHalos[pi].scale.set(
-            w * plumeWidth * (1.24 + _thrusterRainbowBlend * 0.14),
-            w * plumeWidth * (1.24 + _thrusterRainbowBlend * 0.14),
-            lenScale * 1.12,
+            widScale * 1.12,
+            widScale * 1.12,
+            lenScale * 1.08,
           );
+        }
+      }
+      if (
+        cruiserTierGroups[4]?.visible &&
+        !cruiserFighterSpecialRoot.visible &&
+        !cruiserGunmetalSpecialRoot.visible
+      ) {
+        for (let ti = 0; ti < cruiserTier6Thrusters.plumes.length; ti++) {
+          const w = cruiserTier6Thrusters.weights[ti] ?? 0.92;
+          const lenScale = Math.max(0.25, plumeLength * speedTrim * w * activeStyleOpt.lengthScale);
+          const widScale = w * plumeWidth * THREE.MathUtils.lerp(1.0, activeStyleOpt.widthScale, 0.45);
+          cruiserTier6Thrusters.plumes[ti].scale.set(widScale, widScale, lenScale);
+          if (cruiserTier6Thrusters.halos[ti]) {
+            cruiserTier6Thrusters.halos[ti].scale.set(
+              widScale * 1.12,
+              widScale * 1.12,
+              lenScale * 1.08,
+            );
+          }
         }
       }
       const activeRingCount = isIdleHover ? 0 : tierIdx === 0 ? (boosting ? 2 : 0) : Math.min(4, tierIdx + 1);
@@ -18889,33 +22777,75 @@ export function initBlackHoleScene(
         const ring = playerShockRings[sr];
         const ringMat = playerShockRingMats[sr];
         if (sr < activeRingCount && speedFrac > 0.15) {
+          ring.visible = true;
           const phase = ((sr / Math.max(activeRingCount, 1)) + simElapsedNow * travelRate) % 1.0;
           const fadeBell = Math.sin(phase * Math.PI);
-          ring.position.set(0, 0.02, -1.34 - phase * Math.max(1.2, plumeLength * 0.96));
+          ring.position.set(0, 0.02, -1.34 - phase * Math.max(1.05, plumeLength * 0.78));
           const ringRad = (0.28 + phase * (0.2 + _thrusterRainbowBlend * 0.12)) * (0.92 + 0.08 * Math.sin(simElapsedNow * 18.0 - sr));
           ring.scale.setScalar(ringRad);
           ringMat.uniforms.uTime.value = simElapsedNow;
           ringMat.uniforms.uColor.value.copy(_thrusterColorOuter);
-          ringMat.uniforms.uOpacity.value = fadeBell * (0.42 + speedFrac * 0.34);
+          ringMat.uniforms.uOpacity.value = fadeBell * (0.44 + speedFrac * 0.34) * THREE.MathUtils.clamp(activeExhaustBri, 0.3, 1.5);
           ringMat.uniforms.uRainbowMix.value = _thrusterRainbowBlend;
           ringMat.uniforms.uHueShift.value = (phase * 0.85 + sr * 0.25) % 1.0;
         } else {
+          ring.visible = false;
           ring.scale.setScalar(0.001);
           ringMat.uniforms.uOpacity.value = 0;
         }
       }
     } else {
-      for (let pi = 0; pi < fortressEnginePlumes.length; pi++) {
-        const w = fortressEngineWeights[pi] ?? 1.1;
-        const lenScale = Math.max(0.26, plumeLength * w * 1.12);
-        fortressEnginePlumes[pi].scale.set(w * plumeWidth, w * plumeWidth, lenScale);
-        if (fortressEngineHalos[pi]) {
-          fortressEngineHalos[pi].scale.set(
-            w * plumeWidth * (1.24 + _thrusterRainbowBlend * 0.14),
-            w * plumeWidth * (1.24 + _thrusterRainbowBlend * 0.14),
-            lenScale * 1.12,
-          );
-        }
+      for (let sr = 0; sr < playerShockRings.length; sr++) {
+        playerShockRings[sr].visible = false;
+        playerShockRings[sr].scale.setScalar(0.001);
+        playerShockRingMats[sr].uniforms.uOpacity.value = 0;
+      }
+      activeFortressVisualTier = getVisualTierForLevel(playerFortressLevel).tierIndex;
+      const fMaxHp = Math.max(1, getPlayerMaxHp());
+      const fDamage01 = THREE.MathUtils.clamp((0.78 - playerHp / fMaxHp) / 0.66, 0, 1);
+      const fHitFlash = THREE.MathUtils.clamp(playerDamageFlashTimer / 0.32, 0, 1);
+      const customFortressFireRig = fortressCustomHandle?.fireRig ?? null;
+      const classicVisible = playerShipGroup.visible && !fortressCustomRoot.visible;
+      const customVisible = playerShipGroup.visible && fortressCustomRoot.visible;
+      activeFortressRig = customVisible && customFortressFireRig ? customFortressFireRig : classicFortressFireRig;
+
+      classicFortressFireRig.update({
+        time: simElapsedNow,
+        dt,
+        isIdleHover,
+        speedFrac,
+        tierIdx,
+        boosting,
+        rainbowMix: _thrusterRainbowBlend,
+        tierOuterColor: _thrusterColorOuter,
+        tierCoreColor: _thrusterColorCore,
+        damage01: fDamage01,
+        hitFlash: fHitFlash,
+        visualTierIndex: activeFortressVisualTier,
+        visible: classicVisible,
+        allowDynamicLight: !isSoftwareGl,
+        exhaustBrightness: activeExhaustBri,
+        exhaustStyle: activeExhaustStyle,
+      });
+      if (customFortressFireRig) {
+        customFortressFireRig.update({
+          time: simElapsedNow,
+          dt,
+          isIdleHover,
+          speedFrac,
+          tierIdx,
+          boosting,
+          rainbowMix: _thrusterRainbowBlend,
+          tierOuterColor: _thrusterColorOuter,
+          tierCoreColor: _thrusterColorCore,
+          damage01: fDamage01,
+          hitFlash: fHitFlash,
+          visualTierIndex: activeFortressVisualTier,
+          visible: customVisible,
+          allowDynamicLight: !isSoftwareGl,
+          exhaustBrightness: activeExhaustBri,
+          exhaustStyle: activeExhaustStyle,
+        });
       }
     }
 
@@ -18923,24 +22853,72 @@ export function initBlackHoleScene(
     if (!isIdleHover && dt > 0 && playerThrusterSparkCooldown <= 0 && speedFrac > 0.15) {
       playerThrusterSparkCooldown = tierIdx >= 5 ? 0.013 : tierIdx >= 3 ? 0.019 : tierIdx === 2 ? 0.028 : 0.04;
       const sparkCount = tierIdx >= 5 ? 5 : tierIdx >= 3 ? 3 : tierIdx === 2 ? 2 : 1;
-      const nozzleList = isFortress ? fortressEngineNozzles : playerEngineNozzles;
+      let unlockedFortressNozzleCount = 0;
+      if (isFortress && activeFortressRig) {
+        playerShipGroup.updateMatrixWorld();
+        const rigNozzles = activeFortressRig.nozzles;
+        for (let ni = 0; ni < rigNozzles.length; ni++) {
+          const minT = rigNozzles[ni].minTier;
+          if (minT === undefined || activeFortressVisualTier >= minT) {
+            unlockedFortressNozzleCount += 1;
+          }
+        }
+      }
       for (let sp = 0; sp < sparkCount; sp++) {
-        const noz = nozzleList.length > 0
-          ? nozzleList[Math.floor(Math.random() * nozzleList.length)]
-          : _playerVecB.set(0, 0, isFortress ? -2.8 : -1.2);
-        const jitterR = isFortress ? 0.16 : 0.075;
-        _playerVecA
-          .set(
-            noz.x + (Math.random() - 0.5) * jitterR,
-            noz.y + (Math.random() - 0.5) * jitterR,
-            noz.z - Math.random() * (isFortress ? 0.65 : 0.25),
-          )
-          .applyQuaternion(playerShipGroup.quaternion)
-          .add(playerPos);
+        if (isFortress && activeFortressRig && unlockedFortressNozzleCount > 0) {
+          let pickIdx = Math.floor(Math.random() * unlockedFortressNozzleCount);
+          const rigNozzles = activeFortressRig.nozzles;
+          let picked = rigNozzles[0];
+          for (let ni = 0; ni < rigNozzles.length; ni++) {
+            const cand = rigNozzles[ni];
+            if (cand.minTier !== undefined && activeFortressVisualTier < cand.minTier) continue;
+            if (pickIdx === 0) {
+              picked = cand;
+              break;
+            }
+            pickIdx -= 1;
+          }
+          const rx = Math.max(0.12, picked.radiusX * 0.85);
+          const ry = Math.max(0.1, picked.radiusY * 0.85);
+          _playerVecA
+            .set(
+              picked.x + (Math.random() - 0.5) * rx,
+              picked.y + (Math.random() - 0.5) * ry,
+              picked.z - Math.random() * Math.max(0.45, picked.length * 0.42),
+            )
+            .applyMatrix4(playerFortressGroup.matrixWorld);
+        } else {
+          const extraNozCount =
+            !isFortress &&
+            cruiserTierGroups[4]?.visible &&
+            !cruiserFighterSpecialRoot.visible &&
+            !cruiserGunmetalSpecialRoot.visible
+              ? cruiserTier6Thrusters.nozzles.length
+              : 0;
+          const totalNoz = playerEngineNozzles.length + extraNozCount;
+          const pick = totalNoz > 0 ? Math.floor(Math.random() * totalNoz) : -1;
+          const noz =
+            pick < 0
+              ? _playerVecB.set(0, 0, isFortress ? -2.8 : -1.2)
+              : pick < playerEngineNozzles.length
+                ? playerEngineNozzles[pick]
+                : cruiserTier6Thrusters.nozzles[pick - playerEngineNozzles.length];
+          const jitterR = isFortress ? 0.16 : 0.075;
+          _playerVecA
+            .set(
+              noz.x + (Math.random() - 0.5) * jitterR,
+              noz.y + (Math.random() - 0.5) * jitterR,
+              noz.z - Math.random() * (isFortress ? 0.65 : 0.25),
+            )
+            .applyQuaternion(playerShipGroup.quaternion)
+            .add(playerPos);
+        }
 
         if (_thrusterRainbowBlend > 0.25) {
           const hue = (simElapsedNow * 0.85 + sp / sparkCount + Math.random() * 0.18) % 1.0;
           _thrusterSparkColor.setHSL(hue, 0.96, 0.62);
+        } else if (isFortress && activeFortressRig) {
+          _thrusterSparkColor.copy(activeFortressRig.activeEmberColor);
         } else {
           _thrusterSparkColor.copy(_thrusterColorOuter);
         }
@@ -18975,8 +22953,8 @@ export function initBlackHoleScene(
 
   const clampCameraToCosmos = () => {
     const distSq = camera.position.lengthSq();
-    if (distSq > 2200 * 2200) {
-      camera.position.multiplyScalar(2200 / Math.sqrt(distSq));
+    if (distSq > 2800 * 2800) {
+      camera.position.multiplyScalar(2800 / Math.sqrt(distSq));
     }
   };
 
@@ -18987,20 +22965,77 @@ export function initBlackHoleScene(
 
   const stopFollowing = () => {
     followBodyId = null;
+    lastFollowedObj = null;
     hasPrevFollowPos = false;
     controls.minDistance = 1.4;
+    if (config.stationMode) {
+      controls.enabled = false;
+    }
     callbacks.onFollowChange?.(null);
   };
 
   const focusBodyById = (targetId: string) => {
+    if (config.cinematicCamera?.cinematicEnabled) {
+      config.cinematicCamera.cinematicEnabled = false;
+      callbacks.onCinematicYield?.();
+    }
+    cameraTransitionTimer = 0;
+
+    if (targetId.startsWith('station_fortress:')) {
+      const idx = Number.parseInt(targetId.slice('station_fortress:'.length), 10);
+      if (!Number.isFinite(idx) || !stationSystem.getFortressWorldPos(idx, _targetWorldPos)) return;
+      followBodyId = targetId;
+      lastFollowedObj = null;
+      hasPrevFollowPos = false;
+      cameraTransitionActive = true;
+      controls.enabled = true;
+      controls.minDistance = 3.2;
+      _camGoalTarget.copy(_targetWorldPos);
+      _camGoalPos.copy(_targetWorldPos).add(new THREE.Vector3(-4.8, 3.6, 8.8));
+      callbacks.onFollowChange?.(`Pháo đài bay PĐB-${idx + 1}`);
+      return;
+    }
+
+    if (targetId.startsWith('station_fleet:')) {
+      const idx = Number.parseInt(targetId.slice('station_fleet:'.length), 10);
+      if (!Number.isFinite(idx) || !stationSystem.getUnitWorldPos('fleet', idx, _targetWorldPos)) return;
+      followBodyId = targetId;
+      lastFollowedObj = null;
+      hasPrevFollowPos = false;
+      cameraTransitionActive = true;
+      controls.enabled = true;
+      controls.minDistance = 1.2;
+      _camGoalTarget.copy(_targetWorldPos);
+      _camGoalPos.copy(_targetWorldPos).add(new THREE.Vector3(-1.8, 1.35, 3.4));
+      callbacks.onFollowChange?.(`Hạm đội trạm ${idx + 1}`);
+      return;
+    }
+
+    if (targetId.startsWith('station_patrol:')) {
+      const idx = Number.parseInt(targetId.slice('station_patrol:'.length), 10);
+      if (!Number.isFinite(idx) || !stationSystem.getUnitWorldPos('patrol', idx, _targetWorldPos)) return;
+      followBodyId = targetId;
+      lastFollowedObj = null;
+      hasPrevFollowPos = false;
+      cameraTransitionActive = true;
+      controls.enabled = true;
+      controls.minDistance = 1.0;
+      _camGoalTarget.copy(_targetWorldPos);
+      _camGoalPos.copy(_targetWorldPos).add(new THREE.Vector3(-1.4, 1.1, 2.7));
+      callbacks.onFollowChange?.(`Tuần tra trạm ${idx + 1}`);
+      return;
+    }
+
     if (targetId.startsWith('fleet:')) {
       const fId = targetId.slice(6);
       const fleet = activeFleets.find((fl) => fl.id === fId && fl.ships.length > 0);
       if (!fleet) return;
       const lead = fleet.ships.find((sh) => sh.isMothership) ?? fleet.ships[0];
       followBodyId = targetId;
+      lastFollowedObj = lead.mesh;
       hasPrevFollowPos = false;
       cameraTransitionActive = true;
+      controls.enabled = true;
       controls.minDistance = 1.6;
       _targetWorldPos.copy(lead.pos);
       _camGoalTarget.copy(_targetWorldPos);
@@ -19098,11 +23133,16 @@ export function initBlackHoleScene(
       preset === 'topdown' ||
       preset === 'asteroids'
     ) {
+      if (config.cinematicCamera?.cinematicEnabled) {
+        config.cinematicCamera.cinematicEnabled = false;
+        callbacks.onCinematicYield?.();
+      }
       stopFollowing();
+      cameraTransitionTimer = 0;
       cameraTransitionActive = true;
       if (preset === 'reference') {
-        _camGoalPos.set(-1.4, 4.1, 24.5);
-        _camGoalTarget.set(0, 0.15, 0);
+        _camGoalPos.set(0, 4.0, 24.5);
+        _camGoalTarget.set(0, 0, 0);
       } else if (preset === 'horizon') {
         _camGoalPos.copy(bh1Pos).add(new THREE.Vector3(0.6, 1.5, 9.6));
         _camGoalTarget.copy(bh1Pos);
@@ -19143,8 +23183,15 @@ export function initBlackHoleScene(
     focusBodyById(idMap[preset]);
   };
 
+  let cinematicUserHoldTimer = 0;
   const onControlsStart = () => {
     cameraTransitionActive = false;
+    cameraTransitionTimer = 0;
+    cinematicUserHoldTimer = 0;
+    if (config.cinematicCamera?.cinematicEnabled) {
+      config.cinematicCamera.cinematicEnabled = false;
+      callbacks.onCinematicYield?.();
+    }
   };
   controls.addEventListener('start', onControlsStart);
 
@@ -19176,17 +23223,26 @@ export function initBlackHoleScene(
     draggedStar = null;
     draggedCinematicBh = null;
 
-    if (config.fighterMode) {
-      cameraTransitionActive = false;
-      if (e.button === 0) {
-        fighterSystem.setMouseFiring(true);
-      } else if (e.button === 2) {
-        fighterSystem.acquireLockOn(camera);
+    if (jumpPickActive) {
+      if (e.button === 0 || e.button === 1 || e.button === 2) {
+        jumpPickDragging = true;
+        jumpPickDragMoved = false;
+        jumpPickDownX = e.clientX;
+        jumpPickDownY = e.clientY;
+        jumpPickLastX = e.clientX;
+        jumpPickLastY = e.clientY;
       }
       return;
     }
 
+    if (config.stationMode && !followBodyId) {
+      cameraTransitionActive = false;
+      stationSystem.handlePointerDown(e, camera, renderer.domElement);
+      return;
+    }
+
     if (config.pilotMode) {
+      if (e.target !== renderer.domElement) return;
       cameraTransitionActive = false;
       if (e.button === 0 || e.button === 2) {
         pilotDragging = true;
@@ -19280,10 +23336,28 @@ export function initBlackHoleScene(
   const onPointerUp = (e: PointerEvent) => {
     freeDraggingMode = 'none';
 
-    if (config.fighterMode) {
-      if (e.button === 0) {
-        fighterSystem.setMouseFiring(false);
+    if (jumpPickActive) {
+      const wasDragged = jumpPickDragMoved;
+      const dx = e.clientX - jumpPickDownX;
+      const dy = e.clientY - jumpPickDownY;
+      jumpPickDragging = false;
+      jumpPickDragMoved = false;
+      renderer.domElement.style.cursor = 'crosshair';
+      if (e.button === 0 && !wasDragged && dx * dx + dy * dy <= 36) {
+        jumpPickPlaced = true;
+        updateJumpPickFromScreen(e.clientX, e.clientY);
       }
+      return;
+    }
+
+    if (config.stationMode && !followBodyId) {
+      const dx = e.clientX - pointerDownPos.x;
+      const dy = e.clientY - pointerDownPos.y;
+      if (e.button === 0 && dx * dx + dy * dy <= 25 && tryLockMagTargetFromClick(e.clientX, e.clientY, 'station')) {
+        stationSystem.handlePointerUp(e);
+        return;
+      }
+      stationSystem.handlePointerUp(e);
       return;
     }
 
@@ -19293,9 +23367,17 @@ export function initBlackHoleScene(
       const wasDragged = pilotDragMoved;
       pilotDragging = false;
       pilotDragMoved = false;
-      renderer.domElement.style.cursor = 'crosshair';
-      if (e.button === 0 && !wasDragged && dx * dx + dy * dy <= 36) {
-        firePlayerWeapon();
+      renderer.domElement.style.cursor = config.pilotInspect360 ? 'grab' : 'crosshair';
+      if (!config.pilotInspect360 && !wasDragged && dx * dx + dy * dy <= 36) {
+        if (e.button === 2) {
+          tryLockMagTargetFromClick(e.clientX, e.clientY, 'player');
+        } else if (e.button === 0) {
+          if (config.pilotWeaponMode === 'magnetic_sphere' && e.shiftKey) {
+            tryLockMagTargetFromClick(e.clientX, e.clientY, 'player');
+          } else {
+            firePlayerWeapon();
+          }
+        }
       }
       return;
     }
@@ -19340,8 +23422,8 @@ export function initBlackHoleScene(
 
       if (
         !hitPlane ||
-        raycaster.ray.origin.distanceTo(_spawnHit) > 1650 ||
-        _spawnHit.length() > 1500
+        raycaster.ray.origin.distanceTo(_spawnHit) > 2400 ||
+        _spawnHit.length() > 2100
       ) {
         camera.getWorldDirection(_camDir);
         _vec3C.copy(_camDir).negate();
@@ -19352,7 +23434,10 @@ export function initBlackHoleScene(
         }
       }
 
-      if (config.clickSpawnMode === 'planet') {
+      if (isBhClickSpawnMode(config.clickSpawnMode)) {
+        updatePendingPlacementAt(_spawnHit, true);
+        return;
+      } else if (config.clickSpawnMode === 'planet') {
         spawnRandomPlanetAt(_spawnHit);
       } else if (config.clickSpawnMode === 'planet_asteroid_disk') {
         spawnPlanetWithAsteroidDisk(_spawnHit);
@@ -19360,21 +23445,6 @@ export function initBlackHoleScene(
         spawnPlanetWithMoons(_spawnHit);
       } else if (config.clickSpawnMode === 'asteroid') {
         spawnCustomAsteroidAt(_spawnHit);
-      } else if (config.clickSpawnMode === 'blackhole') {
-        spawnCustomBlackHoleAt(_spawnHit, 'bh1');
-      } else if (config.clickSpawnMode === 'blackhole2') {
-        spawnCustomBlackHoleAt(_spawnHit, 'bh2');
-      } else if (config.clickSpawnMode === 'blackhole3') {
-        const cloneId = duplicateCinematicBlackHole('blackhole3');
-        if (cloneId) {
-          updateCinematicBlackHole(cloneId, {
-            visible: true,
-            interactionEnabled: true,
-            posX: Number(_spawnHit.x.toFixed(1)),
-            posY: Number(_spawnHit.y.toFixed(1)),
-            posZ: Number(_spawnHit.z.toFixed(1)),
-          });
-        }
       } else if (config.clickSpawnMode === 'starsystem') {
         spawnStarSystem(_spawnHit);
       } else if (config.clickSpawnMode === 'dust_cloud') {
@@ -19443,10 +23513,42 @@ export function initBlackHoleScene(
   };
 
   const onPointerMove = (e: PointerEvent) => {
-    if (config.fighterMode) {
-      updatePointerNdc(e.clientX, e.clientY);
-      fighterSystem.setPointerAim(_pointerNdc.x, -_pointerNdc.y);
-      renderer.domElement.style.cursor = 'crosshair';
+
+    if (jumpPickActive) {
+      if (jumpPickDragging) {
+        if (e.buttons === 0) {
+          jumpPickDragging = false;
+          jumpPickDragMoved = false;
+          return;
+        }
+        const dx = e.clientX - jumpPickLastX;
+        const dy = e.clientY - jumpPickLastY;
+        jumpPickLastX = e.clientX;
+        jumpPickLastY = e.clientY;
+        if ((e.clientX - jumpPickDownX) ** 2 + (e.clientY - jumpPickDownY) ** 2 > 25) {
+          jumpPickDragMoved = true;
+        }
+        if (e.shiftKey || (e.buttons & 4) !== 0) {
+          // Shift+drag or middle-drag pans the free-orbit center smoothly
+          const panScale = Math.max(0.08, jumpPickCamDist * 0.0018);
+          camera.getWorldDirection(_jumpPickCamDir);
+          _jumpPickCamRight.crossVectors(_jumpPickCamDir, camera.up).normalize();
+          _jumpPickCamUp.crossVectors(_jumpPickCamRight, _jumpPickCamDir).normalize();
+          jumpPickCamCenter.addScaledVector(_jumpPickCamRight, -dx * panScale);
+          jumpPickCamCenter.addScaledVector(_jumpPickCamUp, dy * panScale);
+        } else {
+          jumpPickCamYaw -= dx * 0.0058;
+          jumpPickCamPitch = THREE.MathUtils.clamp(jumpPickCamPitch + dy * 0.0052, -1.42, 1.42);
+        }
+        renderer.domElement.style.cursor = 'grabbing';
+      } else {
+        renderer.domElement.style.cursor = 'crosshair';
+      }
+      return;
+    }
+
+    if (config.stationMode && !followBodyId) {
+      stationSystem.handlePointerMove(e, renderer.domElement, camera);
       return;
     }
 
@@ -19543,7 +23645,7 @@ export function initBlackHoleScene(
       if (e.buttons === 0) {
         pilotDragging = false;
         pilotDragMoved = false;
-        renderer.domElement.style.cursor = 'crosshair';
+        renderer.domElement.style.cursor = config.pilotInspect360 ? 'grab' : 'crosshair';
         return;
       }
       const mdx = e.clientX - pilotLastClientX;
@@ -19556,22 +23658,57 @@ export function initBlackHoleScene(
         pilotDragMoved = true;
       }
       if (pilotDragMoved) {
-        pilotDragYawPending = THREE.MathUtils.clamp(
-          pilotDragYawPending - mdx * 0.0042,
-          -0.85,
-          0.85,
-        );
-        pilotDragPitchPending = THREE.MathUtils.clamp(
-          pilotDragPitchPending + mdy * 0.0038,
-          -0.75,
-          0.75,
-        );
+        if (config.pilotInspect360) {
+          pilotInspectYaw -= mdx * 0.008;
+          pilotInspectPitch = THREE.MathUtils.clamp(
+            pilotInspectPitch + mdy * 0.006,
+            -Math.PI * 0.46,
+            Math.PI * 0.46,
+          );
+        } else {
+          pilotDragYawPending = THREE.MathUtils.clamp(
+            pilotDragYawPending - mdx * 0.0042,
+            -0.85,
+            0.85,
+          );
+          pilotDragPitchPending = THREE.MathUtils.clamp(
+            pilotDragPitchPending + mdy * 0.0038,
+            -0.75,
+            0.75,
+          );
+        }
         renderer.domElement.style.cursor = 'grabbing';
       }
       return;
     }
 
     if (config.pilotMode || config.clickSpawnMode !== 'off') {
+      if (isBhClickSpawnMode(config.clickSpawnMode) && !pendingPlacement.locked) {
+        updatePointerNdc(e.clientX, e.clientY);
+        raycaster.setFromCamera(_pointerNdc, camera);
+        const planeAnchor = config.freeCameraMode
+          ? _vec3B.copy(camera.position).addScaledVector(camera.getWorldDirection(_camDir), 28)
+          : controls.target;
+        _spawnPlane.setFromNormalAndCoplanarPoint(_spawnPlaneNormal, planeAnchor);
+        const hitPlane = raycaster.ray.intersectPlane(_spawnPlane, _spawnHit);
+        const camDepth = config.freeCameraMode
+          ? 28
+          : Math.max(camera.position.distanceTo(controls.target), 26);
+        if (
+          !hitPlane ||
+          raycaster.ray.origin.distanceTo(_spawnHit) > 1650 ||
+          _spawnHit.length() > 1500
+        ) {
+          camera.getWorldDirection(_camDir);
+          _vec3C.copy(_camDir).negate();
+          _vec3A.copy(camera.position).addScaledVector(_camDir, camDepth);
+          _dragPlane.setFromNormalAndCoplanarPoint(_vec3C, _vec3A);
+          if (!raycaster.ray.intersectPlane(_dragPlane, _spawnHit)) {
+            _spawnHit.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, camDepth);
+          }
+        }
+        updatePendingPlacementAt(_spawnHit, false);
+      }
       renderer.domElement.style.cursor = 'crosshair';
       return;
     }
@@ -19598,12 +23735,12 @@ export function initBlackHoleScene(
     pilotDragging = false;
     pilotDragMoved = false;
     pressedCodes.clear();
-    fighterSystem.clearKeys();
-    fighterSystem.clearPointerAim();
+    stationSystem.clearInput();
     if (!draggedStar && !draggedCinematicBh) return;
     draggedStar = null;
     draggedCinematicBh = null;
-    controls.enabled = !config.freeCameraMode && !config.pilotMode && !config.fighterMode;
+    controls.enabled =
+      !config.freeCameraMode && !config.pilotMode && !config.stationMode;
     renderer.domElement.style.cursor =
       config.starMoveMode || config.bh3MoveMode ? 'grab' : config.freeCameraMode ? 'move' : 'pointer';
   };
@@ -19615,6 +23752,37 @@ export function initBlackHoleScene(
   };
 
   const onFreeWheel = (e: WheelEvent) => {
+    if (jumpPickActive) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        jumpPickCamDist = THREE.MathUtils.clamp(jumpPickCamDist * (e.deltaY > 0 ? 1.12 : 0.89), 28, 760);
+        applyJumpPickCamera();
+      } else {
+        jumpPickDistance = THREE.MathUtils.clamp(jumpPickDistance + (e.deltaY > 0 ? 18 : -18), 32, 620);
+        if (jumpPickPlaced) {
+          updateJumpPickFromScreen(_jumpPickLastPt.x, _jumpPickLastPt.y);
+        } else {
+          notifyJumpPickState();
+        }
+      }
+      return;
+    }
+    if (config.stationMode && !followBodyId) {
+      e.preventDefault();
+      stationSystem.handleWheel(e.deltaY);
+      return;
+    }
+    if (config.pilotMode) {
+      e.preventDefault();
+      const step = e.deltaY > 0 ? 1.12 : 0.89;
+      if (config.pilotInspect360) {
+        pilotInspectZoom = THREE.MathUtils.clamp(pilotInspectZoom * step, 0.12, 4.5);
+        onPilotInspectZoomCb?.(pilotInspectZoom);
+      } else {
+        pilotCamZoom = THREE.MathUtils.clamp(pilotCamZoom * step, 0.38, 3.2);
+      }
+      return;
+    }
     if (!config.freeCameraMode) return;
     e.preventDefault();
     const flyStep = THREE.MathUtils.clamp(camera.position.length() * 0.06, 0.9, 16.0);
@@ -19625,45 +23793,50 @@ export function initBlackHoleScene(
   };
 
   const onFreeContextMenu = (e: MouseEvent) => {
-    if (config.freeCameraMode || config.pilotMode || config.fighterMode) {
+    if (config.freeCameraMode || config.pilotMode || config.stationMode) {
       e.preventDefault();
     }
   };
 
   const onGlobalPointerUp = () => {
     freeDraggingMode = 'none';
-    fighterSystem.setMouseFiring(false);
+    jumpPickDragging = false;
+    jumpPickDragMoved = false;
+    stationSystem.setPointerUpGlobal();
     if (pilotDragging) {
       pilotDragging = false;
       pilotDragMoved = false;
       if (config.pilotMode) {
-        renderer.domElement.style.cursor = 'crosshair';
+        renderer.domElement.style.cursor = config.pilotInspect360 ? 'grab' : 'crosshair';
       }
     }
   };
 
   const onPointerLeave = () => {
-    if (config.fighterMode) {
-      fighterSystem.clearPointerAim();
-    }
   };
 
   const onFreeKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (config.fighterMode && e.code && e.code !== 'Unidentified' && !e.isComposing) {
-      if (
-        e.repeat &&
-        (e.code === 'KeyG' ||
-          e.code === 'KeyV' ||
-          e.code === 'KeyB' ||
-          e.code === 'KeyF' ||
-          e.code === 'KeyR')
-      ) {
-        return;
+    if (jumpPickActive) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        cancelJumpPointPick();
+      } else if (e.code === 'Enter' && jumpPickPlaced) {
+        e.preventDefault();
+        confirmJumpPointPick();
       }
-      if (fighterSystem.handleKeyDown(e.code)) {
+      // Consume all keys while picking a 3D jump point so Shift/WASD never fly or boost the ship
+      return;
+    }
+    if ((config.pilotMode || config.stationMode) && e.code === 'KeyL' && !e.repeat) {
+      e.preventDefault();
+      lockNearestMagTarget();
+      return;
+    }
+    if (config.stationMode && e.code && e.code !== 'Unidentified' && !e.isComposing) {
+      if (stationSystem.handleKeyDown(e.code)) {
         e.preventDefault();
       }
       return;
@@ -19689,7 +23862,7 @@ export function initBlackHoleScene(
   const onFreeKeyUp = (e: KeyboardEvent) => {
     if (e.code && e.code !== 'Unidentified') {
       pressedCodes.delete(e.code);
-      fighterSystem.handleKeyUp(e.code);
+      stationSystem.handleKeyUp(e.code);
     }
     if (!e.shiftKey) {
       pressedCodes.delete('ShiftLeft');
@@ -19726,7 +23899,9 @@ export function initBlackHoleScene(
   const onResize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5);
+    const qTier = config.graphicsQuality ?? initialConfig.graphicsQuality ?? 'medium_high';
+    const qCap = qTier === 'low' ? 1.0 : 2.0;
+    const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, qCap);
 
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -19735,9 +23910,7 @@ export function initBlackHoleScene(
     renderer.setPixelRatio(pr);
     diskMat.uniforms.uPixelRatio.value = pr;
     bh2DiskMat.uniforms.uPixelRatio.value = pr;
-    mwMat.uniforms.uPixelRatio.value = pr;
-    nebMat.uniforms.uPixelRatio.value = pr;
-    starMat.uniforms.uPixelRatio.value = pr;
+    cosmicBackgroundSystem.setPixelRatio(pr);
     sparkMat.uniforms.uPixelRatio.value = pr;
     cosmicDustMat.uniforms.uPixelRatio.value = pr;
     regionDustMat.uniforms.uPixelRatio.value = pr;
@@ -19780,8 +23953,27 @@ export function initBlackHoleScene(
       }
     }
 
-    if (composer) composer.setSize(w, h);
-    if (bloomPass) bloomPass.resolution.set(w, h);
+    if (composer) {
+      composer.setPixelRatio(pr);
+      composer.setSize(w, h);
+    }
+    if (bloomPass) {
+      bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    }
+    if (bhBloomComposer) {
+      bhBloomComposer.setPixelRatio(pr);
+      bhBloomComposer.setSize(w, h);
+    }
+    if (bhBloomPass) bhBloomPass.resolution.set(w, h);
+    if (bhRawRT) {
+      bhRawRT.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+    }
+    planetExplosionSystem.setPixelRatio(pr);
+    binaryWaveSystem.setPixelRatio(pr);
+    if (dofPass) {
+      (dofPass.uniforms.uTexelSize.value as THREE.Vector2).set(1 / Math.max(1, w), 1 / Math.max(1, h));
+    }
+    heatDistortion?.resize(w, h);
   };
   window.addEventListener('resize', onResize);
 
@@ -19820,22 +24012,24 @@ export function initBlackHoleScene(
           : 1.0;
     const sizeGravityFactor = Math.pow(baseBhSize, 1.35) * Math.max(0.35, centralGravMult);
 
-    // Primary Central Black Hole (BH1 / BH2 / BH3)
-    _vec3A.copy(pos).sub(bh1Pos);
-    const minRSq1 = Math.max(4.2 * currentBhScale * currentBhScale, 1.2);
-    const r1Sq = Math.max(_vec3A.lengthSq(), minRSq1);
-    const r1 = Math.sqrt(r1Sq);
-    const m1Factor = binaryMerged ? 1.0 + config.bh2.massRatio : 1.0;
-    const accel1 = (MU_GRAVITY * bhStrength * sizeGravityFactor * m1Factor) / r1Sq;
-    vel.addScaledVector(_vec3A, (-accel1 / r1) * subDt);
+    // Primary Central Black Hole (BH1 / BH2 / BH3) — disabled when hidden
+    if (isCentralBlackHoleVisible(config)) {
+      _vec3A.copy(pos).sub(bh1Pos);
+      const minRSq1 = Math.max(4.2 * currentBhScale * currentBhScale, 1.2);
+      const r1Sq = Math.max(_vec3A.lengthSq(), minRSq1);
+      const r1 = Math.sqrt(r1Sq);
+      const m1Factor = binaryMerged ? 1.0 + config.bh2.massRatio : 1.0;
+      const accel1 = (MU_GRAVITY * bhStrength * sizeGravityFactor * m1Factor) / r1Sq;
+      vel.addScaledVector(_vec3A, (-accel1 / r1) * subDt);
 
-    if (bhStrength > 1.05) {
-      const drag = Math.min((bhStrength - 1.05) * 0.14 * ((8.0 * currentBhScale) / Math.max(r1, 3.0)), 0.85);
-      vel.multiplyScalar(1 - drag * subDt);
-    } else if (bhStrength < 0.95 && r1 < 34.0) {
-      // Gentle bounded expansion up to observable outer zone (never flings planets to infinity)
-      const boost = (0.95 - bhStrength) * 0.045 * Math.max(0, 1 - r1 / 34.0);
-      vel.multiplyScalar(1 + boost * subDt);
+      if (bhStrength > 1.05) {
+        const drag = Math.min((bhStrength - 1.05) * 0.14 * ((8.0 * currentBhScale) / Math.max(r1, 3.0)), 0.85);
+        vel.multiplyScalar(1 - drag * subDt);
+      } else if (bhStrength < 0.95 && r1 < 34.0) {
+        // Gentle bounded expansion up to observable outer zone (never flings planets to infinity)
+        const boost = (0.95 - bhStrength) * 0.045 * Math.max(0, 1 - r1 / 34.0);
+        vel.multiplyScalar(1 + boost * subDt);
+      }
     }
 
     // Secondary Independent Quasar Black Hole BH2 gravity pull
@@ -19899,8 +24093,8 @@ export function initBlackHoleScene(
     powerScale: number,
   ) {
     // Multi-layered relativistic shockwave burst at collision epicenter
-    triggerShockwave(origin, 0xffd166, blastRadius * 1.15, 1.35);
-    triggerShockwave(origin, 0xc084fc, blastRadius * 0.78, 0.95);
+    triggerShockwave(origin, 0xffd166, Math.min(blastRadius * 0.42, 14.5), 1.25);
+    triggerShockwave(origin, 0xc084fc, Math.min(blastRadius * 0.28, 10.2), 0.9);
     emitCollisionBurst(origin, 1.0, 0.85, 0.45, 180, 7.5 + powerScale * 2.5, 0.72);
 
     let destroyedOrDamaged = false;
@@ -19926,39 +24120,14 @@ export function initBlackHoleScene(
         if (body.isHostStar) {
           ejectHostSatellites(body, origin);
         }
-        triggerExplosion(body.pos, Math.max(body.radius * 1.75, 1.15), {
-          coreHex: 0xfff8dc,
-          midHex: 0xff6b1a,
-          edgeHex: 0x6b1108,
-          shockHex: 0xffb347,
-          debrisCount: 28,
-          sparkCount: 170,
-          flashPower: 140,
-          duration: 1.2,
-        });
-        emitCosmicDustCloud(body.pos, body.vel, 1, 24, 0.38, 2.2, 0.28);
-        if (followBodyId === body.id) stopFollowing();
-
-        if (config.respawnOnAbsorb) {
-          body.absorbedTimer = 2.4;
-          body.group.visible = false;
-          body.trailLine.visible = false;
-          body.localOrbitRing.visible = false;
-          body.hostStarId = null;
-          refreshBodyCatalogInfo(body);
-        } else {
-          body.permanentlyAbsorbed = true;
-          body.group.visible = false;
-          body.trailLine.visible = false;
-          body.localOrbitRing.visible = false;
-          body.hostStarId = null;
-          if (body.isCustom) {
-            disposeCustomBody(body);
-            dynamicBodies.splice(idx, 1);
-          } else {
-            refreshBodyCatalogInfo(body);
-          }
-        }
+        planetExplosionSystem.emitPlanetDestructionExplosion(
+          body.pos,
+          body.vel,
+          body.radius,
+          getBodyExplosionTintHex(body),
+          1.15,
+        );
+        finalizeDestroyedBody(body, 2.4, idx);
       } else {
         if (dist < blastRadius * 0.82) {
           body.hostStarId = null;
@@ -20049,12 +24218,17 @@ export function initBlackHoleScene(
     const effSizePow = Math.max(Math.pow(baseBhSize, 1.35), Math.pow(bh2VisScale, 1.35));
     const subSteps = 3;
     const subDt = dt / subSteps;
-    const m1 = 1.0 + customAbsorbedScaleBonus * 0.7;
+    const m1 =
+      THREE.MathUtils.clamp(config.binaryGravity?.centralMassRatio ?? 1.0, 0.25, 3.0) +
+      customAbsorbedScaleBonus * 0.7;
     const m2 = THREE.MathUtils.clamp(config.bh2.massRatio, 0.2, 3.0);
     const effGrav =
       (config.gravityEnabled ? Math.max(config.gravityStrength, 0.7) : 1.0) *
       Math.max(config.bh2.gravityStrength, 0.7);
+    const mergerMode = Boolean(config.binaryGravity?.mergerModeEnabled);
+    const approachRate = THREE.MathUtils.clamp(config.binaryGravity?.approachSpeed ?? 0.65, 0.1, 2.5);
     const forceInspiral =
+      mergerMode ||
       config.bh2.interactionMode === 'inspiral' ||
       config.binaryInspiral ||
       (config.gravityEnabled && config.gravityStrength >= 1.65);
@@ -20070,9 +24244,11 @@ export function initBlackHoleScene(
       bh2Vel.addScaledVector(_vec3A, ((-forceMag * m1) / dist) * subDt);
 
       if (forceInspiral) {
-        const gwDrag = config.bh2.interactionMode === 'inspiral' || config.binaryInspiral ? 0.088 : 0.032;
-        bh1Vel.multiplyScalar(1 - gwDrag * subDt);
-        bh2Vel.multiplyScalar(1 - gwDrag * subDt);
+        const baseDrag =
+          mergerMode || config.bh2.interactionMode === 'inspiral' || config.binaryInspiral ? 0.095 : 0.032;
+        const gwDrag = baseDrag * (mergerMode ? approachRate * 1.35 : approachRate);
+        bh1Vel.multiplyScalar(Math.max(0.85, 1 - gwDrag * subDt));
+        bh2Vel.multiplyScalar(Math.max(0.85, 1 - gwDrag * subDt));
       }
 
       bh1Pos.addScaledVector(bh1Vel, subDt);
@@ -20091,6 +24267,8 @@ export function initBlackHoleScene(
         bh2PointLight.intensity = 0;
 
         if (followBodyId === 'blackhole2') stopFollowing();
+
+        binaryWaveSystem.triggerMergerRingdown(bh1Pos);
 
         triggerExplosion(bh1Pos, 5.4 * Math.max(baseBhSize, bh2VisScale), {
           coreHex: 0xf0fdff,
@@ -20123,9 +24301,9 @@ export function initBlackHoleScene(
 
   function pickZoneSpawnPos(ySpread: number): THREE.Vector3 {
     const band = Math.random();
-    if (band < 0.25) return pickDeepSpaceSpawnPos(26, 220, ySpread * 0.4);
-    if (band < 0.62) return pickDeepSpaceSpawnPos(220, 540, ySpread * 0.85);
-    return pickDeepSpaceSpawnPos(540, 880, ySpread); // Outer rim & deep space
+    if (band < 0.2) return pickDeepSpaceSpawnPos(30, 280, ySpread * 0.45);
+    if (band < 0.55) return pickDeepSpaceSpawnPos(280, 820, ySpread * 0.85);
+    return pickDeepSpaceSpawnPos(820, 1520, ySpread); // Expansive outer galactic sectors
   }
 
   function runFreeAutoSpawn() {
@@ -20135,23 +24313,23 @@ export function initBlackHoleScene(
     }
     const roll = Math.random();
 
-    if (customAlive >= 100 || roll < 0.22) {
+    if (customAlive >= 150 || roll < 0.22) {
       // Unconstrained drifting cosmic dust cloud region across near, mid, far & outer-rim space
-      const dustPos = pickZoneSpawnPos(95);
+      const dustPos = pickZoneSpawnPos(190);
       spawnDustCloudRegionAt(dustPos);
       return;
     }
 
     if (roll < 0.48) {
       // Unconstrained free star system across far & outer-rim regions (20% chance of 1-2 civilizations)
-      const sysPos = pickZoneSpawnPos(80);
+      const sysPos = pickZoneSpawnPos(165);
       spawnStarSystem(sysPos, { silentFocus: true, randomHostStage: true });
       return;
     }
 
     if (roll < 0.85) {
       // Unconstrained free random planet across wide cosmos (0..20 stages)
-      const pPos = pickZoneSpawnPos(95);
+      const pPos = pickZoneSpawnPos(190);
       const stageRoll = Math.random();
       const randStage =
         stageRoll < 0.44
@@ -20175,7 +24353,7 @@ export function initBlackHoleScene(
     }
 
     // Free drifting dense stardust + asteroid scatter
-    const clusterPos = pickZoneSpawnPos(80);
+    const clusterPos = pickZoneSpawnPos(170);
     const tangentVel = new THREE.Vector3(-clusterPos.z, (Math.random() - 0.5) * 2.0, clusterPos.x)
       .normalize()
       .multiplyScalar(1.2 + Math.random() * 1.6);
@@ -20188,17 +24366,19 @@ export function initBlackHoleScene(
 
     perfFrame += 1;
     const delta = Math.min(clock.getDelta(), 0.08);
-    const activeDelta = config.paused ? 0 : delta * config.speed;
+    const bgPaused = config.paused || Boolean(config.uiInspectFocus);
+    const activeDelta = bgPaused ? 0 : delta * config.speed;
     const diskRotFactor = THREE.MathUtils.clamp(config.diskRotationSpeed, 0.05, 16.0);
-    const diskActiveDelta = config.paused ? 0 : delta * diskRotFactor;
+    const diskActiveDelta = bgPaused ? 0 : delta * diskRotFactor;
     simElapsed += activeDelta;
+    pilotFxElapsed += config.paused && !config.pilotMode ? 0 : Math.min(delta, 0.05);
     diskSimElapsed += diskActiveDelta;
 
     const bh2Cfg = config.bh2;
     const bh2TimeFactor = THREE.MathUtils.clamp(bh2Cfg.timeScale, 0.05, 6.0);
-    const bh2ActiveDelta = config.paused ? 0 : delta * bh2TimeFactor;
+    const bh2ActiveDelta = bgPaused ? 0 : delta * bh2TimeFactor;
     const bh2DiskRotFactor = THREE.MathUtils.clamp(bh2Cfg.diskRotationSpeed, 0.05, 16.0);
-    const bh2DiskActiveDelta = config.paused ? 0 : delta * bh2DiskRotFactor;
+    const bh2DiskActiveDelta = bgPaused ? 0 : delta * bh2DiskRotFactor;
     bh2SimElapsed += bh2ActiveDelta;
     bh2DiskSimElapsed += bh2DiskActiveDelta;
 
@@ -20227,13 +24407,19 @@ export function initBlackHoleScene(
       autoSpawnTimer -= activeDelta;
       if (autoSpawnTimer <= 0) {
         autoSpawnTimer =
-          customAliveForPace < 40
-            ? 1.9 + Math.random() * 1.4
-            : customAliveForPace < 75
-              ? 3.0 + Math.random() * 1.8
-              : 4.4 + Math.random() * 2.2;
+          customAliveForPace < 65
+            ? 1.7 + Math.random() * 1.2
+            : customAliveForPace < 115
+              ? 2.8 + Math.random() * 1.6
+              : 4.2 + Math.random() * 2.0;
         runFreeAutoSpawn();
       }
+    }
+
+    if (placementReticleGroup.visible) {
+      const tRet = performance.now() * 0.001;
+      reticleOuterRing.rotation.y = tRet * 1.35;
+      reticleInnerRing.scale.setScalar(1.0 + Math.sin(tRet * 5.2) * 0.08);
     }
 
     // Smoothly scale Black Holes independently according to user controls
@@ -20243,12 +24429,21 @@ export function initBlackHoleScene(
     const isCentralBh3 = centralType === 'bh3';
     const hasBinaryCompanion = isBinaryBh2CompanionEnabled(config) && !binaryMerged;
     const bh2Visible = isCentralBh2 || hasBinaryCompanion;
+    const resolvedMultiModes = resolveMultiBhModes(
+      config.binaryGravity?.multiBhModes,
+      config.binaryGravity?.multiBhMode,
+      bh2Cfg.interactionEnabled,
+      bh2Cfg.interactionMode,
+      Boolean(config.binaryGravity?.mergerModeEnabled),
+      config.binaryInspiral,
+    );
+    const activeMultiMode = resolvedMultiModes.primaryMode;
 
     const baseBhSize = getCentralBhBaseSize(config);
     const targetBhScale =
       baseBhSize *
       (binaryMerged ? Math.cbrt(1 + bh2Cfg.massRatio * 0.6) : 1.0) *
-      (1 + Math.min(customAbsorbedScaleBonus, 0.65));
+      (1 + Math.min(customAbsorbedScaleBonus, 0.85));
     currentBhScale = THREE.MathUtils.damp(currentBhScale, targetBhScale, 7.5, delta);
     bh1RootGroup.visible = isCentralBh1;
     bh1RootGroup.scale.setScalar(currentBhScale);
@@ -20264,8 +24459,21 @@ export function initBlackHoleScene(
     }
     bh2RootGroup.scale.setScalar(bh2ScaleTotal);
 
-    const rBh1Eff = horizonRadius * currentBhScale;
-    const rBh2Eff = bh2Radius * bh2ScaleTotal;
+    const bh2HorScale = THREE.MathUtils.clamp(bh2Cfg.horizonScale ?? 1.0, 0.5, 2.5);
+    bh2HorizonMesh.scale.setScalar(bh2HorScale);
+    bh2OccMesh.scale.setScalar(bh2HorScale);
+    bh2PhotonTorus.scale.setScalar(bh2HorScale);
+    bh2DiskTiltGroup.rotation.set(
+      0.11 + THREE.MathUtils.degToRad(bh2Cfg.spinTiltX ?? 0),
+      0,
+      -0.09 + THREE.MathUtils.degToRad(bh2Cfg.spinTiltZ ?? 0),
+    );
+
+    const primaryBh3Ref = cinematicBlackHoles.find((b) => b.isPrimary);
+    const primaryBaseR = isCentralBh2 ? bh2Radius : isCentralBh3 ? (primaryBh3Ref?.baseHorizonRadius ?? 2.56) : horizonRadius;
+    const primaryHorScale = isCentralBh2 ? bh2HorScale : isCentralBh3 ? THREE.MathUtils.clamp(config.bh3.horizonScale ?? 1.0, 0.5, 2.5) : 1.0;
+    const rBh1Eff = primaryBaseR * currentBhScale * primaryHorScale;
+    const rBh2Eff = bh2Radius * bh2ScaleTotal * bh2HorScale;
     const mainGlowExt = THREE.MathUtils.clamp(config.diskGlowSize ?? 1.0, 0.5, 3.5);
     const mainLensInt = THREE.MathUtils.clamp(config.lensingIntensity, 0.2, 4.5);
     const mainLightBri = THREE.MathUtils.clamp(config.diskBrightness, 0.1, 5.5);
@@ -20296,208 +24504,297 @@ export function initBlackHoleScene(
       : 0;
     bh2PointLight.distance = 96 * bh2ScaleTotal * Math.max(1.0, bh2GlowExt * 1.18);
 
-    // Update Binary / Independent BH2 System
-    const bh2StepDt = bh2Cfg.interactionEnabled ? activeDelta : bh2ActiveDelta;
-    if (bh2StepDt > 0 && hasBinaryCompanion) {
-      stepBinaryBlackHoles(Math.min(bh2StepDt, 0.06));
+    // Independent Observation Mode for companion BH2 (Central BH stays strictly anchored at 0,0,0)
+    if (hasBinaryCompanion && activeMultiMode === 'independent' && bh2ActiveDelta > 0) {
+      bh1Pos.set(0, 0, 0);
+      bh1Vel.set(0, 0, 0);
+      bh1RootGroup.position.set(0, 0, 0);
+      corePointLight.position.set(0, 0, 0);
+      bh2OrbitAngle += bh2Cfg.orbitSpeed * Math.min(bh2ActiveDelta, 0.06) * 0.35;
+      computeIndependentBh2Position(config, bh2OrbitAngle, bh2Pos);
+      bh2Vel.set(0, 0, 0);
+      bh2RootGroup.position.copy(bh2Pos);
     }
 
     if (binaryMergeFlash > 0) {
       binaryMergeFlash = Math.max(0, binaryMergeFlash - delta * 1.4);
       flashTargetIntensity = Math.max(flashTargetIntensity, binaryMergeFlash * 185);
     }
-    collisionFlashLight.intensity = THREE.MathUtils.damp(
-      collisionFlashLight.intensity,
-      flashTargetIntensity,
-      14.0,
-      delta,
+    setFlashLightIntensity(
+      collisionFlashLight,
+      THREE.MathUtils.damp(collisionFlashLight.intensity, flashTargetIntensity, 14.0, delta),
     );
     flashTargetIntensity = THREE.MathUtils.damp(flashTargetIntensity, 0, 5.5, delta);
 
-    // Update Custom Black Holes orbital kinematics & multi-BH collisions (Central BH, Companion BH2, & Custom BH pairs)
-    if (activeDelta > 0 && customBlackHoles.length > 0) {
-      const stepC = Math.min(activeDelta, 0.06);
-      const bhPullC = config.gravityEnabled ? Math.max(config.gravityStrength, 0.75) : 1.0;
-      const bh2PullC = config.gravityEnabled ? Math.max(bh2Cfg.gravityStrength, 0.65) : 1.0;
-      let swallowedCustomBh = false;
+    // -----------------------------------------------------------------------
+    // Unified Multi-Black-Hole N-Body Physics, Distance LOD & Merger Remnant
+    // -----------------------------------------------------------------------
+    multiBhNodesScratch.length = 0;
+    const primaryMass =
+      THREE.MathUtils.clamp(config.binaryGravity?.centralMassRatio ?? 1.0, 0.25, 4.0) +
+      customAbsorbedScaleBonus * 0.7;
+    const primaryGravStr = isCentralBh2
+      ? bh2Cfg.gravityStrength
+      : isCentralBh3
+        ? config.bh3.gravityStrength
+        : config.gravityEnabled
+          ? Math.max(config.gravityStrength, 0.75)
+          : 1.0;
 
-      for (let i = customBlackHoles.length - 1; i >= 0; i--) {
-        const cbh = customBlackHoles[i];
-        if (!cbh) continue;
-        _vec3A.copy(bh1Pos).sub(cbh.pos);
-        const rawDSq = _vec3A.lengthSq();
-        const dSq = Math.max(rawDSq, 6.0);
-        const d = Math.sqrt(Math.max(rawDSq, 0.001));
-        const gC =
-          (MU_GRAVITY * bhPullC * Math.pow(currentBhScale, 1.25) * (1.0 + cbh.settings.massRatio * 0.25)) /
-          dSq;
-        cbh.vel.addScaledVector(_vec3A, (gC / Math.max(d, 0.5)) * stepC);
+    multiBhNodesScratch.push({
+      id: 'central_primary',
+      label:
+        centralType === 'bh1'
+          ? 'Hố Đen 1 (Gốc)'
+          : centralType === 'bh2'
+            ? 'Hố Đen 2 (Gốc)'
+            : 'Hố Đen 3 (Gốc)',
+      style: centralType,
+      isPrimary: true,
+      pos: bh1Pos,
+      vel: bh1Vel,
+      mass: primaryMass,
+      gravityStrength: primaryGravStr,
+      gravityInfluenceRadius: isCentralBh2
+        ? (bh2Cfg.gravityInfluenceRadius ?? 52)
+        : isCentralBh3
+          ? (config.bh3.gravityInfluenceRadius ?? 54)
+          : 58,
+      horizonRadius: primaryBaseR,
+      scale: currentBhScale * primaryHorScale,
+      visible: isCentralBlackHoleVisible(config),
+      interactionEnabled: isCentralBlackHoleVisible(config) && activeMultiMode !== 'independent',
+      lodLevel: 0,
+    });
 
-        // Attraction from companion BH2 if active
-        if (hasBinaryCompanion) {
-          _vec3B.copy(bh2Pos).sub(cbh.pos);
-          const rawD2Sq = _vec3B.lengthSq();
-          const d2Sq = Math.max(rawD2Sq, 5.0);
-          const d2 = Math.sqrt(Math.max(rawD2Sq, 0.001));
-          const gC2 =
-            (MU_GRAVITY * bh2PullC * Math.pow(bh2ScaleTotal, 1.25) * bh2Cfg.massRatio) /
-            d2Sq;
-          cbh.vel.addScaledVector(_vec3B, (gC2 / Math.max(d2, 0.5)) * stepC);
-        }
+    if (hasBinaryCompanion) {
+      multiBhNodesScratch.push({
+        id: 'blackhole2',
+        label: 'Hố Đen 2 · Quasar',
+        style: 'bh2',
+        isPrimary: false,
+        isCompanionBh2: true,
+        pos: bh2Pos,
+        vel: bh2Vel,
+        mass: THREE.MathUtils.clamp(bh2Cfg.massRatio, 0.2, 4.0) + bh2AbsorbedScaleBonus * 0.6,
+        gravityStrength: Math.max(0.4, bh2Cfg.gravityStrength),
+        gravityInfluenceRadius: bh2Cfg.gravityInfluenceRadius ?? 48,
+        horizonRadius: bh2Radius,
+        scale: bh2ScaleTotal * bh2HorScale,
+        visible: true,
+        interactionEnabled: activeMultiMode !== 'independent' || bh2Cfg.interactionEnabled,
+        lodLevel: bh2LodLevel,
+      });
+    }
 
-        // Pairwise attraction among custom Black Holes
-        for (let k = 0; k < customBlackHoles.length; k++) {
-          if (k === i) continue;
-          const other = customBlackHoles[k];
-          _vec3B.copy(other.pos).sub(cbh.pos);
-          const rawDCSq = _vec3B.lengthSq();
-          const dCSq = Math.max(rawDCSq, 5.0);
-          const dC = Math.sqrt(Math.max(rawDCSq, 0.001));
-          const gPair =
-            (MU_GRAVITY * other.settings.gravityStrength * Math.pow(other.settings.size, 1.25) * other.settings.massRatio) /
-            dCSq;
-          cbh.vel.addScaledVector(_vec3B, (gPair / Math.max(dC, 0.5)) * stepC);
-        }
+    for (let i = 0; i < customBlackHoles.length; i++) {
+      const cbh = customBlackHoles[i];
+      multiBhNodesScratch.push({
+        id: cbh.id,
+        label: cbh.settings.label,
+        style: cbh.settings.style,
+        isPrimary: false,
+        pos: cbh.pos,
+        vel: cbh.vel,
+        mass: THREE.MathUtils.clamp(cbh.settings.massRatio, 0.2, 4.5),
+        gravityStrength: Math.max(0.35, cbh.settings.gravityStrength),
+        gravityInfluenceRadius: cbh.settings.gravityInfluenceRadius ?? 48,
+        horizonRadius: cbh.baseHorizonRadius,
+        scale: cbh.settings.size * (cbh.settings.horizonScale ?? 1.0),
+        visible: true,
+        interactionEnabled: cbh.settings.interactionEnabled ?? true,
+        lodLevel: cbh.lodLevel,
+      });
+    }
 
-        // Inspiral / orbital decay when binaryInspiral is enabled, gravity is strong, or BH is within inner disk
-        const cEffR = cbh.baseHorizonRadius * cbh.settings.size;
-        if (config.binaryInspiral || bhPullC >= 1.35 || d < 16.0 * currentBhScale) {
-          const dragC = config.binaryInspiral ? 0.085 : bhPullC >= 1.35 ? 0.042 : 0.025;
-          cbh.vel.multiplyScalar(1 - Math.min(dragC * stepC, 0.15));
-        }
+    for (let i = 0; i < cinematicBlackHoles.length; i++) {
+      const cb3 = cinematicBlackHoles[i];
+      if (cb3.isPrimary) continue;
+      multiBhNodesScratch.push({
+        id: cb3.id,
+        label: cb3.label,
+        style: 'bh3',
+        isPrimary: false,
+        pos: cb3.pos,
+        vel: cb3.vel,
+        mass: THREE.MathUtils.clamp(cb3.config.massRatio, 0.2, 4.5),
+        gravityStrength: Math.max(0.35, cb3.config.gravityStrength),
+        gravityInfluenceRadius: cb3.config.gravityInfluenceRadius ?? 52,
+        horizonRadius: cb3.baseHorizonRadius,
+        scale: cb3.config.size * (cb3.config.horizonScale ?? 1.0),
+        visible: cb3.config.visible,
+        interactionEnabled: cb3.config.interactionEnabled,
+        lodLevel: cb3.lodLevel,
+      });
+    }
 
-        cbh.pos.addScaledVector(cbh.vel, stepC);
-        cbh.rootGroup.position.copy(cbh.pos);
+    // Evaluate distance-based LOD whenever 3+ black holes exist
+    const lodEval = evaluateMultiBhLod(
+      multiBhNodesScratch,
+      camera.position,
+      config.binaryGravity?.autoLodEnabled ?? true,
+    );
 
-        // BH1 swallows custom BH on horizon overlap
-        if (d < rBh1Eff + cEffR * 0.92) {
+    // Sync LOD levels cleanly back to visual instances
+    const bh2Node = multiBhNodesScratch.find((n) => n.id === 'blackhole2');
+    const nextBh2Lod: 0 | 1 | 2 = isCentralBh2 ? 0 : (bh2Node?.lodLevel ?? 0);
+    if (nextBh2Lod !== bh2LodLevel) {
+      bh2LodLevel = nextBh2Lod;
+      const baseC = THREE.MathUtils.clamp(Math.round(bh2Cfg.diskParticleCount), 10000, MAX_BH2_PARTICLES);
+      const effC = THREE.MathUtils.clamp(Math.round(baseC * getLodParticleFraction(bh2LodLevel)), 6000, MAX_BH2_PARTICLES);
+      bh2DiskGeo.setDrawRange(0, effC);
+      bh2DiskMat.uniforms.uDensityCompensation.value = THREE.MathUtils.clamp(
+        Math.pow(95000 / Math.max(effC, 6000), 0.32),
+        0.62,
+        1.48,
+      );
+    }
+
+    // Step N-body physics + detect mergers
+    if (activeDelta > 0 && multiBhNodesScratch.length >= 2) {
+      const mergerEvents = stepMultiBhNBody(multiBhNodesScratch, {
+        dt: Math.min(activeDelta, 0.06),
+        mode: activeMultiMode,
+        muGravity: MU_GRAVITY,
+        approachSpeed: THREE.MathUtils.clamp(config.binaryGravity?.approachSpeed ?? 0.65, 0.1, 2.5),
+        interactionGroupIds: config.binaryGravity?.interactionGroupIds ?? [],
+        resolvedModes: resolvedMultiModes,
+      });
+
+      if (mergerEvents.length > 0) {
+        let removedAny = false;
+        for (let mIdx = 0; mIdx < mergerEvents.length; mIdx++) {
+          const mev = mergerEvents[mIdx];
           absorbedTotal += 1;
-          customAbsorbedScaleBonus = Math.min(customAbsorbedScaleBonus + cbh.settings.size * 0.22, 0.7);
-          binaryMergeFlash = Math.max(binaryMergeFlash, 0.95);
+          binaryMergeFlash = Math.max(binaryMergeFlash, 1.0);
 
-          if (hasBinaryCompanion) {
-            const mC = cbh.settings.massRatio;
-            bh1Vel.addScaledVector(cbh.vel, mC * 0.28);
+          const survNode = multiBhNodesScratch.find((n) => n.id === mev.survivorId);
+          if (mev.survivorId === 'central_primary') {
+            customAbsorbedScaleBonus = Math.min(customAbsorbedScaleBonus + mev.remnantScaleBonus, 0.85);
+            if (survNode) {
+              bh1Pos.copy(survNode.pos);
+              bh1Vel.copy(survNode.vel);
+            }
+          } else if (mev.survivorId === 'blackhole2') {
+            bh2AbsorbedScaleBonus = Math.min(bh2AbsorbedScaleBonus + mev.remnantScaleBonus, 0.75);
+            if (survNode) {
+              bh2Pos.copy(survNode.pos);
+              bh2Vel.copy(survNode.vel);
+            }
+          } else if (mev.survivorId.startsWith('custom_bh_')) {
+            const cSurv = customBlackHoles.find((b) => b.id === mev.survivorId);
+            if (cSurv && survNode) {
+              cSurv.pos.copy(survNode.pos);
+              cSurv.vel.copy(survNode.vel);
+              cSurv.settings.massRatio = THREE.MathUtils.clamp(mev.remnantMass, 0.25, 4.5);
+              cSurv.settings.size = THREE.MathUtils.clamp(cSurv.settings.size * (1 + mev.remnantScaleBonus), 0.4, 5.0);
+              refreshCustomBhCatalogInfo(cSurv);
+            }
+          } else if (mev.survivorId.startsWith('bh3_copy_')) {
+            const b3Surv = cinematicBlackHoles.find((b) => b.id === mev.survivorId);
+            if (b3Surv && survNode) {
+              b3Surv.pos.copy(survNode.pos);
+              b3Surv.vel.copy(survNode.vel);
+              b3Surv.config.massRatio = THREE.MathUtils.clamp(mev.remnantMass, 0.25, 4.5);
+              b3Surv.config.size = THREE.MathUtils.clamp(b3Surv.config.size * (1 + mev.remnantScaleBonus), 0.4, 5.0);
+              applyCinematicBhConfig(b3Surv);
+            }
           }
 
-          triggerExplosion(cbh.pos, 4.6 * Math.max(currentBhScale, cbh.settings.size), {
-            coreHex: 0xfff8dc,
-            midHex: 0xff9f2e,
-            edgeHex: 0x9333ea,
-            shockHex: 0xffd166,
-            debrisCount: 44,
-            sparkCount: 300,
-            flashPower: 205,
-            duration: 1.6,
+          // Dispose or hide victim BH cleanly
+          if (mev.victimId === 'blackhole2') {
+            binaryMerged = true;
+            bh2RootGroup.visible = false;
+            bh2PointLight.intensity = 0;
+            if (followBodyId === 'blackhole2') stopFollowing();
+          } else if (mev.victimId.startsWith('custom_bh_')) {
+            const cIdx = customBlackHoles.findIndex((b) => b.id === mev.victimId);
+            if (cIdx >= 0) {
+              const victim = customBlackHoles[cIdx];
+              if (followBodyId === victim.id) stopFollowing();
+              customBlackHoles.splice(cIdx, 1);
+              disposeCustomBlackHoleSpec(victim);
+              removedAny = true;
+            }
+          } else if (mev.victimId.startsWith('bh3_copy_')) {
+            const b3Idx = cinematicBlackHoles.findIndex((b) => b.id === mev.victimId && !b.isPrimary);
+            if (b3Idx >= 0) {
+              const victim3 = cinematicBlackHoles[b3Idx];
+              if (followBodyId === victim3.id) stopFollowing();
+              cinematicBlackHoles.splice(b3Idx, 1);
+              disposeCinematicBlackHoleSpec(victim3);
+              removedAny = true;
+            }
+          }
+
+          binaryWaveSystem.triggerMergerRingdown(mev.contactPos, mev.radiatedEnergyPct);
+          triggerExplosion(mev.contactPos, 5.2 * Math.max(currentBhScale, bh2ScaleTotal), {
+            coreHex: 0xf0fdff,
+            midHex: 0x38bdf8,
+            edgeHex: 0x7c3aed,
+            shockHex: 0xa78bfa,
+            debrisCount: 50,
+            sparkCount: 340,
+            flashPower: 225,
+            duration: 1.85,
           });
           triggerBlackHoleBlastDestruction(
-            cbh.pos,
-            18.0 * Math.max(currentBhScale, cbh.settings.size),
-            1.28,
+            mev.contactPos,
+            19.0 * Math.max(currentBhScale, bh2ScaleTotal),
+            1.4,
           );
-
-          if (followBodyId === cbh.id) stopFollowing();
-          customBlackHoles.splice(i, 1);
-          disposeCustomBlackHoleSpec(cbh);
-          swallowedCustomBh = true;
-          continue;
         }
 
-        // Companion BH2 swallows custom BH on horizon overlap
-        if (hasBinaryCompanion) {
-          const dist2C = _vec3B.copy(bh2Pos).sub(cbh.pos).length();
-          if (dist2C < rBh2Eff + cEffR * 0.92) {
-            absorbedTotal += 1;
-            binaryMergeFlash = Math.max(binaryMergeFlash, 0.92);
-            triggerExplosion(cbh.pos, 4.4 * Math.max(bh2ScaleTotal, cbh.settings.size), {
-              coreHex: 0xfff8dc,
-              midHex: 0xff9f2e,
-              edgeHex: 0x9333ea,
-              shockHex: 0xffd166,
-              debrisCount: 40,
-              sparkCount: 280,
-              flashPower: 195,
-              duration: 1.5,
-            });
-            triggerBlackHoleBlastDestruction(
-              cbh.pos,
-              17.0 * Math.max(bh2ScaleTotal, cbh.settings.size),
-              1.2,
-            );
-            if (followBodyId === cbh.id) stopFollowing();
-            customBlackHoles.splice(i, 1);
-            disposeCustomBlackHoleSpec(cbh);
-            swallowedCustomBh = true;
-            continue;
-          }
+        if (removedAny) {
+          notifyCustomBlackHoles();
+          notifyCinematicBlackHoles();
+          notifyCustomCatalog();
         }
+        multiBhCatalogDirty = true;
+        emitStats(true);
       }
 
-      // Pairwise Custom Black Hole collisions (larger swallows smaller + regional shockwave blast)
-      for (let i = customBlackHoles.length - 1; i >= 0; i--) {
-        const a = customBlackHoles[i];
-        if (!a) continue;
-        const rA = a.baseHorizonRadius * a.settings.size;
-        for (let j = i - 1; j >= 0; j--) {
-          const b = customBlackHoles[j];
-          if (!b) continue;
-          const rB = b.baseHorizonRadius * b.settings.size;
-          const dCC = _vec3A.copy(a.pos).sub(b.pos).length();
-          if (dCC < rA + rB * 0.92) {
-            const aBigger = a.settings.massRatio >= b.settings.massRatio;
-            const survivor = aBigger ? a : b;
-            const victim = aBigger ? b : a;
-            const victimIdx = aBigger ? j : i;
-
-            absorbedTotal += 1;
-            binaryMergeFlash = Math.max(binaryMergeFlash, 0.9);
-            const totalM = survivor.settings.massRatio + victim.settings.massRatio;
-            survivor.vel
-              .multiplyScalar(survivor.settings.massRatio)
-              .addScaledVector(victim.vel, victim.settings.massRatio)
-              .divideScalar(totalM);
-            survivor.settings.size = Math.min(5.0, survivor.settings.size + victim.settings.size * 0.25);
-            survivor.settings.massRatio = THREE.MathUtils.clamp(survivor.settings.size * 0.72, 0.25, 3.6);
-            refreshCustomBhCatalogInfo(survivor);
-
-            _contactPt.copy(survivor.pos).lerp(victim.pos, 0.5);
-            triggerExplosion(_contactPt, 4.2 * Math.max(survivor.settings.size, victim.settings.size), {
-              coreHex: 0xfff8dc,
-              midHex: 0xc084fc,
-              edgeHex: 0x4c1d95,
-              shockHex: 0xffd166,
-              debrisCount: 38,
-              sparkCount: 260,
-              flashPower: 185,
-              duration: 1.45,
-            });
-            triggerBlackHoleBlastDestruction(
-              _contactPt,
-              16.5 * Math.max(survivor.settings.size, victim.settings.size),
-              1.18,
-            );
-
-            if (followBodyId === victim.id) stopFollowing();
-            customBlackHoles.splice(victimIdx, 1);
-            disposeCustomBlackHoleSpec(victim);
-            swallowedCustomBh = true;
-            if (victimIdx < i) i -= 1;
-            break;
-          }
-        }
+      // Sync updated N-body coordinates back to scene objects
+      bh1RootGroup.position.copy(bh1Pos);
+      corePointLight.position.copy(bh1Pos);
+      if (bh2Visible) {
+        bh2RootGroup.position.copy(bh2Pos);
       }
-
-      if (swallowedCustomBh) {
-        notifyCustomBlackHoles();
-        notifyCustomCatalog();
-        emitStats();
+      for (let i = 0; i < customBlackHoles.length; i++) {
+        customBlackHoles[i].rootGroup.position.copy(customBlackHoles[i].pos);
+      }
+      for (let i = 0; i < cinematicBlackHoles.length; i++) {
+        const cb3 = cinematicBlackHoles[i];
+        if (!cb3.isPrimary && cb3.config.visible) {
+          cb3.rootGroup.position.copy(cb3.pos);
+          cb3.config.posX = Number(cb3.pos.x.toFixed(1));
+          cb3.config.posY = Number(cb3.pos.y.toFixed(1));
+          cb3.config.posZ = Number(cb3.pos.z.toFixed(1));
+        }
       }
     }
+
+    // Compute closest interactive separation for continuous proximity lensing & jet amplification
+    let minInteractingSep = 999;
+    for (let i = 0; i < multiBhNodesScratch.length; i++) {
+      const a = multiBhNodesScratch[i];
+      if (!a.visible) continue;
+      for (let j = i + 1; j < multiBhNodesScratch.length; j++) {
+        const b = multiBhNodesScratch[j];
+        if (!b.visible) continue;
+        if (activeMultiMode === 'independent' && !a.interactionEnabled && !b.interactionEnabled) continue;
+        const dSep = a.pos.distanceTo(b.pos);
+        if (dSep < minInteractingSep) minInteractingSep = dSep;
+      }
+    }
+    const proximityBoost = THREE.MathUtils.clamp(1.0 - (minInteractingSep - 6.0) / 38.0, 0.0, 1.0);
+    const proximityLensingMul = 1.0 + proximityBoost * 0.42;
+    const proximityJetMul = 1.0 + proximityBoost * 0.55;
 
     // Update Black Hole Shader Uniforms + Organic Multi-BH Disk-to-Disk Interaction
     if (isCentralBh1) {
       diskMat.uniforms.uTime.value = diskSimElapsed;
-      diskMat.uniforms.uBrightness.value = config.diskBrightness;
+      diskMat.uniforms.uBrightness.value = config.diskBrightness * (1.0 + proximityBoost * 0.14);
       diskMat.uniforms.uDiskIntensity.value = mainDiskInt;
       diskMat.uniforms.uGlowExtent.value = mainGlowExt;
       diskMat.uniforms.uGlowIntensity.value = mainGlowInt;
@@ -20507,7 +24804,7 @@ export function initBlackHoleScene(
       diskMat.uniforms.uHorizonRadius.value = rBh1Eff;
 
       plasmaMat.uniforms.uTime.value = diskSimElapsed;
-      plasmaMat.uniforms.uBrightness.value = config.diskBrightness;
+      plasmaMat.uniforms.uBrightness.value = config.diskBrightness * (1.0 + proximityBoost * 0.14);
       plasmaMat.uniforms.uDiskIntensity.value = mainDiskInt;
       plasmaMat.uniforms.uGlowExtent.value = mainGlowExt;
       plasmaMat.uniforms.uGlowIntensity.value = mainGlowInt;
@@ -20517,8 +24814,8 @@ export function initBlackHoleScene(
       plasmaMat.uniforms.uHorizonRadius.value = rBh1Eff;
 
       lensingMat.uniforms.uTime.value = diskSimElapsed;
-      lensingMat.uniforms.uIntensity.value = mainLensInt;
-      lensingMat.uniforms.uLightBending.value = mainLightBend;
+      lensingMat.uniforms.uIntensity.value = mainLensInt * proximityLensingMul;
+      lensingMat.uniforms.uLightBending.value = mainLightBend * (1.0 + proximityBoost * 0.2);
       lensingMat.uniforms.uGlowExtent.value = mainGlowExt;
       lensingMat.uniforms.uGlowIntensity.value = mainGlowInt;
       lensingMat.uniforms.uContrast.value = mainContrast;
@@ -20542,15 +24839,15 @@ export function initBlackHoleScene(
         lensingMat.uniforms.uDiskRight2D.value as THREE.Vector2,
         lensingMat.uniforms.uDiskUp2D.value as THREE.Vector2,
       );
-      photonTorusMat.opacity = Math.min(0.88, 0.36 * Math.pow(mainLensInt, 0.72));
+      photonTorusMat.opacity = Math.min(0.88, 0.36 * Math.pow(mainLensInt * proximityLensingMul, 0.72));
     }
 
-    // Populate companion BH list for BH1
+    // Helper: fill companion uniform slots sorted by proximity for organic multi-BH disk deformation
     const bh1CompArr = diskMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
     const plasma1CompArr = plasmaMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
     let bh1CompCount = 0;
 
-    if (hasBinaryCompanion && bh2Cfg.interactionEnabled) {
+    if (hasBinaryCompanion && (activeMultiMode !== 'independent' || bh2Cfg.interactionEnabled)) {
       bh1CompArr[bh1CompCount].set(bh2Pos.x, bh2Pos.y, bh2Pos.z, rBh2Eff);
       plasma1CompArr[bh1CompCount].set(bh2Pos.x, bh2Pos.y, bh2Pos.z, rBh2Eff);
       bh1CompCount += 1;
@@ -20563,36 +24860,38 @@ export function initBlackHoleScene(
       const bh2Thick = THREE.MathUtils.clamp(bh2Cfg.diskThickness, 0.35, 3.0);
       const bh2Suction = THREE.MathUtils.clamp(bh2Cfg.suctionSpeed, 0.0, 3.0);
       const bh2Doppler = bh2Cfg.dopplerBeaming ? 0.36 : 0.0;
-      const bh2InteractVal = !isCentralBh2 && bh2Cfg.interactionEnabled ? 1.0 : 0.0;
+      const bh2JetInt = THREE.MathUtils.clamp(bh2Cfg.jetIntensity ?? 1.0, 0.0, 3.0);
+      const bh2InteractVal = !isCentralBh2 && (activeMultiMode !== 'independent' || bh2Cfg.interactionEnabled) ? 1.0 : 0.0;
 
       bh2DiskPoints.visible = bh2Cfg.showDisk;
       bh2PlasmaDisk.visible = bh2Cfg.showDisk;
       bh2LensingQuad.visible = bh2Cfg.showLensing;
       bh2PhotonTorus.visible = bh2Cfg.showLensing;
-      bh2JetsGroup.visible = bh2Cfg.showJets;
-      bh2DustPoints.visible = bh2Cfg.showDustShroud;
+      bh2JetsGroup.visible = bh2Cfg.showJets && bh2JetInt > 0.01;
+      bh2DustPoints.visible = bh2Cfg.showDustShroud && bh2LodLevel < 2;
       bh2SpacetimeMesh.visible = bh2Cfg.showSpacetimeWarp;
 
       const bh2CompArr = bh2DiskMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
       const bh2PlasmaCompArr = bh2PlasmaMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
       let bh2CompCount = 0;
-      if (!isCentralBh2 && bh2Cfg.interactionEnabled) {
+      if (!isCentralBh2 && (activeMultiMode !== 'independent' || bh2Cfg.interactionEnabled)) {
         bh2CompArr[bh2CompCount].set(bh1Pos.x, bh1Pos.y, bh1Pos.z, rBh1Eff);
         bh2PlasmaCompArr[bh2CompCount].set(bh1Pos.x, bh1Pos.y, bh1Pos.z, rBh1Eff);
         bh2CompCount += 1;
       }
       for (let i = 0; i < customBlackHoles.length && bh2CompCount < MAX_COMPANION_BHS; i++) {
         const c = customBlackHoles[i];
-        const cR = c.baseHorizonRadius * c.settings.size;
+        const cR = c.baseHorizonRadius * c.settings.size * (c.settings.horizonScale ?? 1.0);
         bh2CompArr[bh2CompCount].set(c.pos.x, c.pos.y, c.pos.z, cR);
         bh2PlasmaCompArr[bh2CompCount].set(c.pos.x, c.pos.y, c.pos.z, cR);
         bh2CompCount += 1;
       }
-      if (isCentralBh2 || bh2Cfg.interactionEnabled) {
+      if (isCentralBh2 || activeMultiMode !== 'independent' || bh2Cfg.interactionEnabled) {
         for (let i = 0; i < cinematicBlackHoles.length && bh2CompCount < MAX_COMPANION_BHS; i++) {
           const cBh3 = cinematicBlackHoles[i];
-          if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
-          const c3R = cBh3.baseHorizonRadius * cBh3.config.size;
+          if (cBh3.isPrimary || !cBh3.config.visible) continue;
+          if (activeMultiMode === 'independent' && !cBh3.config.interactionEnabled) continue;
+          const c3R = cBh3.baseHorizonRadius * cBh3.config.size * (cBh3.config.horizonScale ?? 1.0);
           bh2CompArr[bh2CompCount].set(cBh3.pos.x, cBh3.pos.y, cBh3.pos.z, c3R);
           bh2PlasmaCompArr[bh2CompCount].set(cBh3.pos.x, cBh3.pos.y, cBh3.pos.z, c3R);
           bh2CompCount += 1;
@@ -20603,7 +24902,7 @@ export function initBlackHoleScene(
 
       bh2DiskMat.uniforms.uCompanionCount.value = bh2CompCount;
       bh2DiskMat.uniforms.uTime.value = bh2DiskSimElapsed;
-      bh2DiskMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2DiskMat.uniforms.uBrightness.value = bh2LightBri * (1.0 + proximityBoost * 0.14);
       bh2DiskMat.uniforms.uDiskIntensity.value = bh2DiskInt;
       bh2DiskMat.uniforms.uGlowExtent.value = bh2GlowExt;
       bh2DiskMat.uniforms.uGlowIntensity.value = bh2GlowInt;
@@ -20617,7 +24916,7 @@ export function initBlackHoleScene(
 
       bh2PlasmaMat.uniforms.uCompanionCount.value = bh2CompCount;
       bh2PlasmaMat.uniforms.uTime.value = bh2DiskSimElapsed;
-      bh2PlasmaMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2PlasmaMat.uniforms.uBrightness.value = bh2LightBri * (1.0 + proximityBoost * 0.14);
       bh2PlasmaMat.uniforms.uDiskIntensity.value = bh2DiskInt;
       bh2PlasmaMat.uniforms.uGlowExtent.value = bh2GlowExt;
       bh2PlasmaMat.uniforms.uGlowIntensity.value = bh2GlowInt;
@@ -20630,8 +24929,8 @@ export function initBlackHoleScene(
       bh2PlasmaMat.uniforms.uTemperatureNorm.value = bh2TempNorm;
 
       bh2LensingMat.uniforms.uTime.value = bh2DiskSimElapsed;
-      bh2LensingMat.uniforms.uIntensity.value = bh2LensInt;
-      bh2LensingMat.uniforms.uLightBending.value = bh2LightBend;
+      bh2LensingMat.uniforms.uIntensity.value = bh2LensInt * proximityLensingMul;
+      bh2LensingMat.uniforms.uLightBending.value = bh2LightBend * (1.0 + proximityBoost * 0.2);
       bh2LensingMat.uniforms.uGlowExtent.value = bh2GlowExt;
       bh2LensingMat.uniforms.uGlowIntensity.value = bh2GlowInt;
       bh2LensingMat.uniforms.uContrast.value = bh2Contrast;
@@ -20655,8 +24954,8 @@ export function initBlackHoleScene(
         bh2LensingMat.uniforms.uDiskRight2D.value as THREE.Vector2,
         bh2LensingMat.uniforms.uDiskUp2D.value as THREE.Vector2,
       );
-      bh2PhotonMat.opacity = Math.min(0.88, 0.38 * Math.pow(bh2LensInt, 0.72));
-      bh2PhotonInnerMat.opacity = Math.min(0.95, 0.56 * Math.pow(bh2LensInt, 0.72));
+      bh2PhotonMat.opacity = Math.min(0.88, 0.38 * Math.pow(bh2LensInt * proximityLensingMul, 0.72));
+      bh2PhotonInnerMat.opacity = Math.min(0.95, 0.56 * Math.pow(bh2LensInt * proximityLensingMul, 0.72));
       bh2LensingQuad.quaternion.copy(camera.quaternion);
       bh2PhotonTorus.quaternion.copy(camera.quaternion);
 
@@ -20668,18 +24967,19 @@ export function initBlackHoleScene(
       bh2DustMat.uniforms.uSuctionSpeed.value = bh2Suction;
       bh2DustMat.uniforms.uBrightness.value = bh2LightBri;
 
+      const bh2JetBri = bh2LightBri * bh2JetInt * proximityJetMul;
       bh2JetSpineMat.uniforms.uTime.value = bh2SimElapsed;
       bh2JetSpineMat.uniforms.uSpinDir.value = bh2Spin;
-      bh2JetSpineMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2JetSpineMat.uniforms.uBrightness.value = bh2JetBri;
       bh2JetCoreMat.uniforms.uTime.value = bh2SimElapsed;
       bh2JetCoreMat.uniforms.uSpinDir.value = bh2Spin;
-      bh2JetCoreMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2JetCoreMat.uniforms.uBrightness.value = bh2JetBri;
       bh2JetSheathMat.uniforms.uTime.value = bh2SimElapsed;
       bh2JetSheathMat.uniforms.uSpinDir.value = bh2Spin;
-      bh2JetSheathMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2JetSheathMat.uniforms.uBrightness.value = bh2JetBri;
       bh2JetParticleMat.uniforms.uTime.value = bh2SimElapsed;
       bh2JetParticleMat.uniforms.uSpinDir.value = bh2Spin;
-      bh2JetParticleMat.uniforms.uBrightness.value = bh2LightBri;
+      bh2JetParticleMat.uniforms.uBrightness.value = bh2JetBri;
 
       bh2SpacetimeMat.uniforms.uTime.value = bh2SimElapsed;
       bh2SpacetimeMat.uniforms.uWarpStrength.value = THREE.MathUtils.clamp(bh2Cfg.spacetimeWarp, 0.0, 3.0);
@@ -20694,12 +24994,30 @@ export function initBlackHoleScene(
     for (let i = 0; i < customBlackHoles.length; i++) {
       const cbh = customBlackHoles[i];
       const cs = cbh.settings;
-      const effR = cbh.baseHorizonRadius * cs.size;
+      const cNode = multiBhNodesScratch.find((n) => n.id === cbh.id);
+      const nextCLod = cNode?.lodLevel ?? 0;
+      if (nextCLod !== cbh.lodLevel) {
+        cbh.lodLevel = nextCLod;
+        syncCustomBhParticles(cbh);
+      }
+
+      if (!bgPaused) {
+        const cRotSpd = THREE.MathUtils.clamp(cs.diskRotationSpeed ?? 1.0, 0.05, 16.0);
+        cbh.diskSimElapsed = (cbh.diskSimElapsed ?? diskSimElapsed) + delta * cRotSpd;
+      }
+      const cDiskT = cbh.diskSimElapsed ?? diskSimElapsed;
+      const cHorS = THREE.MathUtils.clamp(cs.horizonScale ?? 1.0, 0.5, 2.5);
+      const effR = cbh.baseHorizonRadius * cs.size * cHorS;
       const cGlowExt = THREE.MathUtils.clamp(cs.diskGlowSize ?? 1.0, 0.5, 3.5);
       const cLensInt = THREE.MathUtils.clamp(cs.lensingIntensity, 0.2, 4.5);
+      const cJetInt = THREE.MathUtils.clamp(cs.jetIntensity ?? 1.0, 0.0, 3.0);
       const isCbh2 = cs.style === 'bh2';
+
       cbh.rootGroup.scale.setScalar(cs.size);
       cbh.rootGroup.position.copy(cbh.pos);
+      cbh.horizonMesh.scale.setScalar(cHorS);
+      cbh.occMesh.scale.setScalar(cHorS);
+      cbh.photonTorus.scale.setScalar(cHorS);
       cbh.lensingQuad.quaternion.copy(camera.quaternion);
       const cQuadScale = isCbh2
         ? THREE.MathUtils.clamp(Math.max(1.25, THREE.MathUtils.lerp(1.25, cGlowExt * 1.18, 0.65)), 0.86, 3.2)
@@ -20714,16 +25032,16 @@ export function initBlackHoleScene(
         cbh.lensingMat.uniforms.uDiskUp2D.value as THREE.Vector2,
       );
       cbh.photonTorus.quaternion.copy(camera.quaternion);
-      cbh.lensingMat.uniforms.uTime.value = diskSimElapsed;
-      cbh.lensingMat.uniforms.uIntensity.value = cLensInt;
+      cbh.lensingMat.uniforms.uTime.value = cDiskT;
+      cbh.lensingMat.uniforms.uIntensity.value = cLensInt * proximityLensingMul;
       cbh.lensingMat.uniforms.uGlowExtent.value = cGlowExt;
-      cbh.photonTorusMat.opacity = Math.min(0.88, 0.36 * Math.pow(cLensInt, 0.72));
-      cbh.diskMat.uniforms.uTime.value = diskSimElapsed;
+      cbh.photonTorusMat.opacity = Math.min(0.88, 0.36 * Math.pow(cLensInt * proximityLensingMul, 0.72));
+      cbh.diskMat.uniforms.uTime.value = cDiskT;
       cbh.diskMat.uniforms.uBrightness.value = cs.diskBrightness;
       cbh.diskMat.uniforms.uGlowExtent.value = cGlowExt;
       cbh.diskMat.uniforms.uDopplerStrength.value = cs.dopplerBeaming ? (isCbh2 ? 0.36 : 0.34) : 0.0;
       cbh.diskMat.uniforms.uHorizonRadius.value = effR;
-      cbh.plasmaMat.uniforms.uTime.value = diskSimElapsed;
+      cbh.plasmaMat.uniforms.uTime.value = cDiskT;
       cbh.plasmaMat.uniforms.uBrightness.value = cs.diskBrightness;
       cbh.plasmaMat.uniforms.uGlowExtent.value = cGlowExt;
       cbh.plasmaMat.uniforms.uDopplerStrength.value = cs.dopplerBeaming ? (isCbh2 ? 0.36 : 0.34) : 0.0;
@@ -20736,35 +25054,41 @@ export function initBlackHoleScene(
         cbh.lensingMat.uniforms.uGlowIntensity.value = 1.15;
         cbh.lensingMat.uniforms.uContrast.value = 1.08;
         cbh.lensingMat.uniforms.uTemperatureNorm.value = 0.62;
-        cbh.diskMat.uniforms.uDiskThickness.value = 1.05;
+        cbh.diskMat.uniforms.uDiskThickness.value = cs.diskThickness ?? 1.05;
         cbh.diskMat.uniforms.uSpinDir.value = 1.0;
         cbh.diskMat.uniforms.uSuctionSpeed.value = 0.95;
         cbh.diskMat.uniforms.uTemperatureNorm.value = 0.62;
         cbh.diskMat.uniforms.uDiskIntensity.value = 1.1;
         cbh.diskMat.uniforms.uGlowIntensity.value = 1.15;
         cbh.diskMat.uniforms.uContrast.value = 1.08;
-        cbh.plasmaMat.uniforms.uDiskThickness.value = 1.05;
+        cbh.plasmaMat.uniforms.uDiskThickness.value = cs.diskThickness ?? 1.05;
         cbh.plasmaMat.uniforms.uSpinDir.value = 1.0;
         cbh.plasmaMat.uniforms.uSuctionSpeed.value = 0.95;
         cbh.plasmaMat.uniforms.uTemperatureNorm.value = 0.62;
         cbh.plasmaMat.uniforms.uDiskIntensity.value = 1.1;
         cbh.plasmaMat.uniforms.uGlowIntensity.value = 1.15;
         cbh.plasmaMat.uniforms.uContrast.value = 1.08;
-        if (cbh.photonInnerMat) cbh.photonInnerMat.opacity = Math.min(0.95, 0.56 * Math.pow(cLensInt, 0.72));
+        if (cbh.photonInnerMat) {
+          cbh.photonInnerMat.opacity = Math.min(0.95, 0.56 * Math.pow(cLensInt * proximityLensingMul, 0.72));
+        }
+        if (cbh.jetsGroup) {
+          cbh.jetsGroup.visible = cJetInt > 0.01 && cbh.lodLevel < 2;
+        }
+        const cJetBri = cs.diskBrightness * cJetInt * proximityJetMul;
         if (cbh.jetCoreMat) {
           cbh.jetCoreMat.uniforms.uTime.value = simElapsed;
-          cbh.jetCoreMat.uniforms.uBrightness.value = cs.diskBrightness;
+          cbh.jetCoreMat.uniforms.uBrightness.value = cJetBri;
         }
         if (cbh.jetSpineMat) {
           cbh.jetSpineMat.uniforms.uTime.value = simElapsed;
-          cbh.jetSpineMat.uniforms.uBrightness.value = cs.diskBrightness;
+          cbh.jetSpineMat.uniforms.uBrightness.value = cJetBri;
         }
         if (cbh.jetSheathMat) {
           cbh.jetSheathMat.uniforms.uTime.value = simElapsed;
-          cbh.jetSheathMat.uniforms.uBrightness.value = cs.diskBrightness;
+          cbh.jetSheathMat.uniforms.uBrightness.value = cJetBri;
         }
         if (cbh.dustMat) {
-          cbh.dustMat.uniforms.uTime.value = diskSimElapsed;
+          cbh.dustMat.uniforms.uTime.value = cDiskT;
           cbh.dustMat.uniforms.uHorizonRadius.value = effR;
           cbh.dustMat.uniforms.uGlowExtent.value = cGlowExt;
           cbh.dustMat.uniforms.uBrightness.value = cs.diskBrightness;
@@ -20794,7 +25118,7 @@ export function initBlackHoleScene(
       for (let k = 0; k < customBlackHoles.length && cCompCount < MAX_COMPANION_BHS; k++) {
         if (k === i) continue;
         const other = customBlackHoles[k];
-        const oR = other.baseHorizonRadius * other.settings.size;
+        const oR = other.baseHorizonRadius * other.settings.size * (other.settings.horizonScale ?? 1.0);
         cCompArr[cCompCount].set(other.pos.x, other.pos.y, other.pos.z, oR);
         pCompArr[cCompCount].set(other.pos.x, other.pos.y, other.pos.z, oR);
         cCompCount += 1;
@@ -20802,8 +25126,9 @@ export function initBlackHoleScene(
 
       for (let k = 0; k < cinematicBlackHoles.length && cCompCount < MAX_COMPANION_BHS; k++) {
         const cBh3 = cinematicBlackHoles[k];
-        if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
-        const o3R = cBh3.baseHorizonRadius * cBh3.config.size;
+        if (cBh3.isPrimary || !cBh3.config.visible) continue;
+        if (activeMultiMode === 'independent' && !cBh3.config.interactionEnabled) continue;
+        const o3R = cBh3.baseHorizonRadius * cBh3.config.size * (cBh3.config.horizonScale ?? 1.0);
         cCompArr[cCompCount].set(cBh3.pos.x, cBh3.pos.y, cBh3.pos.z, o3R);
         pCompArr[cCompCount].set(cBh3.pos.x, cBh3.pos.y, cBh3.pos.z, o3R);
         cCompCount += 1;
@@ -20822,14 +25147,22 @@ export function initBlackHoleScene(
       cBh3.rootGroup.visible = c3Visible;
       if (!c3Visible) continue;
 
-      if (!config.paused) {
+      const c3Node = cBh3.isPrimary ? null : multiBhNodesScratch.find((n) => n.id === cBh3.id);
+      const nextC3Lod: 0 | 1 | 2 = cBh3.isPrimary ? 0 : (c3Node?.lodLevel ?? 0);
+      if (nextC3Lod !== cBh3.lodLevel) {
+        cBh3.lodLevel = nextC3Lod;
+        applyCinematicBhConfig(cBh3);
+      }
+
+      if (!bgPaused) {
         const c3RotFactor = THREE.MathUtils.clamp(c3.diskRotationSpeed, 0.05, 16.0);
         cBh3.simElapsed += delta * Math.min(c3RotFactor, 3.0);
         cBh3.diskSimElapsed += delta * c3RotFactor;
       }
 
       const c3Size = cBh3.isPrimary ? currentBhScale : THREE.MathUtils.clamp(c3.size, 0.35, 5.0);
-      const c3EffR = cBh3.baseHorizonRadius * c3Size;
+      const c3HorScale = THREE.MathUtils.clamp(c3.horizonScale ?? 1.0, 0.5, 2.5);
+      const c3EffR = cBh3.baseHorizonRadius * c3Size * c3HorScale;
 
       if (cBh3.isPrimary) {
         cBh3.pos.copy(bh1Pos);
@@ -20843,14 +25176,25 @@ export function initBlackHoleScene(
 
       cBh3.horizonMat.uniforms.uTime.value = cBh3.simElapsed;
       cBh3.lensingMat.uniforms.uTime.value = cBh3.diskSimElapsed;
+      cBh3.lensingMat.uniforms.uLensingIntensity.value = c3.lensingIntensity * proximityLensingMul;
       cBh3.plasmaMat.uniforms.uTime.value = cBh3.diskSimElapsed;
       cBh3.diskMat.uniforms.uTime.value = cBh3.diskSimElapsed;
       cBh3.dustMat.uniforms.uTime.value = cBh3.diskSimElapsed;
       cBh3.starMat.uniforms.uTime.value = cBh3.simElapsed;
       if (cBh3.jetsGroup?.visible) {
-        if (cBh3.jetSheathMat) cBh3.jetSheathMat.uniforms.uTime.value = cBh3.simElapsed;
-        if (cBh3.jetCoreMat) cBh3.jetCoreMat.uniforms.uTime.value = cBh3.simElapsed;
-        if (cBh3.jetSpineMat) cBh3.jetSpineMat.uniforms.uTime.value = cBh3.simElapsed;
+        const c3JetBri = c3.diskBrightness * Math.max(c3.glowIntensity, 0.45) * (c3.jetIntensity ?? 1.0) * proximityJetMul;
+        if (cBh3.jetSheathMat) {
+          cBh3.jetSheathMat.uniforms.uTime.value = cBh3.simElapsed;
+          cBh3.jetSheathMat.uniforms.uBrightness.value = c3JetBri;
+        }
+        if (cBh3.jetCoreMat) {
+          cBh3.jetCoreMat.uniforms.uTime.value = cBh3.simElapsed;
+          cBh3.jetCoreMat.uniforms.uBrightness.value = c3JetBri;
+        }
+        if (cBh3.jetSpineMat) {
+          cBh3.jetSpineMat.uniforms.uTime.value = cBh3.simElapsed;
+          cBh3.jetSpineMat.uniforms.uBrightness.value = c3JetBri;
+        }
       }
 
       cBh3.rootGroup.updateMatrixWorld(true);
@@ -20861,7 +25205,7 @@ export function initBlackHoleScene(
         cBh3.lensingMat.uniforms.uDiskUp2D.value as THREE.Vector2,
       );
 
-      if (!cBh3.isPrimary && c3.interactionEnabled) {
+      if (!cBh3.isPrimary && (activeMultiMode !== 'independent' || c3.interactionEnabled)) {
         anyCinematicBhInteractive = true;
         if (bh1CompCount < MAX_COMPANION_BHS) {
           bh1CompArr[bh1CompCount].set(cBh3.pos.x, cBh3.pos.y, cBh3.pos.z, c3EffR);
@@ -20870,7 +25214,7 @@ export function initBlackHoleScene(
         }
       }
 
-      if (cBh3.isPrimary || c3.interactionEnabled) {
+      if (cBh3.isPrimary || activeMultiMode !== 'independent' || c3.interactionEnabled) {
         const b3CompArr = cBh3.diskMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
         const b3PlasmaCompArr = cBh3.plasmaMat.uniforms.uCompanionBhs.value as THREE.Vector4[];
         let b3CompCount = 0;
@@ -20886,7 +25230,7 @@ export function initBlackHoleScene(
         }
         for (let k = 0; k < customBlackHoles.length && b3CompCount < MAX_COMPANION_BHS; k++) {
           const other = customBlackHoles[k];
-          const oR = other.baseHorizonRadius * other.settings.size;
+          const oR = other.baseHorizonRadius * other.settings.size * (other.settings.horizonScale ?? 1.0);
           b3CompArr[b3CompCount].set(other.pos.x, other.pos.y, other.pos.z, oR);
           b3PlasmaCompArr[b3CompCount].set(other.pos.x, other.pos.y, other.pos.z, oR);
           b3CompCount += 1;
@@ -20894,8 +25238,9 @@ export function initBlackHoleScene(
         for (let k = 0; k < cinematicBlackHoles.length && b3CompCount < MAX_COMPANION_BHS; k++) {
           if (k === i) continue;
           const other3 = cinematicBlackHoles[k];
-          if (other3.isPrimary || !other3.config.visible || !other3.config.interactionEnabled) continue;
-          const o3R = other3.baseHorizonRadius * other3.config.size;
+          if (other3.isPrimary || !other3.config.visible) continue;
+          if (activeMultiMode === 'independent' && !other3.config.interactionEnabled) continue;
+          const o3R = other3.baseHorizonRadius * other3.config.size * (other3.config.horizonScale ?? 1.0);
           b3CompArr[b3CompCount].set(other3.pos.x, other3.pos.y, other3.pos.z, o3R);
           b3PlasmaCompArr[b3CompCount].set(other3.pos.x, other3.pos.y, other3.pos.z, o3R);
           b3CompCount += 1;
@@ -20921,10 +25266,15 @@ export function initBlackHoleScene(
     diskMat.uniforms.uCompanionCount.value = bh1CompCount;
     plasmaMat.uniforms.uCompanionCount.value = bh1CompCount;
 
-    galacticGroup.visible = config.showMilkyWay;
-    mwMat.uniforms.uTime.value = simElapsed;
-    nebMat.uniforms.uTime.value = simElapsed;
-    starMat.uniforms.uTime.value = simElapsed;
+    // Throttled Multi-BH Management Catalog Broadcast (~3.5 Hz or immediate on dirty)
+    multiBhCatalogFlushTimer += delta;
+    if (multiBhCatalogDirty || multiBhCatalogFlushTimer >= 0.28) {
+      multiBhCatalogDirty = false;
+      multiBhCatalogFlushTimer = 0;
+      callbacks.onMultiBlackHolesChange?.(
+        buildMultiBhCatalogItems(multiBhNodesScratch, bh1Pos, activeMultiMode, centralType),
+      );
+    }
 
     lensingQuad.quaternion.copy(camera.quaternion);
     photonTorus.quaternion.copy(camera.quaternion);
@@ -20943,7 +25293,8 @@ export function initBlackHoleScene(
     let customListChanged = false;
     const activeDynamicList: DynamicBodySpec[] = [];
 
-    for (const body of dynamicBodies) {
+    for (let bIdx = dynamicBodies.length - 1; bIdx >= 0; bIdx--) {
+      const body = dynamicBodies[bIdx];
       const keyVisible = body.key ? config.visibleBodies[body.key] : true;
       const isVisible = keyVisible && !body.permanentlyAbsorbed && body.absorbedTimer <= 0;
       body.group.visible = isVisible;
@@ -20955,14 +25306,20 @@ export function initBlackHoleScene(
 
       if (body.absorbedTimer > 0 && activeDelta > 0) {
         body.absorbedTimer -= delta;
-        if (body.absorbedTimer <= 0 && config.respawnOnAbsorb) {
-          resetBodyToBaseForm(body);
-          body.angle = body.initialAngle;
-          computeOrbitalPointAndVel(body, body.angle, body.pos, body.vel);
-          body.pos.add(bh1Pos);
-          body.group.position.copy(body.pos);
-          seedTrailBuffer(body);
-          body.group.visible = keyVisible;
+        if (body.absorbedTimer <= 0) {
+          if (config.respawnOnAbsorb && !body.isCustom) {
+            resetBodyToBaseForm(body);
+            body.angle = body.initialAngle;
+            computeOrbitalPointAndVel(body, body.angle, body.pos, body.vel);
+            body.pos.add(bh1Pos);
+            body.group.position.copy(body.pos);
+            seedTrailBuffer(body);
+            body.group.visible = keyVisible;
+          } else {
+            finalizeDestroyedBody(body, 0, bIdx);
+            customListChanged = true;
+            continue;
+          }
         }
       }
 
@@ -21008,6 +25365,9 @@ export function initBlackHoleScene(
       if (visualDt > 0) {
         body.spinSpeed = THREE.MathUtils.clamp(body.spinSpeed, -0.75, 0.75);
         body.spinMesh.rotation.y += visualDt * body.spinSpeed;
+        if (body.cloudMesh) {
+          body.cloudMesh.rotation.y += visualDt * body.spinSpeed * 1.38;
+        }
 
         const camDistSq = body.pos.distanceToSquared(camera.position);
         const orbStride = camDistSq > 160000 ? 4 : camDistSq > 48400 ? 2 : 1;
@@ -21098,7 +25458,7 @@ export function initBlackHoleScene(
             applyBlackHoleAccel(body.pos, body.vel, subDt, bhPullStrength);
 
             // Orbital stability & containment for bodies orbiting BH1 (never fling out of sight)
-            if (body.hostStarId === null && !body.userDragged) {
+            if (isCentralBlackHoleVisible(config) && body.hostStarId === null && !body.userDragged) {
               _relPos.copy(body.pos).sub(bh1Pos);
               const r1 = _relPos.length();
               if (r1 > 0.5) {
@@ -21460,10 +25820,11 @@ export function initBlackHoleScene(
             }
           }
 
-          // 3. Advance positions
+          // 3. Advance positions and keep planets within the observable zoom boundary
           for (const body of activeDynamicList) {
             if (!queuedVictimIds.has(body.id)) {
               body.pos.addScaledVector(body.vel, subDt);
+              clampBodyToOrbitLimit(body.pos, body.vel, bh1Pos, controls.maxDistance);
             }
           }
         }
@@ -21527,16 +25888,13 @@ export function initBlackHoleScene(
             }
           }
 
-          triggerExplosion(_contactPt, (stronger.radius + weaker.radius) * 1.45, {
-            coreHex: 0xfff8dc,
-            midHex: stronger.singularityForm === 'mini_wh' ? 0xe0f2fe : mergeStageNext >= 3 ? 0xffbb33 : 0xff6b1a,
-            edgeHex: stronger.singularityForm !== 'none' ? 0x581c87 : 0x6b1108,
-            shockHex: mergeStageNext >= 3 ? 0xffd166 : 0xff7b29,
-            debrisCount: 34,
-            sparkCount: 220,
-            flashPower: 165,
-            duration: 1.4,
-          });
+          planetExplosionSystem.emitPlanetDestructionExplosion(
+            _contactPt,
+            stronger.vel,
+            weaker.radius,
+            getBodyExplosionTintHex(weaker),
+            Math.min(1.5, 0.85 + weaker.radius * 0.45),
+          );
 
           if (followBodyId === weaker.id) {
             focusBodyById(stronger.id);
@@ -21546,31 +25904,11 @@ export function initBlackHoleScene(
             ejectHostSatellites(weaker, stronger.pos);
           }
 
-          if (config.respawnOnAbsorb) {
-            weaker.absorbedTimer = 2.6;
-            weaker.group.visible = false;
-            weaker.trailLine.visible = false;
-            weaker.localOrbitRing.visible = false;
-            weaker.hostStarId = null;
-            refreshBodyCatalogInfo(weaker);
-          } else {
-            weaker.permanentlyAbsorbed = true;
-            weaker.group.visible = false;
-            weaker.trailLine.visible = false;
-            weaker.localOrbitRing.visible = false;
-            weaker.hostStarId = null;
-            if (weaker.isCustom) {
-              const wIdx = dynamicBodies.indexOf(weaker);
-              if (wIdx >= 0) dynamicBodies.splice(wIdx, 1);
-              disposeCustomBody(weaker);
-            } else {
-              refreshBodyCatalogInfo(weaker);
-            }
-          }
+          finalizeDestroyedBody(weaker, 2.6);
 
           customListChanged = true;
           mergedTotal += 1;
-          emitStats();
+          emitStats(false);
         }
 
         // Execute non-merge kinetic destruction when collisionHits >= maxHits
@@ -21581,42 +25919,17 @@ export function initBlackHoleScene(
           if (victim.isHostStar) {
             ejectHostSatellites(victim);
           }
-          triggerExplosion(victim.pos, Math.max(victim.radius * 1.65, 1.15), {
-            coreHex: 0xfff5d6,
-            midHex: 0xff6b1a,
-            edgeHex: 0x6b1108,
-            shockHex: 0xff9f43,
-            debrisCount: 30,
-            sparkCount: 190,
-            flashPower: 145,
-            duration: 1.25,
-          });
-          emitCosmicDustCloud(victim.pos, victim.vel, 1, 22, 0.32, 1.8, 0.25);
+          planetExplosionSystem.emitPlanetDestructionExplosion(
+            victim.pos,
+            victim.vel,
+            victim.radius,
+            getBodyExplosionTintHex(victim),
+            1.05,
+          );
 
-          if (followBodyId === victim.id) stopFollowing();
-          if (config.respawnOnAbsorb) {
-            victim.absorbedTimer = 2.2;
-            victim.group.visible = false;
-            victim.trailLine.visible = false;
-            victim.localOrbitRing.visible = false;
-            victim.hostStarId = null;
-            refreshBodyCatalogInfo(victim);
-          } else {
-            victim.permanentlyAbsorbed = true;
-            victim.group.visible = false;
-            victim.trailLine.visible = false;
-            victim.localOrbitRing.visible = false;
-            victim.hostStarId = null;
-            if (victim.isCustom) {
-              const vIdx = dynamicBodies.indexOf(victim);
-              if (vIdx >= 0) dynamicBodies.splice(vIdx, 1);
-              disposeCustomBody(victim);
-            } else {
-              refreshBodyCatalogInfo(victim);
-            }
-          }
+          finalizeDestroyedBody(victim, 2.2);
           customListChanged = true;
-          emitStats();
+          emitStats(false);
         }
 
         // Check horizon captures (BH1, BH2, & Custom Black Holes) + update trails & host orbit rings
@@ -21630,8 +25943,8 @@ export function initBlackHoleScene(
           body.group.position.copy(body.pos);
 
           const dist1 = _vec3A.copy(body.pos).sub(bh1Pos).length();
-          let minHorizonDist = dist1;
-          let capRadius = effCapture1;
+          let minHorizonDist = isCentralBlackHoleVisible(config) ? dist1 : Infinity;
+          let capRadius = isCentralBlackHoleVisible(config) ? effCapture1 : 0;
           let killerBhPos = bh1Pos;
 
           if (hasBinaryCompanion) {
@@ -21666,14 +25979,16 @@ export function initBlackHoleScene(
             }
           }
 
-          if (minHorizonDist < capRadius + 1.8 * currentBhScale) {
+          if (minHorizonDist < Infinity && minHorizonDist < capRadius + 1.8 * currentBhScale) {
             const shrink = THREE.MathUtils.clamp(
               (minHorizonDist - capRadius) / (1.8 * currentBhScale),
               0.15,
               1.0,
             );
+            body.horizonShrink = shrink;
             body.group.scale.setScalar(shrink);
           } else {
+            body.horizonShrink = 1;
             body.group.scale.setScalar(1);
           }
 
@@ -21682,40 +25997,17 @@ export function initBlackHoleScene(
             if (body.isHostStar) {
               ejectHostSatellites(body, killerBhPos);
             }
-            triggerExplosion(body.pos, Math.max(body.radius * 1.25, 0.9), {
-              coreHex: 0xffe4b5,
-              midHex: 0xff6b1a,
-              edgeHex: 0x4c0909,
-              shockHex: 0xff9933,
-              debrisCount: 16,
-              sparkCount: 110,
-              flashPower: 95,
-              duration: 0.9,
-            });
+            planetExplosionSystem.emitPlanetDestructionExplosion(
+              body.pos,
+              body.vel,
+              body.radius,
+              getBodyExplosionTintHex(body),
+              0.95,
+            );
 
-            if (followBodyId === body.id) stopFollowing();
-
-            if (config.respawnOnAbsorb) {
-              body.absorbedTimer = 1.05;
-              body.group.visible = false;
-              body.trailLine.visible = false;
-              body.localOrbitRing.visible = false;
-              body.hostStarId = null;
-            } else {
-              body.permanentlyAbsorbed = true;
-              body.group.visible = false;
-              body.trailLine.visible = false;
-              body.localOrbitRing.visible = false;
-              body.hostStarId = null;
-              if (body.isCustom) {
-                disposeCustomBody(body);
-                dynamicBodies.splice(idx, 1);
-              } else {
-                refreshBodyCatalogInfo(body);
-              }
-              customListChanged = true;
-            }
-            emitStats();
+            finalizeDestroyedBody(body, 1.05, idx);
+            customListChanged = true;
+            emitStats(false);
           } else {
             const dxT = body.pos.x - body.trailSeedX;
             const dyT = body.pos.y - body.trailSeedY;
@@ -21774,7 +26066,6 @@ export function initBlackHoleScene(
       customBlackHoles[cIdx].plasmaMat.uniforms.uColliderCount.value = 0;
     }
 
-    const primaryBh3Ref = cinematicBlackHoles.find((b) => b.isPrimary) ?? null;
     const bh3ColliderUniform = primaryBh3Ref?.diskMat.uniforms.uColliders?.value as THREE.Vector4[] | undefined;
     const bh3PlasmaColliderUniform = primaryBh3Ref?.plasmaMat.uniforms.uColliders?.value as THREE.Vector4[] | undefined;
     let bh3ColliderIdx = 0;
@@ -21802,8 +26093,8 @@ export function initBlackHoleScene(
     const bh1GlowScale = THREE.MathUtils.lerp(1.0, Math.max(centralGlowExtVal, 0.35), 0.72);
     const bh2GlowScale = THREE.MathUtils.lerp(1.0, Math.max(bh2GlowExt, 0.35), 0.72);
     const bh2ThickBody = THREE.MathUtils.clamp(bh2Cfg.diskThickness, 0.35, 3.0);
-    const diskMinR = 2.15 * currentBhScale;
-    const diskMaxR = (2.30 + 22.8 * bh1GlowScale) * currentBhScale;
+    const diskMinR = 2.48 * currentBhScale;
+    const diskMaxR = (2.62 + 22.8 * bh1GlowScale) * currentBhScale;
     const diskThermalMaxR = DISK_THERMAL_RADIUS * currentBhScale;
     const diskHalfH = (isCentralBh2 ? 1.65 * Math.max(bh2ThickBody, 0.5) : 1.55) * currentBhScale;
     const diskSpeedDragMult = THREE.MathUtils.clamp(0.4 + Math.min(centralDiskRotVal, 6.0) * 0.52, 0.2, 4.2);
@@ -21914,27 +26205,68 @@ export function initBlackHoleScene(
         const localSpeedDragMult = THREE.MathUtils.clamp(0.4 + Math.min(localRotFactor, 6.0) * 0.52, 0.2, 4.2);
         const localSpeedHeatMult = THREE.MathUtils.clamp(0.32 + Math.min(localRotFactor, 6.0) * 0.56, 0.18, 4.5);
 
-        const heatTarget = inThermalBand ? Math.min(0.65 + localRotFactor * 0.35, 1.35) : 0.48;
-        body.diskHeat = THREE.MathUtils.lerp(body.diskHeat, heatTarget, Math.min(delta * 6.0, 1.0));
-        if (activeDelta > 0 && Math.random() < (inThermalBand ? 0.72 : 0.38)) {
+        const heatTarget = inThermalBand ? Math.min(0.72 + localRotFactor * 0.34, 1.4) : 0.46;
+        const smoothHeatK = delta > 0 ? 1 - Math.exp(-5.5 * delta) : 1;
+        body.diskHeat += (heatTarget - body.diskHeat) * smoothHeatK;
+
+        // Compute directional oncoming disk particle flow relative to planet for fluid ablation fire & ember wake
+        let flowSpin = 1;
+        if (inBh1VisualDisk) {
+          _vec3C.copy(body.pos).sub(bh1Pos);
+          flowSpin = isCentralBh2
+            ? (bh2Cfg.spinDirection >= 0 ? 1 : -1)
+            : isCentralBh3
+              ? (config.bh3.spinDirection >= 0 ? 1 : -1)
+              : 1;
+        } else if (inBh2Disk) {
+          _vec3C.copy(body.pos).sub(bh2Pos);
+          flowSpin = bh2Cfg.spinDirection >= 0 ? 1 : -1;
+        } else {
+          _vec3C.copy(body.pos).sub(bh1Pos);
+        }
+        const flowR = Math.max(Math.hypot(_vec3C.x, _vec3C.z), 0.5);
+        const diskGasSpeed = THREE.MathUtils.clamp(
+          (7.5 / Math.sqrt(Math.max(flowR, 1.8))) * (0.7 + localRotFactor * 0.55),
+          3.0,
+          18.0,
+        );
+        _diskGasVel.set((-_vec3C.z / flowR) * flowSpin * diskGasSpeed, 0, (_vec3C.x / flowR) * flowSpin * diskGasSpeed);
+        _diskRelWind.copy(_diskGasVel).sub(body.vel);
+        if (_diskRelWind.lengthSq() < 0.04) {
+          _diskRelWind.set((-_vec3C.z / flowR) * flowSpin, 0, (_vec3C.x / flowR) * flowSpin);
+        }
+        _diskRelWind.normalize();
+        if (!body.diskFlowDir) {
+          body.diskFlowDir = _diskRelWind.clone();
+        } else {
+          body.diskFlowDir.lerp(_diskRelWind, delta > 0 ? 1 - Math.exp(-8.0 * delta) : 1).normalize();
+        }
+        const isCyanTarget = (inBh2Disk && !inBh1VisualDisk) || (inBh1VisualDisk && isCentralBh2);
+        body.diskIsCyan =
+          (body.diskIsCyan ?? (isCyanTarget ? 1 : 0)) +
+          ((isCyanTarget ? 1 : 0) - (body.diskIsCyan ?? 0)) * (delta > 0 ? 1 - Math.exp(-6.0 * delta) : 1);
+
+        if (activeDelta > 0 && Math.random() < (inThermalBand ? 0.78 : 0.44)) {
           const sparkN = inThermalBand ? (body.radius > 0.8 ? 4 : 2) : 2;
-          const isCyanSpark = (inBh2Disk && !inBh1VisualDisk) || (inBh1VisualDisk && isCentralBh2);
+          const isCyanSpark = (body.diskIsCyan ?? 0) > 0.5;
+          const fd = body.diskFlowDir;
           for (let sp = 0; sp < sparkN; sp++) {
             const ang = Math.random() * Math.PI * 2;
-            const ox = Math.cos(ang) * body.radius * 0.9;
-            const oz = Math.sin(ang) * body.radius * 0.9;
+            const ox = Math.cos(ang) * body.radius * 0.88 - fd.x * body.radius * 0.28;
+            const oz = Math.sin(ang) * body.radius * 0.88 - fd.z * body.radius * 0.28;
+            const wakeSpeed = 2.4 + Math.random() * 2.8;
             emitSpark(
               body.pos.x + ox,
-              body.pos.y + (Math.random() - 0.5) * body.radius * 0.5,
+              body.pos.y + (Math.random() - 0.5) * body.radius * 0.65,
               body.pos.z + oz,
-              -body.vel.x * 0.35 + (Math.random() - 0.5) * 2.4,
-              (Math.random() - 0.5) * 1.8,
-              -body.vel.z * 0.35 + (Math.random() - 0.5) * 2.4,
+              body.vel.x * 0.45 + fd.x * wakeSpeed + (Math.random() - 0.5) * 1.4,
+              (Math.random() - 0.5) * 1.35,
+              body.vel.z * 0.45 + fd.z * wakeSpeed + (Math.random() - 0.5) * 1.4,
               isCyanSpark ? 0.38 : 1.0,
               isCyanSpark ? 0.85 : 0.72 + Math.random() * 0.25,
               isCyanSpark ? 1.0 : 0.28,
-              0.42 + Math.random() * 0.4,
-              0.44,
+              0.42 + Math.random() * 0.38,
+              0.46,
             );
           }
         }
@@ -21997,54 +26329,49 @@ export function initBlackHoleScene(
               ejectHostSatellites(body);
             }
             body.bowShockMesh.visible = false;
-            triggerExplosion(body.pos, Math.max(body.radius * 1.9, 1.25), {
-              coreHex: 0xfff8dc,
-              midHex: 0xff5a1a,
-              edgeHex: 0x5c0a06,
-              shockHex: 0xff9f2e,
-              debrisCount: 28,
-              sparkCount: 210,
-              flashPower: 145,
-              duration: 1.35,
-            });
+            planetExplosionSystem.emitPlanetDestructionExplosion(
+              body.pos,
+              body.vel,
+              body.radius,
+              getBodyExplosionTintHex(body),
+              1.05,
+            );
 
-            if (followBodyId === body.id) stopFollowing();
-
-            if (config.respawnOnAbsorb) {
-              body.absorbedTimer = 2.2;
-              body.group.visible = false;
-              body.trailLine.visible = false;
-              body.localOrbitRing.visible = false;
-              body.hostStarId = null;
-            } else {
-              body.permanentlyAbsorbed = true;
-              body.group.visible = false;
-              body.trailLine.visible = false;
-              body.localOrbitRing.visible = false;
-              body.hostStarId = null;
-              if (body.isCustom) {
-                disposeCustomBody(body);
-                dynamicBodies.splice(idx, 1);
-              } else {
-                refreshBodyCatalogInfo(body);
-              }
-              customListChanged = true;
-            }
-            emitStats();
+            finalizeDestroyedBody(body, 2.2, idx);
+            customListChanged = true;
+            emitStats(false);
             continue;
           }
         }
       } else {
-        body.diskHeat = THREE.MathUtils.lerp(body.diskHeat, 0.0, Math.min(delta * 4.0, 1.0));
+        body.diskHeat *= delta > 0 ? Math.exp(-3.2 * delta) : 0;
         if (activeDelta > 0 && body.diskExposure > 0) {
           body.diskExposure = Math.max(0, body.diskExposure - activeDelta * 0.9);
         }
       }
 
-      if (body.diskHeat > 0.04) {
+      if (body.diskHeat > 0.015) {
+        const hitFrac = THREE.MathUtils.clamp(
+          Math.max(
+            body.diskExposure / Math.max(body.maxDiskExposure, 1),
+            body.collisionHits / Math.max(body.maxHits, 1),
+          ),
+          0,
+          1,
+        );
         body.bowShockMesh.visible = true;
+        body.bowShockMat.uniforms.uTime.value = simElapsed;
         body.bowShockMat.uniforms.uIntensity.value =
-          body.diskHeat * (1.25 + (body.diskExposure / Math.max(body.maxDiskExposure, 1)) * 1.15);
+          THREE.MathUtils.clamp(body.diskHeat * (1.05 + hitFrac * 0.95), 0.0, 1.65);
+        if (body.bowShockMat.uniforms.uHitRatio) {
+          body.bowShockMat.uniforms.uHitRatio.value = hitFrac;
+        }
+        if (body.bowShockMat.uniforms.uFlowDir && body.diskFlowDir) {
+          (body.bowShockMat.uniforms.uFlowDir.value as THREE.Vector3).copy(body.diskFlowDir);
+        }
+        if (body.bowShockMat.uniforms.uIsCyan) {
+          body.bowShockMat.uniforms.uIsCyan.value = body.diskIsCyan ?? 0;
+        }
       } else {
         body.bowShockMesh.visible = false;
       }
@@ -22080,7 +26407,11 @@ export function initBlackHoleScene(
 
     if (activeDelta > 0) {
       const clampedStep = Math.min(activeDelta, 0.06);
-      const activeAsteroids: AsteroidState[] = [];
+      const activeAsteroids = activeAsteroidsBuf;
+      activeAsteroids.length = 0;
+      for (let c = 0; c < astClassDirty.length; c++) {
+        astClassDirty[c] = false;
+      }
       inAsteroidTickLoop = true;
 
       for (let i = 0; i < asteroidTotal; i++) {
@@ -22226,45 +26557,21 @@ export function initBlackHoleScene(
                         if (body.isHostStar) {
                           ejectHostSatellites(body, st.pos);
                         }
-                        triggerExplosion(body.pos, Math.max(body.radius * 1.45, 1.0), {
-                          coreHex: 0xfff5d6,
-                          midHex: 0xff6b1a,
-                          edgeHex: 0x6b1108,
-                          shockHex: 0xff9f43,
-                          debrisCount: 28,
-                          sparkCount: 165,
-                          flashPower: 135,
-                          duration: 1.25,
-                        });
-                        if (followBodyId === body.id) stopFollowing();
-                        if (config.respawnOnAbsorb) {
-                          body.absorbedTimer = 1.6;
-                          body.group.visible = false;
-                          body.trailLine.visible = false;
-                          body.localOrbitRing.visible = false;
-                          body.hostStarId = null;
-                          refreshBodyCatalogInfo(body);
-                        } else {
-                          body.permanentlyAbsorbed = true;
-                          body.group.visible = false;
-                          body.trailLine.visible = false;
-                          body.localOrbitRing.visible = false;
-                          body.hostStarId = null;
-                          if (body.isCustom) {
-                            const bIdx = dynamicBodies.indexOf(body);
-                            if (bIdx >= 0) dynamicBodies.splice(bIdx, 1);
-                            disposeCustomBody(body);
-                          } else {
-                            refreshBodyCatalogInfo(body);
-                          }
-                        }
+                        planetExplosionSystem.emitPlanetDestructionExplosion(
+                          body.pos,
+                          body.vel,
+                          body.radius,
+                          getBodyExplosionTintHex(body),
+                          1.0,
+                        );
+                        finalizeDestroyedBody(body, 1.6);
                         shatterAsteroid(st, st.pos, relImpact, true);
                       } else {
                         refreshBodyCatalogInfo(body);
                       }
 
                       customListChanged = true;
-                      emitStats();
+                      emitStats(false);
                       if (st.absorbed) break;
                     }
 
@@ -22349,8 +26656,8 @@ export function initBlackHoleScene(
             }
           }
 
-          let minD = dist1;
-          let cap = HORIZON_CAPTURE_BASE * currentBhScale;
+          let minD = isCentralBlackHoleVisible(config) ? dist1 : Infinity;
+          let cap = isCentralBlackHoleVisible(config) ? HORIZON_CAPTURE_BASE * currentBhScale : 0;
           if (hasBinaryCompanion) {
             const dist2 = _vec3B.copy(st.pos).sub(bh2Pos).length();
             if (dist2 < minD) {
@@ -22378,7 +26685,7 @@ export function initBlackHoleScene(
             }
           }
 
-          if (minD < cap * 4.2) {
+          if (minD < Infinity && minD < cap * 4.2) {
             gravCometHeat = Math.max(
               gravCometHeat,
               THREE.MathUtils.clamp(1.0 - (minD - cap) / Math.max(cap * 3.2, 0.5), 0.28, 1.0),
@@ -22488,17 +26795,23 @@ export function initBlackHoleScene(
           }
         }
 
-        if (a.absorbed) continue;
+        if (a.absorbed) {
+          astClassDirty[a.classIndex] = true;
+          continue;
+        }
         _euler.set(a.rotX, a.rotY, a.rotZ);
         _quat.setFromEuler(_euler);
         _scaleVec.setScalar(a.scale);
         _mat4.compose(a.pos, _quat, _scaleVec);
         astMeshes[a.classIndex].setMatrixAt(a.instanceIndex, _mat4);
+        astClassDirty[a.classIndex] = true;
       }
 
-      astMeshes.forEach((im) => {
-        im.instanceMatrix.needsUpdate = true;
-      });
+      for (let c = 0; c < astMeshes.length; c++) {
+        if (astClassDirty[c]) {
+          astMeshes[c].instanceMatrix.needsUpdate = true;
+        }
+      }
 
       if (customListChanged) {
         notifyCustomCatalog();
@@ -22530,7 +26843,9 @@ export function initBlackHoleScene(
     cosmicDustMat.uniforms.uTime.value = simElapsed;
     let anyDustAlive = false;
     const dustStep = activeDelta > 0 ? activeDelta : 0;
-    const dustCap1Sq = Math.pow(horizonRadius * currentBhScale * 0.94, 2);
+    const dustCap1Sq = isCentralBlackHoleVisible(config)
+      ? Math.pow(horizonRadius * currentBhScale * 0.94, 2)
+      : -1;
     const dustCap2Sq = hasBinaryCompanion ? Math.pow(rBh2Eff * 0.94, 2) : -1;
 
     for (let i = 0; i < COSMIC_DUST_POOL_SIZE; i++) {
@@ -22540,20 +26855,23 @@ export function initBlackHoleScene(
           cosmicDustAge[i] += dustStep;
           const lifeRatio = cosmicDustAge[i] / cosmicDustMaxAge[i];
 
-          _vec3A.set(
-            bh1Pos.x - cosmicDustPos[i * 3],
-            bh1Pos.y - cosmicDustPos[i * 3 + 1],
-            bh1Pos.z - cosmicDustPos[i * 3 + 2],
-          );
-          const rawD1Sq = _vec3A.lengthSq();
-          let swallowedByBh = rawD1Sq <= dustCap1Sq;
+          let swallowedByBh = false;
+          if (dustCap1Sq > 0) {
+            _vec3A.set(
+              bh1Pos.x - cosmicDustPos[i * 3],
+              bh1Pos.y - cosmicDustPos[i * 3 + 1],
+              bh1Pos.z - cosmicDustPos[i * 3 + 2],
+            );
+            const rawD1Sq = _vec3A.lengthSq();
+            swallowedByBh = rawD1Sq <= dustCap1Sq;
 
-          const dSq = Math.max(rawD1Sq, 5.0);
-          const d = Math.sqrt(dSq);
-          const pull = (MU_GRAVITY * 0.24 * currentBhScale) / dSq;
-          cosmicDustVel[i * 3] += (_vec3A.x / d) * pull * dustStep;
-          cosmicDustVel[i * 3 + 1] += (_vec3A.y / d) * pull * dustStep;
-          cosmicDustVel[i * 3 + 2] += (_vec3A.z / d) * pull * dustStep;
+            const dSq = Math.max(rawD1Sq, 5.0);
+            const d = Math.sqrt(dSq);
+            const pull = (MU_GRAVITY * 0.24 * currentBhScale) / dSq;
+            cosmicDustVel[i * 3] += (_vec3A.x / d) * pull * dustStep;
+            cosmicDustVel[i * 3 + 1] += (_vec3A.y / d) * pull * dustStep;
+            cosmicDustVel[i * 3 + 2] += (_vec3A.z / d) * pull * dustStep;
+          }
 
           if (!swallowedByBh && dustCap2Sq > 0) {
             _vec3B.set(
@@ -22683,25 +27001,27 @@ export function initBlackHoleScene(
           let pulledForceSum = 0;
 
           // 1. Primary Black Hole BH1 pull (slow when gravity off/near, fast when gravity strong/close)
-          const dx1 = bh1Pos.x - px;
-          const dy1 = bh1Pos.y - py;
-          const dz1 = bh1Pos.z - pz;
-          const rawD1Sq = dx1 * dx1 + dy1 * dy1 + dz1 * dz1;
-          if (rawD1Sq <= dustCap1Sq) {
-            swallowed = true;
-          } else {
-            const d1 = Math.sqrt(Math.max(rawD1Sq, 4.0));
-            const bhRangeMult = config.gravityEnabled || d1 < 28.0 * currentBhScale ? 1.0 : 0.08;
-            const pull1 =
-              ((MU_GRAVITY * regBhPullFactor * bhRangeMult * currentBhScale * mob) / Math.max(rawD1Sq, 6.0));
-            vx += (dx1 / d1) * pull1 * dustStep;
-            vy += (dy1 / d1) * pull1 * dustStep;
-            vz += (dz1 / d1) * pull1 * dustStep;
-            pulledForceSum += pull1;
-            if (d1 < 18.0 * currentBhScale && (config.gravityEnabled || d1 < 12.0)) {
-              const swirl = pull1 * 0.28;
-              vx += (-dz1 / d1) * swirl * dustStep;
-              vz += (dx1 / d1) * swirl * dustStep;
+          if (dustCap1Sq > 0) {
+            const dx1 = bh1Pos.x - px;
+            const dy1 = bh1Pos.y - py;
+            const dz1 = bh1Pos.z - pz;
+            const rawD1Sq = dx1 * dx1 + dy1 * dy1 + dz1 * dz1;
+            if (rawD1Sq <= dustCap1Sq) {
+              swallowed = true;
+            } else {
+              const d1 = Math.sqrt(Math.max(rawD1Sq, 4.0));
+              const bhRangeMult = config.gravityEnabled || d1 < 28.0 * currentBhScale ? 1.0 : 0.08;
+              const pull1 =
+                ((MU_GRAVITY * regBhPullFactor * bhRangeMult * currentBhScale * mob) / Math.max(rawD1Sq, 6.0));
+              vx += (dx1 / d1) * pull1 * dustStep;
+              vy += (dy1 / d1) * pull1 * dustStep;
+              vz += (dz1 / d1) * pull1 * dustStep;
+              pulledForceSum += pull1;
+              if (d1 < 18.0 * currentBhScale && (config.gravityEnabled || d1 < 12.0)) {
+                const swirl = pull1 * 0.28;
+                vx += (-dz1 / d1) * swirl * dustStep;
+                vz += (dx1 / d1) * swirl * dustStep;
+              }
             }
           }
 
@@ -22877,7 +27197,7 @@ export function initBlackHoleScene(
           const fadeOut = lifeRatio > 0.78 ? Math.pow(Math.max(0, (1.0 - lifeRatio) / 0.22), 1.4) : 1.0;
           regionDustAlphas[i] = regionDustBaseAlpha[i] * fadeIn * fadeOut;
 
-          if (regionDustAge[i] >= regionDustMaxAge[i] || px * px + py * py + pz * pz > 1600000) {
+          if (regionDustAge[i] >= regionDustMaxAge[i] || px * px + py * py + pz * pz > 4840000) {
             regionDustAge[i] = regionDustMaxAge[i];
             regionDustPos[i * 3 + 1] = 9999;
             regionDustAlphas[i] = 0;
@@ -22898,9 +27218,31 @@ export function initBlackHoleScene(
     if (activeDelta > 0) {
       updateCivilizationsAndFleets(activeDelta, simElapsed, activeDynamicList);
     }
-    const pilotDt = config.paused ? 0 : Math.min(delta, 0.05);
+    const pilotDt = config.paused && !config.pilotMode ? 0 : Math.min(delta, 0.05);
+    const pilotFxTime =
+      config.pilotInspect360 || (config.paused && config.pilotMode) ? pilotFxElapsed : simElapsed;
+    updateLaserBolts(activeDelta, pilotDt);
+    // Keep fleet shield hit flashes & cooldowns reactive when player attacks fleets while paused
+    if (activeDelta === 0 && config.paused && config.pilotMode && pilotDt > 0) {
+      for (let f = 0; f < activeFleets.length; f++) {
+        const fl = activeFleets[f];
+        for (let s = 0; s < fl.ships.length; s++) {
+          const sh = fl.ships[s];
+          if (!sh.hasShield) continue;
+          if (sh.shieldIonBlockCooldown > 0) {
+            sh.shieldIonBlockCooldown = Math.max(0, sh.shieldIonBlockCooldown - pilotDt);
+          }
+          if (sh.shieldHitFlash > 0) {
+            sh.shieldHitFlash = Math.max(0, sh.shieldHitFlash - pilotDt * 3.0);
+            if (sh.shieldMat) {
+              sh.shieldMat.uniforms.uHitFlash.value = sh.shieldHitFlash;
+            }
+          }
+        }
+      }
+    }
     if (pilotDt > 0 || !config.pilotMode) {
-      updatePlayerShipAndProjectiles(pilotDt, simElapsed);
+      updatePlayerShipAndProjectiles(pilotDt, pilotFxTime, activeDelta);
     }
     if (lensFlareGroup.visible) {
       const flareScale = 22 * Math.max(0.85, Math.min(2.1, mainGlowExt * 0.72 + mainLensInt * 0.28));
@@ -22911,10 +27253,28 @@ export function initBlackHoleScene(
       flareStarMat.opacity = Math.min(0.46, 0.30 + mainLensInt * 0.04);
       bhFlareRing.material.rotation = simElapsed * 0.08;
     }
-    const fighterBoost = fighterSystem.update(delta, simElapsed, camera, config.fighterMode, config.paused);
+    stationSystem.update(
+      delta,
+      simElapsed,
+      camera,
+      config.stationMode && !followBodyId,
+      config.paused,
+      bh1Pos,
+      HORIZON_CAPTURE_BASE * currentBhScale,
+      jumpPickActive,
+      isCentralBlackHoleVisible(config),
+    );
+    updatePlayerRiftAndMagCannon(pilotDt, pilotFxTime);
+    updateMagLockReticle(pilotFxTime);
+    if (jumpPickActive) {
+      jumpMarkerMat.uniforms.uTime.value = simElapsed;
+      if (jumpPickPlaced) {
+        jumpMarkerMesh.visible = true;
+        jumpMarkerMesh.quaternion.copy(camera.quaternion);
+      }
+    }
     if (motionBlurPass) {
-      motionBlurPass.uniforms.uBoostAmount.value =
-        config.fighterMode && config.graphicsQuality === 'ultra' ? fighterBoost : 0.0;
+      motionBlurPass.uniforms.uBoostAmount.value = 0.0;
     }
 
     let anySparkAlive = false;
@@ -22989,24 +27349,26 @@ export function initBlackHoleScene(
         const easeCorona = 1 - Math.pow(1 - t, 2.8);
         const easeRing = 1 - Math.pow(1 - t, 2.4);
 
-        nb.coreMesh.scale.setScalar(0.35 + easeCore * nb.maxRadius * 0.72);
-        nb.coreMesh.rotation.y += delta * 0.45;
+        nb.coreMesh.scale.setScalar(0.32 + easeCore * nb.maxRadius * 0.78);
+        nb.coreMesh.rotation.y += delta * 0.38;
         nb.coreMat.uniforms.uProgress.value = t;
 
-        nb.coronaMesh.scale.setScalar(0.45 + easeCorona * nb.maxRadius * 1.18);
+        nb.coronaMesh.scale.setScalar(0.45 + easeCorona * nb.maxRadius * 1.28);
         nb.coronaMat.uniforms.uProgress.value = t;
 
-        nb.eqRingMesh.scale.setScalar(0.5 + easeRing * nb.maxRadius * 1.55);
-        nb.eqRingMesh.rotation.z += delta * 0.9;
+        const eqMaxR = Math.min(nb.maxRadius * 0.78, 7.2);
+        const polarMaxR = Math.min(nb.maxRadius * 0.62, 5.6);
+        nb.eqRingMesh.scale.setScalar(0.42 + easeRing * eqMaxR);
+        nb.eqRingMesh.rotation.z += delta * 0.65;
         nb.eqRingMat.uniforms.uProgress.value = t;
 
-        nb.polarRingMesh.scale.setScalar(0.42 + easeRing * nb.maxRadius * 1.28);
-        nb.polarRingMesh.rotation.z -= delta * 1.1;
+        nb.polarRingMesh.scale.setScalar(0.36 + easeRing * polarMaxR);
+        nb.polarRingMesh.rotation.z -= delta * 0.82;
         nb.polarRingMat.uniforms.uProgress.value = t;
 
-        const flashPeak = t < 0.14 ? t / 0.14 : Math.max(0, 1.0 - (t - 0.14) / 0.45);
-        nb.flashMat.opacity = 0.85 * Math.pow(flashPeak, 1.4);
-        nb.flashSprite.scale.setScalar(nb.maxRadius * (0.85 + flashPeak * 0.65));
+        const flashPeak = t < 0.14 ? t / 0.14 : Math.max(0, 1.0 - (t - 0.14) / 0.56);
+        nb.flashMat.opacity = 0.78 * Math.pow(flashPeak, 1.65);
+        nb.flashSprite.scale.setScalar(nb.maxRadius * (1.05 + easeCorona * 0.82));
       }
     }
 
@@ -23046,24 +27408,400 @@ export function initBlackHoleScene(
       debrisMesh.instanceMatrix.needsUpdate = true;
     }
 
-    galacticGroup.rotation.y = simElapsed * 0.0022;
-    starfieldPoints.rotation.y = simElapsed * 0.0028;
+    // -----------------------------------------------------------------------
+    // Binary & Multi-BH Gravitational Waves, Spacetime Lattice & Coalescence Ringdown
+    // -----------------------------------------------------------------------
+    const centralGravMass =
+      THREE.MathUtils.clamp(config.binaryGravity?.centralMassRatio ?? 1.0, 0.25, 4.0) *
+      Math.pow(currentBhScale, 1.2);
+    const companionGravMass =
+      THREE.MathUtils.clamp(bh2Cfg.massRatio, 0.2, 4.0) *
+      Math.pow(bh2ScaleTotal, 1.2) *
+      Math.max(0.65, bh2Cfg.gravityStrength);
+
+    const activePair = selectActiveInteractionPair(
+      multiBhNodesScratch,
+      config.binaryGravity?.selectedPairIds,
+      activeMultiMode,
+    );
+    const pairA = activePair?.[0];
+    const pairB = activePair?.[1];
+    const pairActive = Boolean(pairA && pairB);
+    const pairInteractEnabled =
+      activeMultiMode !== 'independent' ||
+      Boolean(pairA && !pairA.isPrimary && pairA.interactionEnabled) ||
+      Boolean(pairB && !pairB.isPrimary && pairB.interactionEnabled);
+
+    const wellsScratch: SpacetimeWellInput[] = multiBhNodesScratch
+      .filter((n) => n.visible)
+      .sort((a, b) => b.mass - a.mass)
+      .slice(0, 4)
+      .map((n) => ({
+        pos: n.pos,
+        mass: Math.max(0.4, n.mass * Math.pow(n.scale, 1.15)),
+      }));
+
+    const visibleNodesForSec = multiBhNodesScratch.filter((n) => n.visible);
+    let secondaryBridge: { aPos: THREE.Vector3; bPos: THREE.Vector3; horizonSum: number } | null = null;
+    if (visibleNodesForSec.length >= 3 && pairA && pairB) {
+      const third = visibleNodesForSec.find((n) => n.id !== pairA.id && n.id !== pairB.id);
+      if (third) {
+        const dThirdA = third.pos.distanceTo(pairA.pos);
+        const dThirdB = third.pos.distanceTo(pairB.pos);
+        const anchorNode = dThirdA <= dThirdB ? pairA : pairB;
+        secondaryBridge = {
+          aPos: anchorNode.pos,
+          bPos: third.pos,
+          horizonSum: anchorNode.horizonRadius * anchorNode.scale + third.horizonRadius * third.scale,
+        };
+      }
+    }
+
+    const activePairLabel =
+      pairA && pairB ? `${pairA.label} ↔ ${pairB.label}` : 'HĐ Trung tâm đơn lẻ';
+
+    const binaryWaveResult = binaryWaveSystem.update(
+      activeDelta,
+      simElapsed,
+      config.binaryGravity,
+      pairActive,
+      pairInteractEnabled,
+      resolvedMultiModes.enableInspiral ||
+        Boolean(config.binaryGravity?.mergerModeEnabled || bh2Cfg.interactionMode === 'inspiral' || config.binaryInspiral),
+      binaryMerged,
+      pairA ? pairA.pos : bh1Pos,
+      pairA ? pairA.horizonRadius * pairA.scale : rBh1Eff,
+      pairA ? pairA.mass * Math.pow(pairA.scale, 1.2) : centralGravMass,
+      pairB ? pairB.pos : bh2Pos,
+      pairB ? pairB.horizonRadius * pairB.scale : rBh2Eff,
+      pairB ? pairB.mass * Math.pow(pairB.scale, 1.2) : companionGravMass,
+      {
+        activeMode: activeMultiMode,
+        activeBlackHoleCount: visibleNodesForSec.length,
+        remnantStyle: centralType,
+        lodSummary: lodEval.summary,
+        activePairLabel,
+        wells: wellsScratch,
+        secondaryBridge,
+      },
+    );
+
+    // Subtle Ringdown oscillation on user's selected default central remnant after any merger
+    if (binaryWaveResult.ringdownScaleMod !== 1.0) {
+      const rdScale = currentBhScale * binaryWaveResult.ringdownScaleMod;
+      if (isCentralBh1) bh1RootGroup.scale.setScalar(rdScale);
+      if (isCentralBh2) bh2RootGroup.scale.setScalar(rdScale);
+      const primaryBh3Ref2 = cinematicBlackHoles.find((b) => b.isPrimary);
+      if (isCentralBh3 && primaryBh3Ref2) primaryBh3Ref2.rootGroup.scale.setScalar(rdScale);
+    }
+
+    const planetTargetLookup = (id: string): ExplosionTargetRef | null => {
+      const tb = dynamicBodyMap.get(id);
+      if (!tb) return null;
+      return {
+        id: tb.id,
+        label: tb.label,
+        radius: tb.radius,
+        mass: tb.mass,
+        pos: tb.pos,
+        vel: tb.vel,
+        group: tb.group,
+        visible: tb.group.visible && !tb.permanentlyAbsorbed && tb.absorbedTimer <= 0,
+        baseScale: tb.horizonShrink ?? 1,
+        isGasGiant: isBodyGasGiant(tb),
+        gasColorHex: getBodyGasColorHex(tb),
+        baseVisualGroup: tb.baseVisualGroup,
+      };
+    };
+
+    explosionBodiesScratch.length = 0;
+    for (let i = 0; i < dynamicBodies.length; i++) {
+      const tb = dynamicBodies[i];
+      if (!tb.group.visible || tb.permanentlyAbsorbed || tb.absorbedTimer > 0) continue;
+      explosionBodiesScratch.push({
+        id: tb.id,
+        label: tb.label,
+        radius: tb.radius,
+        mass: tb.mass,
+        pos: tb.pos,
+        vel: tb.vel,
+        group: tb.group,
+        visible: true,
+        baseScale: tb.horizonShrink ?? 1,
+        isGasGiant: isBodyGasGiant(tb),
+        gasColorHex: getBodyGasColorHex(tb),
+        baseVisualGroup: tb.baseVisualGroup,
+      });
+    }
+
+    extraBhGravityScratch.length = 0;
+    for (let cIdx = 0; cIdx < customBlackHoles.length; cIdx++) {
+      const cbh = customBlackHoles[cIdx];
+      extraBhGravityScratch.push({
+        pos: cbh.pos,
+        gravityMass:
+          Math.pow(cbh.settings.size, 1.2) *
+          Math.max(0.65, cbh.settings.gravityStrength),
+        horizonR: cbh.baseHorizonRadius * cbh.settings.size,
+      });
+    }
+    for (let cIdx = 0; cIdx < cinematicBlackHoles.length; cIdx++) {
+      const cBh3 = cinematicBlackHoles[cIdx];
+      if (cBh3.isPrimary || !cBh3.config.visible || !cBh3.config.interactionEnabled) continue;
+      extraBhGravityScratch.push({
+        pos: cBh3.pos,
+        gravityMass:
+          Math.pow(cBh3.config.size, 1.2) *
+          Math.max(0.65, cBh3.config.gravityStrength),
+        horizonR: cBh3.baseHorizonRadius * cBh3.config.size,
+      });
+    }
+
+    const expResult = planetExplosionSystem.update(
+      activeDelta,
+      simElapsed,
+      config.planetExplosion,
+      config.postFx,
+      bh1Pos,
+      centralGravMass * (config.gravityEnabled ? Math.max(0.7, config.gravityStrength) : 1.0),
+      rBh1Eff,
+      hasBinaryCompanion,
+      bh2Pos,
+      companionGravMass,
+      rBh2Eff,
+      camera,
+      planetTargetLookup,
+      (hideId) => {
+        const hb = dynamicBodyMap.get(hideId);
+        if (hb) {
+          if (!hb.permanentlyAbsorbed) {
+            if (hb.isHostStar) {
+              ejectHostSatellites(hb);
+            }
+            hb.permanentlyAbsorbed = true;
+            hb.absorbedTimer = 0;
+            hb.group.visible = false;
+            hb.orbitTube.visible = false;
+            hb.trailLine.visible = false;
+            hb.localOrbitRing.visible = false;
+            hb.hostStarId = null;
+            if (followBodyId === hb.id) stopFollowing();
+            collisionTotal += 1;
+            refreshBodyCatalogInfo(hb);
+            notifyCustomCatalog();
+            emitStats();
+          } else {
+            hb.group.visible = false;
+            hb.orbitTube.visible = false;
+            hb.trailLine.visible = false;
+            hb.localOrbitRing.visible = false;
+          }
+        }
+      },
+      (restoreId) => {
+        const rb = dynamicBodyMap.get(restoreId);
+        if (rb) {
+          rb.permanentlyAbsorbed = false;
+          rb.absorbedTimer = 0;
+          rb.group.scale.setScalar(1);
+          rb.group.visible = true;
+          rb.trailLine.visible = config.showOrbitPath;
+          refreshBodyCatalogInfo(rb);
+          notifyCustomCatalog();
+          emitStats();
+        }
+      },
+      explosionBodiesScratch,
+      extraBhGravityScratch,
+    );
+
+    if (perfFrame % 8 === 0) {
+      callbacks.onCinematicStatus?.(expResult.status, binaryWaveResult.status);
+    }
+
+    // Advance Magnetic Sphere space-warping shockwave pool
+    if (!config.paused || config.pilotMode) {
+      for (let i = 0; i < magHeatBlasts.length; i++) {
+        const slot = magHeatBlasts[i];
+        if (!slot.active) continue;
+        slot.age += delta;
+        if (slot.age >= MAG_HEAT_BLAST_DUR) {
+          slot.age = MAG_HEAT_BLAST_DUR;
+          slot.active = false;
+        }
+      }
+    }
+
+    // Update Screen-Space Heat & Shockwave Distortion, Motion Blur, and DOF Post-Processing Uniforms
+    if (heatDistortion && heatDistortion.pass.enabled) {
+      const fovScale = 0.5 / Math.tan(THREE.MathUtils.degToRad(Math.max(10, Math.min(120, camera.fov)) * 0.5));
+      let bestMagSlot: MagHeatBlastSlot | null = null;
+      let bestMagScore = 0;
+      let bestMagProgress = 1.0;
+      let bestMagFade = 0;
+      let bestMagDistFade = 0;
+
+      for (let i = 0; i < magHeatBlasts.length; i++) {
+        const slot = magHeatBlasts[i];
+        if (!slot.active) continue;
+        _fleetVecA.copy(slot.pos).project(camera);
+        const onScreenX = _fleetVecA.x >= -1.08 && _fleetVecA.x <= 1.08;
+        const onScreenY = _fleetVecA.y >= -1.08 && _fleetVecA.y <= 1.08;
+        const inFront = _fleetVecA.z >= -1 && _fleetVecA.z <= 1;
+        const camDist = slot.pos.distanceTo(camera.position);
+        if (
+          !onScreenX ||
+          !onScreenY ||
+          !inFront ||
+          camDist <= slot.maxRadius * 0.45 ||
+          camDist >= 1800
+        ) {
+          continue;
+        }
+        const prog = slot.age / MAG_HEAT_BLAST_DUR;
+        const fade = Math.pow(1.0 - prog, 1.35);
+        const angularScale = THREE.MathUtils.clamp(
+          (slot.maxRadius / Math.max(12, camDist)) * fovScale * 0.95,
+          0.0,
+          0.52,
+        );
+        const distFade = THREE.MathUtils.clamp(angularScale / 0.2, 0.2, 1.0);
+        const score = fade * distFade;
+        if (score > bestMagScore) {
+          bestMagScore = score;
+          bestMagSlot = slot;
+          bestMagProgress = prog;
+          bestMagFade = fade;
+          bestMagDistFade = distFade;
+        }
+      }
+
+      const hasPlanetExp =
+        Boolean(expResult.blastWorldPos) && expResult.shockwaveWorldRadius > 0.01;
+      let expScore = 0;
+      if (hasPlanetExp && expResult.blastWorldPos) {
+        _fleetVecA.copy(expResult.blastWorldPos).project(camera);
+        const expInFront =
+          _fleetVecA.z >= -1 &&
+          _fleetVecA.z <= 1 &&
+          _fleetVecA.x >= -1.15 &&
+          _fleetVecA.x <= 1.15 &&
+          _fleetVecA.y >= -1.15 &&
+          _fleetVecA.y <= 1.15;
+        if (expInFront) {
+          expScore = Math.max(0.01, expResult.blastPulseStrength);
+        }
+      }
+
+      // Arbitrate by strongest visible screen-space impact instead of unconditionally suppressing planet explosions
+      const useMagHeat = bestMagSlot !== null && bestMagScore >= expScore;
+
+      const nextZoomScale = fovScale * (useMagHeat ? 0.96 : 1.15);
+      const nextMinR = useMagHeat ? 0.012 : 0.02;
+      const nextMaxR = useMagHeat ? 0.46 : 1.2;
+      if (
+        Math.abs(nextZoomScale - lastHeatZoomScale) > 1e-4 ||
+        nextMinR !== lastHeatMinR ||
+        nextMaxR !== lastHeatMaxR
+      ) {
+        lastHeatZoomScale = nextZoomScale;
+        lastHeatMinR = nextMinR;
+        lastHeatMaxR = nextMaxR;
+        heatDistortion.setConfig({
+          zoomRadiusScale: nextZoomScale,
+          minShockRadius: nextMinR,
+          maxShockRadius: nextMaxR,
+        });
+      }
+
+      if (useMagHeat && bestMagSlot) {
+        const expand = 1.0 - Math.pow(1.0 - bestMagProgress, 2.4);
+        const shockWorldR = bestMagSlot.maxRadius * (0.14 + expand * 0.86);
+        heatDistortion.update(delta, {
+          camera,
+          blastWorldPos: bestMagSlot.pos,
+          shockwaveWorldRadius: shockWorldR,
+          shockwaveProgress: bestMagProgress,
+          heatStrength: bestMagFade * 0.95 * bestMagDistFade,
+          explosionIntensity: bestMagFade * 1.05 * bestMagDistFade,
+          mergerWorldPos: binaryWaveResult.mergerWorldPos,
+          ringdownAmplitude: binaryWaveResult.status.ringdownAmplitude,
+        });
+      } else if (hasPlanetExp && expResult.blastWorldPos) {
+        heatDistortion.update(delta, {
+          camera,
+          blastWorldPos: expResult.blastWorldPos,
+          shockwaveWorldRadius: expResult.shockwaveWorldRadius * 0.8,
+          shockwaveProgress: expResult.shockwaveProgress,
+          heatStrength: expResult.blastPulseStrength,
+          explosionIntensity: Math.min(config.planetExplosion.explosionIntensity, 1.8) * (1.05 / 1.25),
+          mergerWorldPos: binaryWaveResult.mergerWorldPos,
+          ringdownAmplitude: binaryWaveResult.status.ringdownAmplitude,
+        });
+      } else {
+        heatDistortion.update(delta, {
+          camera,
+          blastWorldPos: null,
+          mergerWorldPos: binaryWaveResult.mergerWorldPos,
+          ringdownAmplitude: binaryWaveResult.status.ringdownAmplitude,
+        });
+      }
+    }
+
+    if (motionBlurPass && motionBlurPass.enabled) {
+      motionBlurPass.uniforms.uBoostAmount.value = THREE.MathUtils.clamp(
+        expResult.blastPulseStrength * 0.42 + binaryWaveResult.status.ringdownAmplitude * 0.35,
+        0,
+        0.75,
+      );
+    }
+
+    if (dofPass && dofPass.enabled) {
+      const focusTarget = expResult.blastWorldPos ?? controls.target;
+      projectWorldToUv(focusTarget, camera, dofPass.uniforms.uFocusUv.value as THREE.Vector2, _vec3A);
+      dofPass.uniforms.uAperture.value = THREE.MathUtils.clamp(config.postFx.dofAperture, 0.05, 1.5);
+    }
 
     // -----------------------------------------------------------------------
-    // Camera Control: Space Fighter vs Pilot 3rd-Person Chase vs Free-Fly 360° vs Orbit Follow
+    // Camera Control: Station vs Pilot 3rd-Person Chase vs Free-Fly 360° vs Cinematic/Orbit Follow
     // -----------------------------------------------------------------------
-    const targetFov = config.fighterMode ? 54 + fighterBoost * 16 : config.pilotMode ? 50 : 42;
+    const targetFov = config.stationMode
+      ? 48
+      : config.pilotMode
+        ? config.pilotCockpitView && !config.pilotInspect360
+          ? config.pilotShipClass === 'fortress'
+            ? 62
+            : 60
+          : 50
+        : 42;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7.0, delta);
       camera.updateProjectionMatrix();
     }
 
-    if (config.fighterMode) {
-      // Camera already positioned smoothly by SpaceFighterSystem
+    if (jumpPickActive) {
+      applyJumpPickCamera();
+    } else if (config.stationMode && !followBodyId) {
+      pilotCockpits.update({
+        active: false,
+        isFortress: false,
+        camera,
+        speedFrac: 0,
+        boosting: false,
+        firing: false,
+        shieldOn: false,
+        accentColorHex: '',
+        time: simElapsed,
+      });
+      // Camera already positioned smoothly by SpaceStationSystem
     } else if (config.pilotMode) {
       // Smooth, lock-free 3rd-person chase camera synchronized with pilot physics step
       const camDt = pilotDt > 0 ? pilotDt : delta;
-      if (pilotDt === 0 && (Math.abs(pilotDragYawPending) > 0.0001 || Math.abs(pilotDragPitchPending) > 0.0001)) {
+      if (
+        !config.pilotInspect360 &&
+        pilotDt === 0 &&
+        (Math.abs(pilotDragYawPending) > 0.0001 || Math.abs(pilotDragPitchPending) > 0.0001)
+      ) {
         const dragYawStep = pilotDragYawPending * Math.min(1, delta * 22.0);
         const dragPitchStep = pilotDragPitchPending * Math.min(1, delta * 22.0);
         pilotDragYawPending -= dragYawStep;
@@ -23076,42 +27814,171 @@ export function initBlackHoleScene(
         playerShipGroup.quaternion.copy(_playerQuat).multiply(_playerBankQuat);
       }
 
-      playerCamYaw = THREE.MathUtils.damp(playerCamYaw, playerYaw, 14.5, camDt);
-      playerCamPitch = THREE.MathUtils.damp(playerCamPitch, playerPitch, 14.5, camDt);
-      _playerEuler.set(playerCamPitch, playerCamYaw, 0, 'YXZ');
-      _playerCamQuat.setFromEuler(_playerEuler);
-      _playerCamFwd.set(0, 0, 1).applyQuaternion(_playerCamQuat).normalize();
-      _playerCamUp.set(0, 1, 0).applyQuaternion(_playerCamQuat).normalize();
-
       const isFortressCam = config.pilotShipClass === 'fortress';
-      const rawTierCam = config.pilotSpeedTier ?? 2;
-      const tierIdxCam = rawTierCam === 8 ? 5 : rawTierCam === 6 ? 4 : THREE.MathUtils.clamp(rawTierCam - 1, 0, 3);
-      const maxTierSpd = [22.0, 40.0, 68.0, 110.0, 185.0, 275.0][tierIdxCam];
-      const spdRatio = THREE.MathUtils.clamp(Math.abs(playerSpeed) / Math.max(maxTierSpd, 1), 0, 1);
-
       const cFortressLv = Math.min(20, playerFortressLevel);
       const cCruiserLv = Math.min(10, playerCruiserLevel);
-      const targetCamDist = isFortressCam
-        ? 23.0 + (cFortressLv - 1) * 0.72 + spdRatio * 2.6
-        : 3.9 + (cCruiserLv - 1) * 0.14 + spdRatio * 0.72;
-      const targetCamUp = isFortressCam
-        ? 6.2 + (cFortressLv - 1) * 0.22
-        : 1.02 + (cCruiserLv - 1) * 0.035;
-      playerCamDistCurrent = THREE.MathUtils.damp(playerCamDistCurrent, targetCamDist, 9.0, camDt);
-      playerCamUpCurrent = THREE.MathUtils.damp(playerCamUpCurrent, targetCamUp, 9.0, camDt);
-      const lookAhead = isFortressCam ? 30.0 + (cFortressLv - 1) * 0.45 : 14.0;
 
-      camera.position
-        .copy(playerPos)
-        .addScaledVector(_playerCamFwd, -playerCamDistCurrent)
-        .addScaledVector(_playerCamUp, playerCamUpCurrent);
-      _playerLookGoal
-        .copy(playerPos)
-        .addScaledVector(_playerCamFwd, lookAhead)
-        .addScaledVector(_playerCamUp, isFortressCam ? -0.45 : -0.12);
-      playerCamLookCurrent.copy(_playerLookGoal);
-      camera.lookAt(_playerLookGoal);
-    } else if (config.freeCameraMode) {
+      if (config.pilotInspect360) {
+        if (pilotInspectAutoSpin && !pilotDragging) {
+          pilotInspectYaw += camDt * 0.42;
+        }
+        const inspectBaseDist = isFortressCam
+          ? 20.5 + (cFortressLv - 1) * 0.65
+          : 3.7 + (cCruiserLv - 1) * 0.14;
+        const targetInspectDist = inspectBaseDist * pilotInspectZoom;
+        playerCamDistCurrent = THREE.MathUtils.damp(playerCamDistCurrent, targetInspectDist, 10.5, camDt);
+        const orbitYaw = playerYaw + Math.PI + pilotInspectYaw;
+        const cosPitch = Math.cos(pilotInspectPitch);
+        const camOffX = Math.sin(orbitYaw) * cosPitch * playerCamDistCurrent;
+        const camOffY = Math.sin(pilotInspectPitch) * playerCamDistCurrent;
+        const camOffZ = Math.cos(orbitYaw) * cosPitch * playerCamDistCurrent;
+        camera.position.set(
+          playerPos.x + camOffX,
+          playerPos.y + camOffY,
+          playerPos.z + camOffZ,
+        );
+        _playerLookGoal.copy(playerPos);
+        playerCamLookCurrent.copy(_playerLookGoal);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_playerLookGoal);
+        pilotCockpits.update({
+          active: false,
+          isFortress: isFortressCam,
+          camera,
+          speedFrac: 0,
+          boosting: false,
+          firing: false,
+          shieldOn: false,
+          accentColorHex: '',
+          time: simElapsed,
+        });
+      } else if (config.pilotCockpitView) {
+        playerCamYaw = THREE.MathUtils.damp(playerCamYaw, playerYaw, 22.0, camDt);
+        playerCamPitch = THREE.MathUtils.damp(playerCamPitch, playerPitch, 22.0, camDt);
+        _playerEuler.set(playerCamPitch, playerCamYaw, 0, 'YXZ');
+        _playerCamQuat.setFromEuler(_playerEuler);
+        _playerCamFwd.set(0, 0, 1).applyQuaternion(_playerCamQuat).normalize();
+        _playerCamUp.set(0, 1, 0).applyQuaternion(_playerCamQuat).normalize();
+
+        const rawTierCockpit = config.pilotSpeedTier ?? 2;
+        const tierIdxCockpit =
+          rawTierCockpit === 8 ? 5 : rawTierCockpit === 6 ? 4 : THREE.MathUtils.clamp(rawTierCockpit - 1, 0, 3);
+        const maxCockpitSpd = [22.0, 40.0, 68.0, 110.0, 185.0, 275.0][tierIdxCockpit];
+        const spdFracCockpit = THREE.MathUtils.clamp(Math.abs(playerSpeed) / Math.max(maxCockpitSpd, 1), 0, 1.2);
+
+        // Wide panoramic elevated dorsal overview looking forward & down across the entire front deck/wings ABOVE the bottom HUD bar
+        const activeWorldScale = isFortressCam
+          ? playerFortressGroup.scale.x * playerShipGroup.scale.x
+          : playerCruiserGroup.scale.x * playerShipGroup.scale.x;
+        const fwdOffset = isFortressCam
+          ? (-4.85 - (cFortressLv - 1) * 0.24) * activeWorldScale
+          : (-3.55 - (cCruiserLv - 1) * 0.16) * activeWorldScale;
+        const upOffset = isFortressCam
+          ? (4.7 + (cFortressLv - 1) * 0.16) * activeWorldScale
+          : (2.42 + (cCruiserLv - 1) * 0.08) * activeWorldScale;
+        const lookDist = isFortressCam ? 180.0 : 120.0;
+        const lookDownOffset = isFortressCam ? -52.0 : -31.5;
+
+        camera.position
+          .copy(playerPos)
+          .addScaledVector(_playerCamFwd, fwdOffset)
+          .addScaledVector(_playerCamUp, upOffset);
+        _playerLookGoal
+          .copy(camera.position)
+          .addScaledVector(_playerCamFwd, lookDist)
+          .addScaledVector(_playerCamUp, lookDownOffset);
+        playerCamLookCurrent.copy(_playerLookGoal);
+        camera.up.copy(_playerCamUp);
+        camera.lookAt(_playerLookGoal);
+
+        // Keep real ship hull, bow, turrets & wings visible; hide only shield hex dome so lens stays clear
+        playerShipGroup.visible = true;
+        playerCruiserGroup.visible = !isFortressCam;
+        playerFortressGroup.visible = isFortressCam;
+        for (let li = 0; li < playerShieldPanels.length; li++) {
+          for (let pi = 0; pi < playerShieldPanels[li].length; pi++) {
+            playerShieldPanels[li][pi].visible = false;
+          }
+        }
+
+        const activeAccentHex = isFortressCam
+          ? config.playerShipDesigns?.fortress?.accentHex || '#38bdf8'
+          : config.playerShipDesigns?.cruiser?.accentHex || '#fbbf24';
+        pilotCockpits.update({
+          active: true,
+          isFortress: isFortressCam,
+          camera,
+          speedFrac: spdFracCockpit,
+          boosting: pressedCodes.has('ShiftLeft') || pressedCodes.has('ShiftRight'),
+          firing: playerFireCooldown > 0.06 || playerIonTickCooldown > 0.02,
+          shieldOn: Boolean(config.pilotShieldEnabled),
+          accentColorHex: activeAccentHex,
+          time: simElapsed,
+        });
+      } else {
+        playerCamYaw = THREE.MathUtils.damp(playerCamYaw, playerYaw, 14.5, camDt);
+        playerCamPitch = THREE.MathUtils.damp(playerCamPitch, playerPitch, 14.5, camDt);
+        _playerEuler.set(playerCamPitch, playerCamYaw, 0, 'YXZ');
+        _playerCamQuat.setFromEuler(_playerEuler);
+        _playerCamFwd.set(0, 0, 1).applyQuaternion(_playerCamQuat).normalize();
+        _playerCamUp.set(0, 1, 0).applyQuaternion(_playerCamQuat).normalize();
+
+        const rawTierCam = config.pilotSpeedTier ?? 2;
+        const tierIdxCam = rawTierCam === 8 ? 5 : rawTierCam === 6 ? 4 : THREE.MathUtils.clamp(rawTierCam - 1, 0, 3);
+        const maxTierSpd = [22.0, 40.0, 68.0, 110.0, 185.0, 275.0][tierIdxCam];
+        const spdRatio = THREE.MathUtils.clamp(Math.abs(playerSpeed) / Math.max(maxTierSpd, 1), 0, 1);
+
+        const targetCamDist = (isFortressCam
+          ? 23.0 + (cFortressLv - 1) * 0.72 + spdRatio * 2.6
+          : 3.9 + (cCruiserLv - 1) * 0.14 + spdRatio * 0.72) * pilotCamZoom;
+        const targetCamUp = (isFortressCam
+          ? 6.2 + (cFortressLv - 1) * 0.22
+          : 1.02 + (cCruiserLv - 1) * 0.035) * THREE.MathUtils.lerp(1.0, pilotCamZoom, 0.72);
+        playerCamDistCurrent = THREE.MathUtils.damp(playerCamDistCurrent, targetCamDist, 9.0, camDt);
+        playerCamUpCurrent = THREE.MathUtils.damp(playerCamUpCurrent, targetCamUp, 9.0, camDt);
+        const lookAhead = isFortressCam ? 30.0 + (cFortressLv - 1) * 0.45 : 14.0;
+
+        camera.position
+          .copy(playerPos)
+          .addScaledVector(_playerCamFwd, -playerCamDistCurrent)
+          .addScaledVector(_playerCamUp, playerCamUpCurrent);
+        _playerLookGoal
+          .copy(playerPos)
+          .addScaledVector(_playerCamFwd, lookAhead)
+          .addScaledVector(_playerCamUp, isFortressCam ? -0.45 : -0.12);
+        playerCamLookCurrent.copy(_playerLookGoal);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_playerLookGoal);
+        pilotCockpits.update({
+          active: false,
+          isFortress: isFortressCam,
+          camera,
+          speedFrac: 0,
+          boosting: false,
+          firing: false,
+          shieldOn: false,
+          accentColorHex: '',
+          time: simElapsed,
+        });
+      }
+    } else {
+      pilotCockpits.update({
+        active: false,
+        isFortress: false,
+        camera,
+        speedFrac: 0,
+        boosting: false,
+        firing: false,
+        shieldOn: false,
+        accentColorHex: '',
+        time: simElapsed,
+      });
+    }
+    const canRunOrbitOrFreeCam =
+      !jumpPickActive &&
+      !config.pilotMode &&
+      !(config.stationMode && !followBodyId);
+    if (canRunOrbitOrFreeCam && config.freeCameraMode) {
       applyFreeAnglesToCamera();
       _freeForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
       _freeRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
@@ -23141,12 +28008,62 @@ export function initBlackHoleScene(
         camera.position.addScaledVector(_freeVel, delta);
         clampCameraToCosmos();
       }
-    } else {
-      if (followBodyId) {
+    } else if (canRunOrbitOrFreeCam) {
+      if (cinematicUserHoldTimer > 0) {
+        cinematicUserHoldTimer = Math.max(0, cinematicUserHoldTimer - delta);
+      }
+
+      if (config.cinematicCamera?.cinematicEnabled && cinematicUserHoldTimer <= 0 && !followBodyId) {
+        const targetBodyRef = dynamicBodyMap.get(config.planetExplosion.targetBodyId) ?? null;
+        const hasDebrisPos = planetExplosionSystem.getTrackedDebrisWorldPos(_vec3C);
+        computeCinematicCameraGoal(
+          config.cinematicCamera.activeShot,
+          simElapsed,
+          bh1Pos,
+          rBh1Eff,
+          hasBinaryCompanion && !binaryMerged,
+          bh2Pos,
+          targetBodyRef ? targetBodyRef.pos : expResult.blastWorldPos,
+          targetBodyRef ? targetBodyRef.radius : 0.65,
+          hasDebrisPos ? _vec3C : null,
+          expResult.status,
+          binaryWaveResult.status,
+          _camGoalPos,
+          _camGoalTarget,
+        );
+
+        const cinLambda = 3.2;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, cinLambda, delta);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, cinLambda, delta);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, cinLambda, delta);
+
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camGoalTarget.x, cinLambda, delta);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, cinLambda, delta);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, cinLambda, delta);
+      } else if (followBodyId) {
         let followObj: THREE.Object3D | null = null;
+        let hasDirectWorldPos = false;
         let followRad = 1.0;
 
-        if (followBodyId.startsWith('fleet:')) {
+        if (followBodyId.startsWith('station_fortress:')) {
+          const idx = Number.parseInt(followBodyId.slice('station_fortress:'.length), 10);
+          if (Number.isFinite(idx) && stationSystem.getFortressWorldPos(idx, _targetWorldPos)) {
+            hasDirectWorldPos = true;
+            followRad = 2.0;
+          }
+        } else if (followBodyId.startsWith('station_fleet:')) {
+          const idx = Number.parseInt(followBodyId.slice('station_fleet:'.length), 10);
+          if (Number.isFinite(idx) && stationSystem.getUnitWorldPos('fleet', idx, _targetWorldPos)) {
+            hasDirectWorldPos = true;
+            followRad = 0.56;
+          }
+        } else if (followBodyId.startsWith('station_patrol:')) {
+          const idx = Number.parseInt(followBodyId.slice('station_patrol:'.length), 10);
+          if (Number.isFinite(idx) && stationSystem.getUnitWorldPos('patrol', idx, _targetWorldPos)) {
+            hasDirectWorldPos = true;
+            followRad = 0.42;
+          }
+        } else if (followBodyId.startsWith('fleet:')) {
           const fId = followBodyId.slice(6);
           const fleet = activeFleets.find((fl) => fl.id === fId && fl.ships.length > 0);
           if (fleet) {
@@ -23179,18 +28096,40 @@ export function initBlackHoleScene(
           }
         }
 
-        if (!followObj) {
+        if (!followObj && !hasDirectWorldPos) {
           stopFollowing();
         } else {
-          followObj.getWorldPosition(_targetWorldPos);
+          if (followObj && followObj !== lastFollowedObj) {
+            if (lastFollowedObj !== null && followBodyId.startsWith('fleet:')) {
+              cameraTransitionActive = true;
+              cameraTransitionTimer = 0;
+            }
+            hasPrevFollowPos = false;
+            lastFollowedObj = followObj;
+          }
+          if (followObj) {
+            followObj.getWorldPosition(_targetWorldPos);
+          }
 
           if (cameraTransitionActive) {
-            const closeDist = Math.max(followRad * 4.4 + 1.4, 2.8);
+            if (hasPrevFollowPos) {
+              _followDelta.copy(_targetWorldPos).sub(_prevFollowPos);
+              camera.position.add(_followDelta);
+              controls.target.add(_followDelta);
+            }
+            cameraTransitionTimer += delta;
+            const isStationUnitFollow =
+              followBodyId.startsWith('station_fortress:') ||
+              followBodyId.startsWith('station_fleet:') ||
+              followBodyId.startsWith('station_patrol:');
+            const closeDist = isStationUnitFollow
+              ? Math.max(followRad * 4.2 + 1.0, 2.8)
+              : Math.max(followRad * 4.4 + 1.4, 2.8);
             _vec3B.set(-closeDist * 0.45, closeDist * 0.34, closeDist);
             _camGoalTarget.copy(_targetWorldPos);
             _camGoalPos.copy(_targetWorldPos).add(_vec3B);
 
-            const lambda = 4.6;
+            const lambda = isStationUnitFollow ? 7.2 : 5.4;
             camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, lambda, delta);
             camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, lambda, delta);
             camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, lambda, delta);
@@ -23199,8 +28138,15 @@ export function initBlackHoleScene(
             controls.target.y = THREE.MathUtils.damp(controls.target.y, _camGoalTarget.y, lambda, delta);
             controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, lambda, delta);
 
-            if (camera.position.distanceToSquared(_camGoalPos) < 0.01) {
+            if (
+              (camera.position.distanceToSquared(_camGoalPos) < 0.04 &&
+                controls.target.distanceToSquared(_camGoalTarget) < 0.02) ||
+              cameraTransitionTimer >= (isStationUnitFollow ? 1.55 : 1.15)
+            ) {
+              camera.position.copy(_camGoalPos);
+              controls.target.copy(_camGoalTarget);
               cameraTransitionActive = false;
+              cameraTransitionTimer = 0;
             }
           } else if (hasPrevFollowPos) {
             _followDelta.copy(_targetWorldPos).sub(_prevFollowPos);
@@ -23212,7 +28158,8 @@ export function initBlackHoleScene(
           hasPrevFollowPos = true;
         }
       } else if (cameraTransitionActive) {
-        const lambda = 4.4;
+        cameraTransitionTimer += delta;
+        const lambda = 4.8;
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoalPos.x, lambda, delta);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoalPos.y, lambda, delta);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoalPos.z, lambda, delta);
@@ -23222,10 +28169,12 @@ export function initBlackHoleScene(
         controls.target.z = THREE.MathUtils.damp(controls.target.z, _camGoalTarget.z, lambda, delta);
 
         if (
-          camera.position.distanceToSquared(_camGoalPos) < 0.002 &&
-          controls.target.distanceToSquared(_camGoalTarget) < 0.002
+          (camera.position.distanceToSquared(_camGoalPos) < 0.01 &&
+            controls.target.distanceToSquared(_camGoalTarget) < 0.01) ||
+          cameraTransitionTimer >= 1.35
         ) {
           cameraTransitionActive = false;
+          cameraTransitionTimer = 0;
         }
       }
 
@@ -23237,6 +28186,9 @@ export function initBlackHoleScene(
     if (isCentralBh1) {
       lensingQuad.quaternion.copy(camera.quaternion);
       photonTorus.quaternion.copy(camera.quaternion);
+      const bh1CamDistLocal = camera.position.distanceTo(bh1Pos) / Math.max(bh1RootGroup.scale.x, 0.001);
+      const bh1PerspRatio = THREE.MathUtils.clamp(horizonRadius / Math.max(bh1CamDistLocal, horizonRadius + 0.2), 0, 0.9);
+      photonTorus.scale.setScalar(1 / Math.sqrt(Math.max(1 - bh1PerspRatio * bh1PerspRatio, 0.18)));
       lensingMat.uniforms.uDiskTiltCos.value = computeDiskViewProjection(
         blackHoleGroup,
         bh1Pos,
@@ -23248,6 +28200,9 @@ export function initBlackHoleScene(
     if (bh2Visible) {
       bh2LensingQuad.quaternion.copy(camera.quaternion);
       bh2PhotonTorus.quaternion.copy(camera.quaternion);
+      const bh2CamDistLocal = camera.position.distanceTo(bh2Pos) / Math.max(bh2RootGroup.scale.x, 0.001);
+      const bh2PerspRatio = THREE.MathUtils.clamp(bh2Radius / Math.max(bh2CamDistLocal, bh2Radius + 0.2), 0, 0.9);
+      bh2PhotonTorus.scale.setScalar(1 / Math.sqrt(Math.max(1 - bh2PerspRatio * bh2PerspRatio, 0.18)));
       bh2LensingMat.uniforms.uDiskTiltCos.value = computeDiskViewProjection(
         bh2DiskTiltGroup,
         bh2Pos,
@@ -23260,6 +28215,13 @@ export function initBlackHoleScene(
       const cbh = customBlackHoles[i];
       cbh.lensingQuad.quaternion.copy(camera.quaternion);
       cbh.photonTorus.quaternion.copy(camera.quaternion);
+      const cbhCamDistLocal = camera.position.distanceTo(cbh.pos) / Math.max(cbh.rootGroup.scale.x, 0.001);
+      const cbhPerspRatio = THREE.MathUtils.clamp(
+        cbh.baseHorizonRadius / Math.max(cbhCamDistLocal, cbh.baseHorizonRadius + 0.2),
+        0,
+        0.9,
+      );
+      cbh.photonTorus.scale.setScalar(1 / Math.sqrt(Math.max(1 - cbhPerspRatio * cbhPerspRatio, 0.18)));
       cbh.lensingMat.uniforms.uDiskTiltCos.value = computeDiskViewProjection(
         cbh.diskTiltGroup,
         cbh.pos,
@@ -23274,6 +28236,13 @@ export function initBlackHoleScene(
       cBh3.backdropQuad.quaternion.copy(camera.quaternion);
       cBh3.lensingQuad.quaternion.copy(camera.quaternion);
       cBh3.photonTorus.quaternion.copy(camera.quaternion);
+      const c3CamDistLocal = camera.position.distanceTo(cBh3.pos) / Math.max(cBh3.rootGroup.scale.x, 0.001);
+      const c3PerspRatio = THREE.MathUtils.clamp(
+        cBh3.baseHorizonRadius / Math.max(c3CamDistLocal, cBh3.baseHorizonRadius + 0.19),
+        0,
+        0.92,
+      );
+      cBh3.photonTorus.scale.setScalar(1 / Math.sqrt(Math.max(1 - c3PerspRatio * c3PerspRatio, 0.15)));
       cBh3.lensingMat.uniforms.uDiskTiltCos.value = computeDiskViewProjection(
         cBh3.tiltGroup,
         cBh3.pos,
@@ -23282,10 +28251,89 @@ export function initBlackHoleScene(
       );
     }
 
+    cosmicBackgroundSystem.update(delta, simElapsed, camera.position);
+
+    const hasRingdownShake =
+      !config.pilotMode &&
+      !config.freeCameraMode &&
+      Boolean(config.cinematicCamera?.cameraShakeEnabled) &&
+      binaryWaveResult.status.ringdownAmplitude > 0.01;
+    if (hasRingdownShake) {
+      _preShakeCamPos.copy(camera.position);
+      applyCinematicCameraShake(
+        config.cinematicCamera,
+        binaryWaveResult.status.ringdownAmplitude * 1.15,
+        simElapsed,
+        camera,
+      );
+      camera.updateMatrixWorld(true);
+    }
+
     if (composer && !isSoftwareGl && config.graphicsQuality !== 'low') {
+      if (
+        bhBloomComposer &&
+        bhCopyPass &&
+        bhBloomPass &&
+        bhRawRT &&
+        bhBloomCompositePass &&
+        bhBloomCompositePass.enabled
+      ) {
+        bhRootSet.clear();
+        bhRootSet.add(bh1RootGroup);
+        bhRootSet.add(bh2RootGroup);
+        for (let i = 0; i < customBlackHoles.length; i++) {
+          bhRootSet.add(customBlackHoles[i].rootGroup);
+        }
+        for (let i = 0; i < cinematicBlackHoles.length; i++) {
+          bhRootSet.add(cinematicBlackHoles[i].rootGroup);
+        }
+
+        const children = scene.children;
+        bhSavedVis.length = children.length;
+        for (let i = 0; i < children.length; i++) {
+          const obj = children[i];
+          bhSavedVis[i] = obj.visible;
+          if (!bhRootSet.has(obj)) {
+            obj.visible = false;
+          }
+        }
+
+        const prevBg = scene.background;
+        scene.background = null;
+        renderer.getClearColor(_bhClearColor);
+        const prevClearAlpha = renderer.getClearAlpha();
+        const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
+        renderer.shadowMap.autoUpdate = false;
+        renderer.setClearColor(0x000000, 1);
+
+        renderer.setRenderTarget(bhRawRT);
+        renderer.clear(true, true, true);
+        renderer.render(scene, camera);
+
+        bhCopyPass.uniforms.tSrc.value = bhRawRT.texture;
+        bhBloomComposer.render();
+
+        renderer.setRenderTarget(null);
+        renderer.setClearColor(_bhClearColor, prevClearAlpha);
+        renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+        scene.background = prevBg;
+
+        for (let i = 0; i < children.length; i++) {
+          children[i].visible = bhSavedVis[i];
+        }
+
+        bhBloomCompositePass.uniforms.tBhBloomTex.value = bhBloomComposer.readBuffer.texture;
+        bhBloomCompositePass.uniforms.tBhRawTex.value = bhRawRT.texture;
+      }
+
       composer.render();
     } else {
       renderer.render(scene, camera);
+    }
+
+    if (hasRingdownShake) {
+      camera.position.copy(_preShakeCamPos);
+      camera.updateMatrixWorld(true);
     }
 
     if (isSoftwareGl) {
@@ -23298,6 +28346,25 @@ export function initBlackHoleScene(
   const nudgeCamera = (dir: CameraNudgeDirection, stepScale = 1) => {
     cameraTransitionActive = false;
     if (config.pilotMode) {
+      if (config.pilotInspect360) {
+        const orbitStep = 0.22 * stepScale;
+        if (dir === 'left') {
+          pilotInspectYaw += orbitStep;
+        } else if (dir === 'right') {
+          pilotInspectYaw -= orbitStep;
+        } else if (dir === 'up') {
+          pilotInspectPitch = THREE.MathUtils.clamp(pilotInspectPitch + orbitStep * 0.7, -Math.PI * 0.46, Math.PI * 0.46);
+        } else if (dir === 'down') {
+          pilotInspectPitch = THREE.MathUtils.clamp(pilotInspectPitch - orbitStep * 0.7, -Math.PI * 0.46, Math.PI * 0.46);
+        } else if (dir === 'forward') {
+          pilotInspectZoom = THREE.MathUtils.clamp(pilotInspectZoom * 0.86, 0.12, 4.5);
+          onPilotInspectZoomCb?.(pilotInspectZoom);
+        } else if (dir === 'backward') {
+          pilotInspectZoom = THREE.MathUtils.clamp(pilotInspectZoom * 1.16, 0.12, 4.5);
+          onPilotInspectZoomCb?.(pilotInspectZoom);
+        }
+        return;
+      }
       const yawStep = 0.16 * stepScale;
       const pitchStep = 0.13 * stepScale;
       if (dir === 'left') {
@@ -23384,12 +28451,72 @@ export function initBlackHoleScene(
     nudgeCamera,
     triggerPilotAttack: firePlayerWeapon,
     stopPilotShip,
+    setPilotInspectZoom: (zoom: number) => {
+      pilotInspectZoom = THREE.MathUtils.clamp(zoom, 0.12, 4.5);
+    },
+    setPilotInspectAutoSpin: (enabled: boolean) => {
+      pilotInspectAutoSpin = Boolean(enabled);
+    },
+    setPilotInspectAngle: (yawOffset: number, pitch: number, zoom?: number) => {
+      pilotInspectYaw = yawOffset;
+      pilotInspectPitch = THREE.MathUtils.clamp(pitch, -Math.PI * 0.46, Math.PI * 0.46);
+      if (typeof zoom === 'number') {
+        pilotInspectZoom = THREE.MathUtils.clamp(zoom, 0.12, 4.5);
+        onPilotInspectZoomCb?.(pilotInspectZoom);
+      }
+    },
+    setOnPilotInspectZoom: (cb: ((zoom: number) => void) | null) => {
+      onPilotInspectZoomCb = cb;
+    },
     updateConfig: (next: SimulationConfig) => {
       const freeModeChanged = config.freeCameraMode !== next.freeCameraMode;
       const pilotModeChanged = config.pilotMode !== next.pilotMode;
-      const fighterModeChanged = config.fighterMode !== next.fighterMode;
+      const pilotInspectChanged = Boolean(config.pilotInspect360) !== Boolean(next.pilotInspect360);
+      if (pilotInspectChanged && !next.pilotInspect360) {
+        pilotInspectAutoSpin = false;
+        pilotInspectEffectSpeed = 0;
+        playerSpeed = 0;
+        playerVel.set(0, 0, 0);
+        playerYawVel = 0;
+        playerPitchVel = 0;
+        pilotDragging = false;
+        pilotDragMoved = false;
+        pilotDragYawPending = 0;
+        pilotDragPitchPending = 0;
+        pressedCodes.clear();
+        if (next.pilotMode) {
+          renderer.domElement.style.cursor = 'crosshair';
+        }
+      } else if (pilotInspectChanged && next.pilotInspect360) {
+        playerSpeed = 0;
+        playerVel.set(0, 0, 0);
+        playerYawVel = 0;
+        playerPitchVel = 0;
+        playerWarpCharge = 0;
+        pilotDragging = false;
+        pilotDragMoved = false;
+        pilotDragYawPending = 0;
+        pilotDragPitchPending = 0;
+        pressedCodes.clear();
+        renderer.domElement.style.cursor = 'grab';
+      }
+      const stationModeChanged = config.stationMode !== next.stationMode;
+      const stationConfigChanged = config.stationConfig !== next.stationConfig;
       const qualityChanged = config.graphicsQuality !== next.graphicsQuality;
+      const postFxChanged =
+        config.postFx?.bloomIntensity !== next.postFx?.bloomIntensity ||
+        config.postFx?.blackHoleBloomIntensity !== next.postFx?.blackHoleBloomIntensity ||
+        config.postFx?.motionBlurEnabled !== next.postFx?.motionBlurEnabled ||
+        config.postFx?.dofEnabled !== next.postFx?.dofEnabled ||
+        config.postFx?.dofAperture !== next.postFx?.dofAperture ||
+        config.postFx?.heatDistortionEnabled !== next.postFx?.heatDistortionEnabled;
       const shipClassChanged = config.pilotShipClass !== next.pilotShipClass;
+      const escortFormationChanged = config.pilotEscortFormation !== next.pilotEscortFormation;
+      const escortsEnabledChanged =
+        Boolean(config.pilotEscortsEnabled) !== Boolean(next.pilotEscortsEnabled);
+      const shieldConfigChanged =
+        config.pilotShieldEnabled !== next.pilotShieldEnabled ||
+        config.pilotShieldLayers !== next.pilotShieldLayers;
       const centralTypeChanged =
         (config.centralBlackHoleType ?? 'bh3') !== (next.centralBlackHoleType ?? 'bh3');
       const prevRunDyn =
@@ -23404,29 +28531,97 @@ export function initBlackHoleScene(
         isBinaryBh2CompanionEnabled(next) ||
         customBlackHoles.length > 0 ||
         cinematicBlackHoles.some((b) => !b.isPrimary && b.config.visible && b.config.interactionEnabled);
+      const prevMultiModes = resolveMultiBhModes(
+        config.binaryGravity?.multiBhModes,
+        config.binaryGravity?.multiBhMode,
+        config.bh2.interactionEnabled,
+        config.bh2.interactionMode,
+        Boolean(config.binaryGravity?.mergerModeEnabled),
+        config.binaryInspiral,
+      );
+      const nextMultiModes = resolveMultiBhModes(
+        next.binaryGravity?.multiBhModes,
+        next.binaryGravity?.multiBhMode,
+        next.bh2.interactionEnabled,
+        next.bh2.interactionMode,
+        Boolean(next.binaryGravity?.mergerModeEnabled),
+        next.binaryInspiral,
+      );
       const binaryJustChanged =
         centralTypeChanged ||
         config.binaryBlackHole !== next.binaryBlackHole ||
         config.bh2.interactionEnabled !== next.bh2.interactionEnabled ||
+        config.binaryGravity?.multiBhMode !== next.binaryGravity?.multiBhMode ||
+        !shallowEqualStringArray(
+          config.binaryGravity?.multiBhModes,
+          next.binaryGravity?.multiBhModes,
+        ) ||
+        prevMultiModes.anyInteracting !== nextMultiModes.anyInteracting ||
         (isBinaryBh2CompanionEnabled(next) &&
-          next.bh2.interactionEnabled &&
+          (next.bh2.interactionEnabled || nextMultiModes.anyInteracting) &&
           (config.bh2.interactionMode !== next.bh2.interactionMode ||
+            Math.abs((config.binaryGravity?.centralMassRatio ?? 1.0) - (next.binaryGravity?.centralMassRatio ?? 1.0)) > 0.02 ||
             Math.abs(config.bh2.massRatio - next.bh2.massRatio) > 0.02 ||
             Math.abs(config.bh2.orbitDistance - next.bh2.orbitDistance) > 0.5 ||
             Math.abs(config.bh2.orbitInclination - next.bh2.orbitInclination) > 1.0));
       const respawnJustToggledOn = !config.respawnOnAbsorb && next.respawnOnAbsorb;
+      const civJustToggledOn = !config.spawnCivilizationsEnabled && next.spawnCivilizationsEnabled;
 
       const particleCountChanged = config.diskParticleCount !== next.diskParticleCount;
       const bh2ParticleCountChanged = config.bh2.diskParticleCount !== next.bh2.diskParticleCount;
       const primaryBh3Changed =
-        centralTypeChanged || JSON.stringify(config.bh3) !== JSON.stringify(next.bh3);
+        centralTypeChanged || !areBh3ConfigsEqual(config.bh3, next.bh3);
+      const clickModeSwitchedOffBh =
+        isBhClickSpawnMode(config.clickSpawnMode) && !isBhClickSpawnMode(next.clickSpawnMode);
+
+      const cruiserDesignChanged = !areShipDesignsEqual(
+        config.playerShipDesigns?.cruiser,
+        next.playerShipDesigns?.cruiser,
+      );
+      const fortressDesignChanged = !areShipDesignsEqual(
+        config.playerShipDesigns?.fortress,
+        next.playerShipDesigns?.fortress,
+      );
 
       config = {
         ...next,
         bh2: { ...next.bh2 },
         bh3: { ...next.bh3 },
         visibleBodies: { ...next.visibleBodies },
+        planetExplosion: { ...next.planetExplosion },
+        binaryGravity: { ...next.binaryGravity },
+        cinematicCamera: { ...next.cinematicCamera },
+        postFx: { ...next.postFx },
+        playerShipDesigns: next.playerShipDesigns
+          ? {
+              cruiser: { ...next.playerShipDesigns.cruiser },
+              fortress: { ...next.playerShipDesigns.fortress },
+              fighter: { ...next.playerShipDesigns.fighter },
+            }
+          : undefined,
       };
+      if (cruiserDesignChanged) {
+        applyPlayerShipDesign('cruiser', config.playerShipDesigns?.cruiser);
+      }
+      if (fortressDesignChanged) {
+        applyPlayerShipDesign('fortress', config.playerShipDesigns?.fortress);
+      }
+      if (stationConfigChanged && config.stationConfig) {
+        stationSystem.syncConfig(config.stationConfig);
+      }
+      if (clickModeSwitchedOffBh) {
+        cancelPendingPlacement();
+      }
+      planetExplosionSystem.syncConfig(config.planetExplosion, config.postFx);
+      cosmicBackgroundSystem.syncState({
+        quality: config.graphicsQuality,
+        showMilkyWay: config.showMilkyWay,
+        backgroundEnabled: config.postFx?.cosmicBackgroundEnabled ?? true,
+        glowingStarsEnabled: config.postFx?.glowingStarsEnabled ?? true,
+        starBrightness: config.postFx?.starBrightness ?? 3.5,
+        volumetricEnabled: config.postFx?.volumetricLightingEnabled ?? true,
+        particleDensity: config.postFx?.particleDensity ?? 1.0,
+      });
       applyBlackHoleColorTheme();
       if (primaryBh3Changed) {
         const primaryBh3 = cinematicBlackHoles.find((b) => b.isPrimary);
@@ -23443,32 +28638,24 @@ export function initBlackHoleScene(
           notifyCinematicBlackHoles();
         }
       }
-      if (centralTypeChanged && !qualityChanged) {
+      if ((centralTypeChanged && !qualityChanged) || postFxChanged) {
         applyGraphicsQuality(config.graphicsQuality);
       }
 
       if (qualityChanged) {
         applyGraphicsQuality(config.graphicsQuality);
-        fighterSystem.updateGraphicsQuality(config.graphicsQuality);
       }
 
-      if (fighterModeChanged) {
+      if (stationModeChanged) {
         pressedCodes.clear();
-        if (config.fighterMode) {
+        if (config.stationMode) {
           stopFollowing();
           cameraTransitionActive = false;
           controls.enabled = false;
           freeDraggingMode = 'none';
-          playerShipGroup.visible = false;
-          ionBeamGroup.visible = false;
-          ionBeamImpactGroup.visible = false;
-          ionImpactActive = false;
-          for (let ei = 0; ei < playerEscorts.length; ei++) {
-            playerEscorts[ei].mesh.visible = false;
-          }
-          fighterSystem.activate(camera, bh1Pos);
+          stationSystem.enterStationMode(camera, bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale);
         } else {
-          fighterSystem.deactivate();
+          stationSystem.exitStationMode();
           camera.up.set(0, 1, 0);
           if (!config.pilotMode && !config.freeCameraMode) {
             camera.getWorldDirection(_camDir);
@@ -23515,34 +28702,73 @@ export function initBlackHoleScene(
           playerVel.set(0, 0, 0);
           playerWarpCharge = 0;
           playerPlasmaBurstTimer = 0;
+          playerIonPreFireTimer = 0;
           playerIonBeamTimer = 0;
+          pilotIonMuzzleRig.group.visible = false;
+          pilotIonMuzzleRig.hullLight.intensity = 0;
+          pilotIonAfterglowPool.clear();
           ionBeamImpactGroup.visible = false;
+          ionImpactLight.intensity = 0;
           ionImpactActive = false;
           playerHp = getPlayerMaxHp();
           prevPilotShipClass = config.pilotShipClass;
+          const isFortInit = config.pilotShipClass === 'fortress';
+          playerCruiserGroup.visible = !isFortInit;
+          playerFortressGroup.visible = isFortInit;
+          cruiserRearSlitRig.group.visible =
+            !isFortInit &&
+            !cruiserFighterSpecialRoot.visible &&
+            !cruiserGunmetalSpecialRoot.visible;
+          fortressRearSlitRig.group.visible = isFortInit;
+          if (!isFortInit) {
+            classicFortressFireRig.group.visible = false;
+            if (fortressCustomHandle?.fireRig) fortressCustomHandle.fireRig.group.visible = false;
+          } else {
+            classicFortressFireRig.group.visible = !fortressCustomRoot.visible;
+            if (fortressCustomHandle?.fireRig) fortressCustomHandle.fireRig.group.visible = fortressCustomRoot.visible;
+            for (let sr = 0; sr < playerShockRings.length; sr++) {
+              playerShockRings[sr].visible = false;
+              playerShockRings[sr].scale.setScalar(0.001);
+              playerShockRingMats[sr].uniforms.uOpacity.value = 0;
+            }
+          }
           syncPlayerShipEvolutionMeshes(false);
           playerTierAnimator.snapAllImmediate();
           syncFortressEscortsForLevel(true);
+          syncPlayerShieldStats(true);
           playerInvulnTimer = 1.6;
           playerDamageFlashTimer = 0;
+          playerCombatAlertTimer = 0;
           playerCamLookCurrent.copy(playerPos).addScaledVector(_playerVecA, 24.0);
           playerShipGroup.visible = true;
           for (let ei = 0; ei < playerEscorts.length; ei++) {
             playerEscorts[ei].mesh.visible = false;
           }
+          pilotInspectAutoSpin = false;
           emitStats(true);
         } else {
+          pilotInspectAutoSpin = false;
           playerWarpCharge = 0;
           playerPlasmaBurstTimer = 0;
+          playerIonPreFireTimer = 0;
           playerIonBeamTimer = 0;
+          pilotIonMuzzleRig.group.visible = false;
+          pilotIonMuzzleRig.hullLight.intensity = 0;
+          pilotIonAfterglowPool.clear();
           playerShipGroup.visible = false;
           ionBeamGroup.visible = false;
           ionBeamImpactGroup.visible = false;
+          ionImpactLight.intensity = 0;
           ionImpactActive = false;
           for (let ei = 0; ei < playerEscorts.length; ei++) {
             playerEscorts[ei].mesh.visible = false;
           }
-          controls.enabled = !config.freeCameraMode && !config.fighterMode;
+          for (let li = 0; li < playerShieldPanels.length; li++) {
+            for (let pi = 0; pi < playerShieldPanels[li].length; pi++) {
+              playerShieldPanels[li][pi].visible = false;
+            }
+          }
+          controls.enabled = !config.freeCameraMode && !config.stationMode;
           if (controls.enabled) {
             controls.target.copy(playerCamLookCurrent);
             controls.update();
@@ -23556,16 +28782,85 @@ export function initBlackHoleScene(
         const newMax = getPlayerMaxHp();
         playerHp = Math.min(newMax, Math.max(100, Math.round((playerHp / oldMax) * newMax)));
         prevPilotShipClass = config.pilotShipClass;
+        const isFortNext = config.pilotShipClass === 'fortress';
+        // Immediately isolate hull groups & VFX rigs so zero fragments of the previous class overlap or flash
+        playerCruiserGroup.visible = !isFortNext;
+        playerFortressGroup.visible = isFortNext;
+        cruiserRearSlitRig.group.visible =
+          !isFortNext &&
+          !cruiserFighterSpecialRoot.visible &&
+          !cruiserGunmetalSpecialRoot.visible;
+        fortressRearSlitRig.group.visible = isFortNext;
+        pilotIonMuzzleRig.group.visible = false;
+        pilotIonMuzzleRig.hullLight.intensity = 0;
+        if (!isFortNext) {
+          classicFortressFireRig.group.visible = false;
+          if (fortressCustomHandle?.fireRig) fortressCustomHandle.fireRig.group.visible = false;
+        } else {
+          classicFortressFireRig.group.visible = !fortressCustomRoot.visible;
+          if (fortressCustomHandle?.fireRig) fortressCustomHandle.fireRig.group.visible = fortressCustomRoot.visible;
+          for (let sr = 0; sr < playerShockRings.length; sr++) {
+            playerShockRings[sr].visible = false;
+            playerShockRings[sr].scale.setScalar(0.001);
+            playerShockRingMats[sr].uniforms.uOpacity.value = 0;
+          }
+        }
+        for (let li = 0; li < playerShieldPanels.length; li++) {
+          for (let pi = 0; pi < playerShieldPanels[li].length; pi++) {
+            playerShieldPanels[li][pi].visible = false;
+          }
+        }
+        // Snap camera distance/height immediately so switching Cruiser <-> Fortress never puts camera inside the hull
+        if (config.pilotInspect360) {
+          const inspectBaseDist = isFortNext
+            ? 20.5 + (Math.min(20, playerFortressLevel) - 1) * 0.65
+            : 3.7 + (Math.min(10, playerCruiserLevel) - 1) * 0.14;
+          playerCamDistCurrent = inspectBaseDist * pilotInspectZoom;
+        } else {
+          playerCamDistCurrent =
+            (isFortNext
+              ? 23.0 + (Math.min(20, playerFortressLevel) - 1) * 0.72
+              : 3.9 + (Math.min(10, playerCruiserLevel) - 1) * 0.14) * pilotCamZoom;
+          playerCamUpCurrent =
+            (isFortNext
+              ? 6.2 + (Math.min(20, playerFortressLevel) - 1) * 0.22
+              : 1.02 + (Math.min(10, playerCruiserLevel) - 1) * 0.035) *
+            THREE.MathUtils.lerp(1.0, pilotCamZoom, 0.72);
+        }
         syncPlayerShipEvolutionMeshes(false);
         playerTierAnimator.snapAllImmediate();
         syncFortressEscortsForLevel(true);
+        syncPlayerShieldStats(true);
         for (let ei = 0; ei < playerEscorts.length; ei++) {
           playerEscorts[ei].mesh.visible = false;
         }
         emitStats(true);
+      } else if (config.pilotMode) {
+        if (escortFormationChanged || escortsEnabledChanged) {
+          syncFortressEscortsForLevel(escortsEnabledChanged && Boolean(config.pilotEscortsEnabled));
+          for (let ei = 0; ei < playerEscorts.length; ei++) {
+            if (!config.pilotEscortsEnabled) {
+              playerEscorts[ei].mesh.visible = false;
+            } else if (playerEscorts[ei].state === 'formation') {
+              playerEscorts[ei].state = 'returning';
+            }
+          }
+          if (escortsEnabledChanged) emitStats(true);
+        }
+        if (shieldConfigChanged) {
+          if (config.pilotShieldEnabled && playerShieldRechargeTimer <= 0) {
+            triggerShockwave(
+              playerPos,
+              0x38bdf8,
+              config.pilotShipClass === 'fortress' ? 6.4 : 3.2,
+              0.42,
+            );
+          }
+          emitStats(true);
+        }
       }
 
-      if (freeModeChanged && !config.pilotMode && !config.fighterMode) {
+      if (freeModeChanged && !config.pilotMode && !config.stationMode) {
         if (config.freeCameraMode) {
           stopFollowing();
           cameraTransitionActive = false;
@@ -23592,6 +28887,10 @@ export function initBlackHoleScene(
       if (binaryJustChanged) {
         resetBinaryState(config);
         emitStats();
+      }
+
+      if (civJustToggledOn && !dynamicBodies.some((b) => b.civilization && !b.permanentlyAbsorbed)) {
+        seedInitialFrontierSystems();
       }
 
       if (!prevRunDyn && nextRunDyn) {
@@ -23654,7 +28953,12 @@ export function initBlackHoleScene(
     resetCinematicBlackHoles,
     addMultiBlackHole,
     removeMultiBlackHoleByStyle,
+    removeMultiBhById,
     clearAllMultiBlackHoles,
+    confirmPendingPlacement,
+    unlockPendingPlacement,
+    cancelPendingPlacement,
+    resetMultiBhScope,
     setBodyEvolutionBranch,
     stepBodyEvolutionStage,
     spawnPlanetWithAsteroidDisk: () => spawnPlanetWithAsteroidDisk(),
@@ -23667,18 +28971,248 @@ export function initBlackHoleScene(
     },
     spawnStarSystem: () => spawnStarSystem(),
     clearCustomPlanets,
-    fighterAction: (action) => {
-      if (action === 'lock') fighterSystem.acquireLockOn(camera);
-      else if (action === 'missile') fighterSystem.launchPlasmaMissile();
-      else if (action === 'burst') fighterSystem.triggerEnergyBurst();
-      else if (action === 'shield') fighterSystem.toggleShield();
-      else if (action === 'camera') fighterSystem.toggleCameraView();
-      else if (action === 'level') fighterSystem.triggerLevelShip();
-      else if (action === 'respawn') fighterSystem.respawnFighter(bh1Pos);
+    startPlanetExplosion: (targetId, startStage = 1) => {
+      const tb = dynamicBodies.find((b) => b.id === targetId);
+      if (!tb) return;
+      const wasDestroyed = tb.permanentlyAbsorbed || tb.absorbedTimer > 0;
+      if (wasDestroyed) {
+        resetBodyToBaseForm(tb);
+        tb.permanentlyAbsorbed = false;
+        tb.absorbedTimer = 0;
+        tb.group.scale.setScalar(1);
+        tb.group.visible = true;
+        refreshBodyCatalogInfo(tb);
+        notifyCustomCatalog();
+        emitStats();
+      }
+      planetExplosionSystem.triggerExplosionSequence(
+        {
+          id: tb.id,
+          label: tb.label,
+          radius: tb.radius,
+          mass: tb.mass,
+          pos: tb.pos,
+          vel: tb.vel,
+          group: tb.group,
+          visible: true,
+        },
+        config.planetExplosion,
+        startStage,
+      );
     },
-    setFighterMobileInput: (patch) => fighterSystem.setMobileInput(patch),
+    jumpPlanetExplosionStage: (targetId, stage) => {
+      const tb = dynamicBodies.find((b) => b.id === targetId);
+      if (!tb) return;
+      if (stage === 1 && (tb.permanentlyAbsorbed || tb.absorbedTimer > 0)) {
+        resetBodyToBaseForm(tb);
+        tb.permanentlyAbsorbed = false;
+        tb.absorbedTimer = 0;
+        tb.group.scale.setScalar(1);
+        tb.group.visible = true;
+        refreshBodyCatalogInfo(tb);
+        notifyCustomCatalog();
+        emitStats();
+      }
+      planetExplosionSystem.jumpToStage(
+        {
+          id: tb.id,
+          label: tb.label,
+          radius: tb.radius,
+          mass: tb.mass,
+          pos: tb.pos,
+          vel: tb.vel,
+          group: tb.group,
+          visible: tb.group.visible,
+        },
+        config.planetExplosion,
+        stage,
+      );
+    },
+    restoreExplodedPlanet: () => {
+      const restoredId = planetExplosionSystem.restoreExplosionTarget();
+      const targetId = restoredId ?? config.planetExplosion.targetBodyId;
+      const tb = dynamicBodies.find((b) => b.id === targetId);
+      if (tb) {
+        resetBodyToBaseForm(tb);
+        tb.permanentlyAbsorbed = false;
+        tb.absorbedTimer = 0;
+        tb.angle = tb.initialAngle;
+        computeOrbitalPointAndVel(tb, tb.angle, tb.pos, tb.vel);
+        tb.pos.add(bh1Pos);
+        tb.group.position.copy(tb.pos);
+        tb.group.scale.setScalar(1);
+        tb.group.visible = true;
+        tb.trailLine.visible = config.showOrbitPath;
+        seedTrailBuffer(tb);
+        refreshBodyCatalogInfo(tb);
+        notifyCustomCatalog();
+        emitStats();
+      }
+    },
+    placePlanetInTidalZone: (targetId) => {
+      const tb = dynamicBodies.find((b) => b.id === targetId);
+      if (!tb) return;
+      planetExplosionSystem.restoreExplosionTarget();
+      tb.permanentlyAbsorbed = false;
+      tb.absorbedTimer = 0;
+      tb.group.visible = true;
+      tb.group.scale.setScalar(1);
+      if (isBinaryBh2CompanionEnabled(config) && !binaryMerged) {
+        _vec3A.copy(bh2Pos).sub(bh1Pos);
+        const sep = Math.max(_vec3A.length(), 8.0);
+        _vec3A.divideScalar(sep);
+        _vec3B.set(-_vec3A.z, 0.12, _vec3A.x).normalize();
+        const saddleDist = Math.min(sep * 0.42, Math.max(horizonRadius * currentBhScale * 4.5, 9.5));
+        tb.pos
+          .copy(bh1Pos)
+          .addScaledVector(_vec3A, saddleDist)
+          .addScaledVector(_vec3B, 2.4);
+        const vCirc = Math.sqrt((MU_GRAVITY * Math.pow(currentBhScale, 1.35)) / Math.max(saddleDist, 5.0)) * 0.65;
+        tb.vel.copy(_vec3B).multiplyScalar(vCirc);
+      } else {
+        const tidalDist = Math.max(horizonRadius * currentBhScale * 4.4, 9.2);
+        const ang = Math.random() * Math.PI * 2;
+        tb.pos.set(
+          bh1Pos.x + Math.cos(ang) * tidalDist,
+          bh1Pos.y + 0.35,
+          bh1Pos.z + Math.sin(ang) * tidalDist,
+        );
+        const vCirc = Math.sqrt((MU_GRAVITY * Math.pow(currentBhScale, 1.35)) / tidalDist) * 0.78;
+        tb.vel.set(-Math.sin(ang) * vCirc, 0, Math.cos(ang) * vCirc);
+      }
+      tb.group.position.copy(tb.pos);
+      tb.systemDisrupted = true;
+      seedTrailBuffer(tb);
+    },
+    selectCinematicShot: (shot) => {
+      stopFollowing();
+      cinematicUserHoldTimer = 0;
+      cameraTransitionActive = false;
+      const targetBodyRef = dynamicBodies.find((b) => b.id === config.planetExplosion.targetBodyId) ?? null;
+      const hasDebrisPos = planetExplosionSystem.getTrackedDebrisWorldPos(_vec3C);
+      computeCinematicCameraGoal(
+        shot,
+        simElapsed,
+        bh1Pos,
+        horizonRadius * currentBhScale,
+        isBinaryBh2CompanionEnabled(config) && !binaryMerged,
+        bh2Pos,
+        targetBodyRef ? targetBodyRef.pos : null,
+        targetBodyRef ? targetBodyRef.radius : 0.65,
+        hasDebrisPos ? _vec3C : null,
+        {
+          active: false,
+          paused: false,
+          targetBodyId: config.planetExplosion.targetBodyId,
+          targetLabel: '',
+          currentStage: 0,
+          stageProgress: 0,
+          elapsed: 0,
+          debrisActiveCount: 0,
+          accretedCount: 0,
+          tidalStress: 0,
+        },
+        {
+          enabled: isBinaryBh2CompanionEnabled(config) && config.bh2.interactionEnabled && !binaryMerged,
+          phase: 'idle',
+          separation: bh1Pos.distanceTo(bh2Pos),
+          orbitalFreqHz: 0,
+          gwAmplitude: 0,
+          ringdownAmplitude: 0,
+          merged: binaryMerged,
+        },
+        _camGoalPos,
+        _camGoalTarget,
+      );
+      cameraTransitionTimer = 0;
+      cameraTransitionActive = true;
+    },
+    setPlayerShipLevel: (shipClass: PilotShipClass, level: number) => {
+      const clampedLv = Math.max(1, Math.min(35, Math.floor(level)));
+      if (shipClass === 'fortress') {
+        playerFortressLevel = clampedLv;
+        playerXp = Math.max(playerXp, getFortressXpThreshold(clampedLv));
+      } else {
+        playerCruiserLevel = clampedLv;
+        playerXp = Math.max(playerXp, getCruiserXpThreshold(clampedLv));
+      }
+      if (config.pilotShipClass === shipClass) {
+        playerHp = getPlayerMaxHp();
+      }
+      playerTierAnimator.snapAllImmediate();
+      syncPlayerShipEvolutionMeshes(false);
+      syncFortressEscortsForLevel(true);
+      syncPlayerShieldStats(true);
+      emitStats(true);
+    },
+    stationCommand: (cmd) =>
+      stationSystem.handleCommand(cmd, camera, bh1Pos, HORIZON_CAPTURE_BASE * currentBhScale),
+    playerJumpCommand: (spec) => startPlayerJumpPortal(spec),
+    cancelPlayerJump: () => cancelPlayerJump(),
+    startJumpPointPick: (target) => startJumpPointPick(target),
+    confirmJumpPointPick: () => confirmJumpPointPick(),
+    cancelJumpPointPick: () => cancelJumpPointPick(),
+    setMagLockTargetId: (id, owner) => setMagLockTargetId(id, owner),
+    lockNearestMagTarget: (owner) => lockNearestMagTarget(owner),
+    clearMagTargetLock: (owner) => clearMagTargetLock(owner),
+    getJumpTargets: (forTarget) => getJumpTargets(forTarget),
     dispose: () => {
-      fighterSystem.dispose();
+      cosmicBackgroundSystem.dispose();
+      disposeEvolutionBranchPbrCache();
+      cruiserCustomHandle?.dispose();
+      cruiserCustomHandle = null;
+      fortressCustomHandle?.dispose();
+      fortressCustomHandle = null;
+      classicFortressFireRig.dispose();
+      cruiserRearSlitRig.dispose();
+      fortressRearSlitRig.dispose();
+      escortAccentGeos.dispose();
+      brightEscortPalette.allMaterials.forEach((m) => m.dispose());
+      disposeFortressFireGeoCache();
+      disposeShipDesignGeoCache();
+      disposeShipDesignTextureCache();
+      planetExplosionSystem.dispose();
+      binaryWaveSystem.dispose();
+      pilotIonMuzzleRig.dispose();
+      pilotCockpits.dispose();
+      fortressWingDetailDisposer?.();
+      fortressWingDetailDisposer = null;
+      cruiserTierDetailDisposer?.();
+      cruiserTierDetailDisposer = null;
+      pilotIonAfterglowPool.dispose();
+      for (let li = 0; li < playerShieldPanels.length; li++) {
+        for (let pi = 0; pi < playerShieldPanels[li].length; pi++) {
+          scene.remove(playerShieldPanels[li][pi]);
+        }
+      }
+      playerShieldMaterials.forEach((m) => m.dispose());
+      playerMagCannon.dispose();
+      playerRiftGeo.dispose();
+      playerEntryRiftMat.dispose();
+      playerExitRiftMat.dispose();
+      playerFiveBeamEntryRig.dispose();
+      playerFiveBeamExitRig.dispose();
+      scene.remove(playerEntryRift, playerExitRift, jumpMarkerMesh, magLockReticleMesh);
+      jumpMarkerGeo.dispose();
+      jumpMarkerMat.dispose();
+      magLockReticleGeo.dispose();
+      magLockReticleMat.dispose();
+      if (fighterSpecialHandle) {
+        cruiserFighterSpecialRoot.remove(fighterSpecialHandle.root);
+        fighterSpecialHandle.geometries.forEach((g) => g.dispose());
+        fighterSpecialHandle.materials.forEach((m) => m.dispose());
+        fighterSpecialHandle = null;
+      }
+      if (fighterSpecialTextures) {
+        fighterSpecialTextures.allTextures.forEach((t) => t.dispose());
+        fighterSpecialTextures = null;
+      }
+      if (gunmetalSpecialHandle) {
+        cruiserGunmetalSpecialRoot.remove(gunmetalSpecialHandle.root);
+        gunmetalSpecialHandle.dispose();
+        gunmetalSpecialHandle = null;
+      }
+      stationSystem.dispose();
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
@@ -23723,6 +29257,17 @@ export function initBlackHoleScene(
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
+      heatDistortion?.dispose();
+      disposePostFxPasses([
+        bloomPass,
+        bhCopyPass,
+        bhBloomPass,
+        bhBloomCompositePass,
+        motionBlurPass,
+        dofPass,
+      ]);
+      bhRawRT?.dispose();
+      bhBloomComposer?.dispose();
       composer?.dispose();
       renderer.dispose();
 

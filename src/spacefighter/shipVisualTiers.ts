@@ -72,6 +72,83 @@ export function getVisualTierForLevel(level: number): {
   return { meta, tierIndex, overlordExtraRank, fullName };
 }
 
+export const LE_EVOLUTION_MILESTONES = [1, 6, 11, 16, 21, 26, 31] as const;
+
+export interface LEEvolutionTierMeta {
+  index: number; // 0..6
+  minLevel: number;
+  roman: string;
+  name: string;
+  desc: string;
+}
+
+export const LE_EVOLUTION_TIERS: readonly LEEvolutionTierMeta[] = [
+  {
+    index: 0,
+    minLevel: 1,
+    roman: 'I',
+    name: 'Khởi Nguyên',
+    desc: 'Khung đặc vụ LE nguyên bản tinh gọn',
+  },
+  {
+    index: 1,
+    minLevel: 6,
+    roman: 'II',
+    name: 'Khí Động Học',
+    desc: 'Gờ dẫn dòng khí & nẹp chuyển tiếp bo viền ôm sát thân',
+  },
+  {
+    index: 2,
+    minLevel: 11,
+    roman: 'III',
+    name: 'Tản Nhiệt Cơ Khí',
+    desc: 'Lá thoát nhiệt cong airfoil, cổ khóa tròn & khe xả phụ',
+  },
+  {
+    index: 3,
+    minLevel: 16,
+    roman: 'IV',
+    name: 'Liên Kết Năng Lượng',
+    desc: 'Mạch plasma âm rãnh, tụ điện giọt nước & viền sáng khe nhiệt',
+  },
+  {
+    index: 4,
+    minLevel: 21,
+    roman: 'V',
+    name: 'Điều Tiết Tích Cực',
+    desc: 'Chớp khí động nghiêng theo ga, ống góp cong & vi thấu kính cảm biến',
+  },
+  {
+    index: 5,
+    minLevel: 26,
+    roman: 'VI',
+    name: 'Cộng Hưởng Từ Trường',
+    desc: 'Vi vòng từ trường kép quay ngược & cung dẫn trường ôm đuôi',
+  },
+  {
+    index: 6,
+    minLevel: 31,
+    roman: 'VII',
+    name: 'Toàn Mỹ',
+    desc: 'Vương miện khí động vát mảnh, gân lõi cộng hưởng & vòng pha ba đồng tâm',
+  },
+] as const;
+
+export function getLEEvolutionTierForLevel(level: number): {
+  tierIndex: number;
+  meta: LEEvolutionTierMeta;
+} {
+  const safeLv = Math.max(1, Math.floor(level));
+  let idx = 0;
+  for (let i = LE_EVOLUTION_TIERS.length - 1; i >= 0; i--) {
+    if (safeLv >= LE_EVOLUTION_TIERS[i].minLevel) {
+      idx = i;
+      break;
+    }
+  }
+  return { tierIndex: idx, meta: LE_EVOLUTION_TIERS[idx] };
+}
+
 export interface WarshipPBRPalette {
   titaniumSilverMat: THREE.MeshPhysicalMaterial;
   obsidianArmorMat: THREE.MeshStandardMaterial;

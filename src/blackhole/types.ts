@@ -1,3 +1,8 @@
+import type { IonCannonGraphicsTier } from './ionCannonSystem';
+import type { PersonalStationConfig } from '../spacestation/stationTypes';
+import type { GunmetalLEConfig } from '../spacefighter/fighterGunmetalCatalog';
+export type { IonCannonGraphicsTier };
+
 export type CameraPresetId =
   | 'reference'
   | 'horizon'
@@ -70,7 +75,13 @@ export type RandomPlanetArchetype =
   | 'iron_core_world'
   | 'emerald_jungle'
   | 'amethyst_geode'
-  | 'neon_storm_giant';
+  | 'neon_storm_giant'
+  | 'earth_prime'
+  | 'ecumenopolis'
+  | 'bioluminescent_abyss'
+  | 'molten_slag'
+  | 'storm_super_jupiter'
+  | 'shattered_tectonic';
 
 export type EvolutionBranch =
   | 'auto'
@@ -108,49 +119,109 @@ export type PilotWeaponMode =
   | 'missile_salvo'
   | 'ion_beam'
   | 'nova_bomb'
-  | 'black_hole_orb';
+  | 'black_hole_orb'
+  | 'magnetic_sphere';
 
 export type PilotShipClass = 'cruiser' | 'fortress';
+export type PlayerShipDesignSlot = 'cruiser' | 'fortress' | 'fighter';
+export type ShipArchitectureStyle =
+  | 'vanguard'
+  | 'imperial'
+  | 'modular'
+  | 'crescent'
+  | 'brutalist'
+  | 'chevron'
+  | 'stealth'
+  | 'bastion'
+  | 'orbital'
+  | 'valkyrie';
+
+export type ShipHullModuleId =
+  | 'spear'
+  | 'wedge'
+  | 'catamaran'
+  | 'modular'
+  | 'stealth'
+  | 'crescent'
+  | 'monolith'
+  | 'asymmetric';
+
+export type ShipWingModuleId =
+  | 'swept'
+  | 'x_wing'
+  | 'v_wing'
+  | 'bat_stealth'
+  | 'arc_blade'
+  | 'broad_block'
+  | 'asymmetric_boom';
+
+export type ShipTailModuleId =
+  | 'twin_cant'
+  | 'single_fin'
+  | 'bridge_arch'
+  | 'split_boom'
+  | 'ring_stabilizer'
+  | 'flat_thruster';
+
+export type ShipEngineModuleId =
+  | 'quad_inline'
+  | 'twin_heavy'
+  | 'tri_cluster'
+  | 'stealth_slot'
+  | 'ring_drive'
+  | 'outrigger_pods';
+
+export type ShipTurretModuleId =
+  | 'twin_battery'
+  | 'spine_railgun'
+  | 'broadside_pods'
+  | 'recessed_stealth'
+  | 'hex_lance'
+  | 'citadel_super';
+
+export type ShipArmorFinishId =
+  | 'titan_silver'
+  | 'obsidian_stealth'
+  | 'helios_gold'
+  | 'cryo_ceramic'
+  | 'kronos_iron'
+  | 'titan_crimson'
+  | 'astral_platinum'
+  | 'orion_emerald';
+
+export type ShipTextureKind = 'military' | 'stealth' | 'imperial' | 'industrial' | 'astral';
+
+export type PlayerExhaustStyleId =
+  | 'classic'
+  | 'crimson_neon_slit'
+  | 'ion_ribbon'
+  | 'solar_plasma'
+  | 'void_quantum'
+  | 'emerald_grid';
+
+export interface PlayerShipDesignConfig {
+  presetId: string; // 'classic' | preset ID | 'custom'
+  hullId: ShipHullModuleId;
+  wingId: ShipWingModuleId;
+  tailId: ShipTailModuleId;
+  engineId: ShipEngineModuleId;
+  turretId: ShipTurretModuleId;
+  armorFinishId: ShipArmorFinishId;
+  accentHex: string;
+  deployed: boolean;
+  exhaustBrightness?: number;
+  exhaustStyle?: PlayerExhaustStyleId;
+  accentBrightness?: number;
+  gunmetalSkinId?: 'legendary' | 'photo_extracted';
+  gunmetalLEConfig?: GunmetalLEConfig;
+}
+
+export type PlayerShipDesignState = Record<PlayerShipDesignSlot, PlayerShipDesignConfig>;
+
 export type PilotSpeedTier = 1 | 2 | 3 | 4 | 6 | 8;
-export type GraphicsQualityTier = 'low' | 'medium_high' | 'ultra';
-export type FighterCameraView = 'third_person' | 'cockpit';
-export type FighterAIState = 'patrol' | 'intercept' | 'engage' | 'evade' | 'retreat';
-
-export interface FighterRadarBlip {
-  id: string;
-  kind: 'enemy_fighter' | 'fleet' | 'planet' | 'star' | 'blackhole';
-  relX: number;
-  relY: number;
-  relZ: number;
-  hpRatio: number;
-  locked: boolean;
-  label: string;
-}
-
-export interface FighterLockedTargetHud {
-  id: string;
-  name: string;
-  distance: number;
-  hp: number;
-  maxHp: number;
-  screenX: number;
-  screenY: number;
-  leadScreenX: number;
-  leadScreenY: number;
-  inFront: boolean;
-  retreating: boolean;
-  aiState: FighterAIState | 'fleet';
-}
-
-export interface FighterNearbyTargetHud {
-  id: string;
-  name: string;
-  hpRatio: number;
-  distance: number;
-  screenX: number;
-  screenY: number;
-  retreating: boolean;
-}
+export type PilotShieldLayers = 1 | 2 | 3;
+export type PilotEscortFormation = 'arrow' | 'diamond' | 'ring' | 'columns' | 'wall';
+export type GraphicsQualityTier = 'low' | 'medium_high' | 'high' | 'ultra';
 
 export interface ShipVisualUpgradeNotice {
   id: number;
@@ -158,47 +229,6 @@ export interface ShipVisualUpgradeNotice {
   level: number;
   tierName: string;
   roman: string;
-}
-
-export interface FighterTelemetry {
-  active: boolean;
-  hp: number;
-  maxHp: number;
-  shield: number;
-  maxShield: number;
-  shieldActive: boolean;
-  energy: number;
-  maxEnergy: number;
-  laserAmmo: number;
-  maxLaserAmmo: number;
-  missileAmmo: number;
-  maxMissileAmmo: number;
-  laserCooldown: number;
-  missileCooldown: number;
-  burstCooldown: number;
-  speed: number;
-  altitude: number;
-  headingDeg: number;
-  pitchDeg: number;
-  rollDeg: number;
-  boosting: boolean;
-  braking: boolean;
-  cameraView: FighterCameraView;
-  level: number;
-  kills: number;
-  xp: number;
-  nextLevelXp: number;
-  aimOffsetX: number;
-  aimOffsetY: number;
-  incomingLockWarning: boolean;
-  lockedTarget: FighterLockedTargetHud | null;
-  nearbyEnemies: FighterNearbyTargetHud[];
-  radarBlips: FighterRadarBlip[];
-  enemyCount: number;
-  destroyed: boolean;
-  visualTierName?: string;
-  visualTierRoman?: string;
-  upgradeNotice?: ShipVisualUpgradeNotice | null;
 }
 
 export interface FleetSummaryItem {
@@ -216,31 +246,79 @@ export interface FleetSummaryItem {
   allyLabel?: string | null;
 }
 
+export type MultiBhMode =
+  | 'independent'
+  | 'gravity'
+  | 'orbital'
+  | 'inspiral'
+  | 'merger'
+  | 'free';
+
+export type MultiBhResetScope = 'params' | 'orbit' | 'interaction' | 'system';
+
+export interface MultiBlackHoleItem {
+  id: string;
+  label: string;
+  style: CentralBlackHoleType;
+  isPrimary: boolean;
+  isLocked: boolean;
+  lockReason?: string;
+  visible: boolean;
+  interactionEnabled: boolean;
+  mass: number;
+  distanceToPrimary: number;
+  horizonScale: number;
+  lodLevel: 0 | 1 | 2;
+  statusText: string;
+}
+
+export interface PendingPlacementState {
+  active: boolean;
+  mode: ClickSpawnMode;
+  style: CentralBlackHoleType;
+  locked: boolean;
+  isSafe: boolean;
+  reason?: string;
+  position: { x: number; y: number; z: number } | null;
+}
+
 export interface CustomBlackHoleSettings {
   id: string;
   label: string;
   style: CentralBlackHoleType;
   size: number;
+  horizonScale?: number;
   gravityStrength: number;
+  gravityInfluenceRadius?: number;
   diskBrightness: number;
   diskGlowSize: number;
   diskParticleCount: number;
+  diskRotationSpeed?: number;
+  diskThickness?: number;
+  spinTiltX?: number;
+  spinTiltZ?: number;
+  jetIntensity?: number;
   lensingIntensity: number;
   dopplerBeaming: boolean;
   massRatio: number;
+  interactionEnabled?: boolean;
 }
 
 export type Bh2InteractionMode = 'barycenter' | 'inspiral';
 
 export interface BlackHole2Config {
   size: number;
+  horizonScale?: number;
   massRatio: number;
   gravityStrength: number;
+  gravityInfluenceRadius?: number;
   suctionSpeed: number;
   spacetimeWarp: number;
   timeScale: number;
   diskRotationSpeed: number;
   spinDirection: 1 | -1;
+  spinTiltX?: number;
+  spinTiltZ?: number;
   diskThickness: number;
   diskBrightness: number;
   diskIntensity: number;
@@ -250,6 +328,7 @@ export interface BlackHole2Config {
   temperatureKelvin: number;
   lightBending: number;
   lensingIntensity: number;
+  jetIntensity?: number;
   contrast: number;
   blackHoleColor: string;
   diskColor: string;
@@ -277,8 +356,10 @@ export interface BlackHole3Config {
   posY: number;
   posZ: number;
   size: number;
+  horizonScale?: number;
   massRatio: number;
   gravityStrength: number;
+  gravityInfluenceRadius?: number;
   swirlIntensity: number;
   diskRotationSpeed: number;
   spinDirection: 1 | -1;
@@ -295,6 +376,7 @@ export interface BlackHole3Config {
   glowIntensity: number;
   lightBending: number;
   lensingIntensity: number;
+  jetIntensity?: number;
   dustDensity: number;
   blurSoftness: number;
   contrast: number;
@@ -315,6 +397,101 @@ export interface CinematicBlackHoleSummary {
   label: string;
   isPrimary: boolean;
   config: BlackHole3Config;
+}
+
+export type PlanetExplosionStageMode = 'auto' | 1 | 2 | 3 | 4;
+
+export interface PlanetExplosionConfig {
+  active: boolean;
+  paused: boolean;
+  targetBodyId: string;
+  stageMode: PlanetExplosionStageMode;
+  explosionIntensity: number;
+  shockwaveSpeed: number;
+  debrisCount: number;
+  debrisSize: number;
+  debrisVelocity: number;
+  plasmaTemperature: number;
+  plasmaColor: string;
+  plasmaGlow: number;
+  debrisLifetime: number;
+  tidalStretchEnabled: boolean;
+}
+
+export interface BinaryGravityConfig {
+  showGravitationalWaves: boolean;
+  showSpacetimeGrid: boolean;
+  waveIntensity: number;
+  spacetimeGridScale: number;
+  centralMassRatio: number;
+  approachSpeed: number;
+  mergerModeEnabled: boolean;
+  multiBhMode?: MultiBhMode;
+  multiBhModes?: MultiBhMode[];
+  selectedPairIds?: [string, string] | null;
+  interactionGroupIds?: string[];
+  autoLodEnabled?: boolean;
+}
+
+export type CinematicCameraShotId =
+  | 'panorama'
+  | 'planet_fracture'
+  | 'explosion_external'
+  | 'debris_follow'
+  | 'binary_orbit'
+  | 'merger_direct'
+  | 'auto_director';
+
+export interface CinematicCameraConfig {
+  cinematicEnabled: boolean;
+  activeShot: CinematicCameraShotId;
+  cameraShakeEnabled: boolean;
+  cameraShakeIntensity: number;
+}
+
+export interface CinematicPostFxConfig {
+  bloomIntensity: number;
+  blackHoleBloomIntensity: number;
+  particleDensity: number;
+  debrisDetail: number;
+  motionBlurEnabled: boolean;
+  dofEnabled: boolean;
+  dofAperture: number;
+  heatDistortionEnabled: boolean;
+  volumetricLightingEnabled: boolean;
+  particleLodEnabled: boolean;
+  cosmicBackgroundEnabled: boolean;
+  glowingStarsEnabled: boolean;
+  starBrightness: number;
+}
+
+export interface PlanetExplosionRuntimeStatus {
+  active: boolean;
+  paused: boolean;
+  targetBodyId: string;
+  targetLabel: string;
+  currentStage: 0 | 1 | 2 | 3 | 4;
+  stageProgress: number;
+  elapsed: number;
+  debrisActiveCount: number;
+  accretedCount: number;
+  tidalStress: number;
+}
+
+export interface BinaryGravityRuntimeStatus {
+  enabled: boolean;
+  phase: 'idle' | 'capture' | 'inspiral' | 'coalescence' | 'ringdown' | 'merged';
+  separation: number;
+  orbitalFreqHz: number;
+  gwAmplitude: number;
+  ringdownAmplitude: number;
+  merged: boolean;
+  activeMode?: MultiBhMode;
+  activeBlackHoleCount?: number;
+  remnantStyle?: CentralBlackHoleType;
+  radiatedEnergyPct?: number;
+  lodSummary?: string;
+  activePairLabel?: string;
 }
 
 export interface SimulationConfig {
@@ -349,7 +526,9 @@ export interface SimulationConfig {
   respawnOnAbsorb: boolean;
   autoSpawnEnabled: boolean;
   spawnCivilizationsEnabled: boolean;
+  civSpawnChance: number;
   spawnFleetsEnabled: boolean;
+  fleetDiverseDesignsEnabled: boolean;
   clickSpawnMode: ClickSpawnMode;
   starMoveMode: boolean;
   bh3MoveMode: boolean;
@@ -359,25 +538,45 @@ export interface SimulationConfig {
   pilotWeaponMode: PilotWeaponMode;
   pilotSpeedTier: PilotSpeedTier;
   pilotHyperJumpEnabled: boolean;
-  fighterMode: boolean;
+  pilotShieldEnabled: boolean;
+  pilotShieldLayers: PilotShieldLayers;
+  pilotEscortsEnabled: boolean;
+  pilotFiveBeamPortal?: boolean;
+  pilotEscortFormation: PilotEscortFormation;
+  pilotInspect360?: boolean;
+  pilotCockpitView?: boolean;
+  pilotInspectThrottle?: number;
+  uiInspectFocus?: boolean;
+  stationMode: boolean;
+  playerShipDesigns?: PlayerShipDesignState;
+  stationConfig?: PersonalStationConfig;
   graphicsQuality: GraphicsQualityTier;
+  ionCannonGraphics: IonCannonGraphicsTier;
   centralBlackHoleType: CentralBlackHoleType;
   binaryBlackHole: boolean;
   binaryMassRatio: number;
   binaryInspiral: boolean;
   bh2: BlackHole2Config;
   bh3: BlackHole3Config;
+  planetExplosion: PlanetExplosionConfig;
+  binaryGravity: BinaryGravityConfig;
+  cinematicCamera: CinematicCameraConfig;
+  postFx: CinematicPostFxConfig;
 }
 
 export const DEFAULT_BH2_CONFIG: BlackHole2Config = {
   size: 1.05,
+  horizonScale: 1.0,
   massRatio: 0.85,
   gravityStrength: 1.15,
+  gravityInfluenceRadius: 48,
   suctionSpeed: 0.65,
   spacetimeWarp: 1.1,
   timeScale: 1.0,
   diskRotationSpeed: 1.35,
   spinDirection: -1,
+  spinTiltX: 0,
+  spinTiltZ: 0,
   diskThickness: 1.2,
   diskBrightness: 1.25,
   diskIntensity: 1.0,
@@ -387,6 +586,7 @@ export const DEFAULT_BH2_CONFIG: BlackHole2Config = {
   temperatureKelvin: 24000,
   lightBending: 1.0,
   lensingIntensity: 1.3,
+  jetIntensity: 1.0,
   contrast: 1.0,
   blackHoleColor: '#000000',
   diskColor: '#ffffff',
@@ -398,7 +598,7 @@ export const DEFAULT_BH2_CONFIG: BlackHole2Config = {
   showDisk: true,
   showLensing: true,
   showJets: true,
-  showDustShroud: true,
+  showDustShroud: false,
   showSpacetimeWarp: true,
   orbitDistance: 28,
   orbitInclination: 8,
@@ -414,8 +614,10 @@ export const DEFAULT_BH3_CONFIG: BlackHole3Config = {
   posY: 0,
   posZ: 0,
   size: 1.15,
+  horizonScale: 1.0,
   massRatio: 1.2,
   gravityStrength: 1.25,
+  gravityInfluenceRadius: 52,
   swirlIntensity: 1.15,
   diskRotationSpeed: 1.15,
   spinDirection: 1,
@@ -432,6 +634,7 @@ export const DEFAULT_BH3_CONFIG: BlackHole3Config = {
   glowIntensity: 1.15,
   lightBending: 1.25,
   lensingIntensity: 1.35,
+  jetIntensity: 1.0,
   dustDensity: 1.1,
   blurSoftness: 0.75,
   contrast: 1.18,
@@ -443,8 +646,63 @@ export const DEFAULT_BH3_CONFIG: BlackHole3Config = {
   showDisk: true,
   showLensing: true,
   showJets: false,
-  showDustShroud: true,
-  interactionEnabled: false,
+  showDustShroud: false,
+  interactionEnabled: true,
+};
+
+export const DEFAULT_PLANET_EXPLOSION_CONFIG: PlanetExplosionConfig = {
+  active: false,
+  paused: false,
+  targetBodyId: 'planet',
+  stageMode: 'auto',
+  explosionIntensity: 1.35,
+  shockwaveSpeed: 1.0,
+  debrisCount: 1200,
+  debrisSize: 1.0,
+  debrisVelocity: 1.0,
+  plasmaTemperature: 14500,
+  plasmaColor: '#ff7a29',
+  plasmaGlow: 1.25,
+  debrisLifetime: 1.0,
+  tidalStretchEnabled: true,
+};
+
+export const DEFAULT_BINARY_GRAVITY_CONFIG: BinaryGravityConfig = {
+  showGravitationalWaves: false,
+  showSpacetimeGrid: false,
+  waveIntensity: 1.15,
+  spacetimeGridScale: 1.0,
+  centralMassRatio: 1.0,
+  approachSpeed: 0.65,
+  mergerModeEnabled: false,
+  multiBhMode: undefined,
+  multiBhModes: [],
+  selectedPairIds: null,
+  interactionGroupIds: [],
+  autoLodEnabled: true,
+};
+
+export const DEFAULT_CINEMATIC_CAMERA_CONFIG: CinematicCameraConfig = {
+  cinematicEnabled: false,
+  activeShot: 'panorama',
+  cameraShakeEnabled: false,
+  cameraShakeIntensity: 0.85,
+};
+
+export const DEFAULT_CINEMATIC_POSTFX_CONFIG: CinematicPostFxConfig = {
+  bloomIntensity: 0.5,
+  blackHoleBloomIntensity: 1.0,
+  particleDensity: 1.0,
+  debrisDetail: 1.0,
+  motionBlurEnabled: true,
+  dofEnabled: false,
+  dofAperture: 0.45,
+  heatDistortionEnabled: true,
+  volumetricLightingEnabled: true,
+  particleLodEnabled: true,
+  cosmicBackgroundEnabled: true,
+  glowingStarsEnabled: true,
+  starBrightness: 3.5,
 };
 
 export interface PhysicsStats {
@@ -465,6 +723,11 @@ export interface PhysicsStats {
   playerEscortsMax?: number;
   visualTierName?: string;
   visualTierRoman?: string;
+  playerShieldHp?: number;
+  playerShieldMaxHp?: number;
+  playerShieldTier?: number;
+  playerShieldRecharging?: boolean;
+  playerEscortsEngaging?: number;
 }
 
 export interface CelestialInfo {

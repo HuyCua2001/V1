@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -13,8 +13,10 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Film,
   Flame,
   Focus,
+  Hexagon,
   Magnet,
   Move,
   Orbit,
@@ -23,17 +25,21 @@ import {
   RefreshCw,
   Rocket,
   RotateCcw,
+  Shield,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   CELESTIAL_CATALOG,
   DEFAULT_BH2_CONFIG,
   DEFAULT_BH3_CONFIG,
-  type Bh2InteractionMode,
+  type BinaryGravityRuntimeStatus,
   type BlackHole2Config,
   type BlackHole3Config,
   type CameraNudgeDirection,
@@ -42,18 +48,57 @@ import {
   type CelestialInfo,
   type CentralBlackHoleType,
   type CinematicBlackHoleSummary,
+  type CinematicCameraShotId,
   type ClickSpawnMode,
   type CustomBlackHoleSettings,
   type EvolutionBranch,
   type FleetSummaryItem,
   type GraphicsQualityTier,
   type InspectTargetId,
+  type MultiBhResetScope,
+  type MultiBlackHoleItem,
+  type PendingPlacementState,
+  type PilotEscortFormation,
+  type PilotShieldLayers,
   type PilotWeaponMode,
+  type PlanetExplosionRuntimeStatus,
+  type PlanetExplosionStageMode,
+  type PlayerShipDesignConfig,
+  type PlayerShipDesignSlot,
   type ShipVisualUpgradeNotice,
   type SimulationConfig,
 } from '../blackhole/types';
+import {
+  CRUISER_FIGHTER_SPECIAL_PRESET_ID,
+  CRUISER_GUNMETAL_SPECIAL_PRESET_ID,
+  DEFAULT_PLAYER_SHIP_DESIGNS,
+  applyPresetToDesign,
+  createDefaultDesignForSlot,
+  isFighterSpecialDesign,
+  isGunmetalSpecialDesign,
+} from '../blackhole/shipDesignCatalog';
+import { DEFAULT_GUNMETAL_LE_CONFIG } from '../spacefighter/fighterGunmetalCatalog';
+import {
+  ION_CANNON_TIER_OPTIONS,
+  saveIonCannonGraphicsTier,
+} from '../blackhole/ionCannonSystem';
+import type {
+  JumpDestinationSpec,
+  JumpTargetOption,
+  MagneticCannonPhase,
+  StationJumpPhase,
+  StationPlayerRelation,
+} from '../spacestation/stationTypes';
+import { CameraGraphicsTab } from './CameraGraphicsTab';
+import { ExplosionTab } from './ExplosionTab';
+import { ShipDesignPanel } from './ShipDesignPanel';
+import {
+  MultiBlackHoleDetailDrawer,
+  MultiBlackHoleTab,
+  PlacementConfirmBar,
+} from './MultiBlackHoleTab';
 
-type DockTab = 'disk' | 'bodies' | 'gravity' | 'binary' | 'spawn';
+type DockTab = 'disk' | 'bodies' | 'gravity' | 'binary' | 'spawn' | 'explosion' | 'camera';
 
 interface BlackHoleHUDProps {
   config: SimulationConfig;
@@ -63,6 +108,8 @@ interface BlackHoleHUDProps {
   customPlanetCount: number;
   customBlackHoles: CustomBlackHoleSettings[];
   cinematicBlackHoles: CinematicBlackHoleSummary[];
+  multiBlackHoles: MultiBlackHoleItem[];
+  pendingPlacement: PendingPlacementState;
   followingLabel: string | null;
   followingFleetId: string | null;
   absorbedCount: number;
@@ -82,7 +129,14 @@ interface BlackHoleHUDProps {
   shipUpgradeNotice?: ShipVisualUpgradeNotice | null;
   playerEscortsAlive: number;
   playerEscortsMax: number;
+  playerShieldHp: number;
+  playerShieldMaxHp: number;
+  playerShieldTier: number;
+  playerShieldRecharging: boolean;
+  playerEscortsEngaging: number;
   binaryMerged: boolean;
+  explosionStatus: PlanetExplosionRuntimeStatus;
+  binaryStatus: BinaryGravityRuntimeStatus;
   dockCollapsed: boolean;
   onToggleDock: () => void;
   onSelectPreset: (preset: CameraPresetId) => void;
@@ -102,7 +156,12 @@ interface BlackHoleHUDProps {
   onResetCinematicBhs: () => void;
   onAddMultiBlackHole: (style: CentralBlackHoleType) => string | null;
   onRemoveMultiBlackHoleByStyle: (style: CentralBlackHoleType) => boolean;
+  onRemoveMultiBhById: (id: string) => boolean;
   onClearAllMultiBlackHoles: () => void;
+  onConfirmPendingPlacement: () => string | null;
+  onUnlockPendingPlacement: () => void;
+  onCancelPendingPlacement: () => void;
+  onResetMultiBhScope: (scope: MultiBhResetScope, selectedBhId?: string) => void;
   onResetOrbits: () => void;
   onResetBinary: () => void;
   onSpawnStarSystem: () => void;
@@ -112,8 +171,43 @@ interface BlackHoleHUDProps {
   onChangeEvolutionBranch: (id: string, branch: EvolutionBranch) => void;
   onStepEvolutionStage: (id: string, delta: number) => void;
   onClearCustomPlanets: () => void;
+  onStartPlanetExplosion: (targetId: string, startStage?: 1 | 2 | 3 | 4) => void;
+  onJumpExplosionStage: (targetId: string, stage: PlanetExplosionStageMode) => void;
+  onRestoreExplodedPlanet: () => void;
+  onPlacePlanetInTidalZone: (targetId: string) => void;
+  onSelectCinematicShot: (shot: CinematicCameraShotId) => void;
   onResetAll: () => void;
   onCloseInspect: () => void;
+  onChangePlayerShipDesign: (slot: PlayerShipDesignSlot, next: PlayerShipDesignConfig) => void;
+  stationDeployed?: boolean;
+  stationDestroyed?: boolean;
+  stationRelation?: StationPlayerRelation;
+  stationLinkedActive?: boolean;
+  onChangeStationRelation?: (relation: StationPlayerRelation) => void;
+  onEnterStation?: () => void;
+  onRebuildStation?: () => void;
+  playerJumpTelemetry?: {
+    phase: StationJumpPhase;
+    progress: number;
+    label: string;
+    magPhase: MagneticCannonPhase;
+    magCooldown: number;
+    magCooldownMax: number;
+    lockedTargetLabel?: string | null;
+  };
+  onPlayerJumpCommand?: (spec: JumpDestinationSpec) => void;
+  onCancelPlayerJump?: () => void;
+  onStartJumpPointPick?: () => void;
+  onGetJumpTargets?: () => JumpTargetOption[];
+  onLockNearestMagTarget?: () => void;
+  onClearMagTargetLock?: () => void;
+  onSelectMagTarget?: (id: string) => void;
+  pilotInspectZoom?: number;
+  onSetPilotInspectZoom?: (zoom: number) => void;
+  onSetPilotInspectAutoSpin?: (enabled: boolean) => void;
+  onSetPilotInspectAngle?: (yawOffset: number, pitch: number, zoom?: number) => void;
+  onSetPlayerShipLevel?: (level: number) => void;
+  onDesignOpenChange?: (open: boolean) => void;
 }
 
 const CORE_CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
@@ -214,7 +308,7 @@ const CELESTIAL_OPTIONS: Array<{
   },
 ];
 
-export function BlackHoleHUD({
+function BlackHoleHUDImpl({
   config,
   activePreset,
   selectedTarget,
@@ -222,6 +316,8 @@ export function BlackHoleHUD({
   customPlanetCount,
   customBlackHoles,
   cinematicBlackHoles,
+  multiBlackHoles,
+  pendingPlacement,
   followingLabel,
   followingFleetId,
   absorbedCount,
@@ -241,7 +337,14 @@ export function BlackHoleHUD({
   shipUpgradeNotice,
   playerEscortsAlive,
   playerEscortsMax,
+  playerShieldHp,
+  playerShieldMaxHp,
+  playerShieldTier,
+  playerShieldRecharging,
+  playerEscortsEngaging,
   binaryMerged,
+  explosionStatus,
+  binaryStatus,
   dockCollapsed,
   onToggleDock,
   onSelectPreset,
@@ -261,7 +364,12 @@ export function BlackHoleHUD({
   onResetCinematicBhs,
   onAddMultiBlackHole,
   onRemoveMultiBlackHoleByStyle,
+  onRemoveMultiBhById,
   onClearAllMultiBlackHoles,
+  onConfirmPendingPlacement,
+  onUnlockPendingPlacement,
+  onCancelPendingPlacement,
+  onResetMultiBhScope,
   onResetOrbits,
   onResetBinary,
   onSpawnStarSystem,
@@ -271,16 +379,71 @@ export function BlackHoleHUD({
   onChangeEvolutionBranch,
   onStepEvolutionStage,
   onClearCustomPlanets,
+  onStartPlanetExplosion,
+  onJumpExplosionStage,
+  onRestoreExplodedPlanet,
+  onPlacePlanetInTidalZone,
+  onSelectCinematicShot,
   onResetAll,
   onCloseInspect,
+  onChangePlayerShipDesign,
+  stationDeployed = false,
+  stationDestroyed = false,
+  stationRelation = 'ally',
+  stationLinkedActive = false,
+  onChangeStationRelation,
+  onEnterStation,
+  onRebuildStation,
+  playerJumpTelemetry,
+  onPlayerJumpCommand,
+  onCancelPlayerJump,
+  onStartJumpPointPick,
+  onGetJumpTargets,
+  onLockNearestMagTarget,
+  onClearMagTargetLock,
+  onSelectMagTarget,
+  pilotInspectZoom = 1.0,
+  onSetPilotInspectZoom,
+  onSetPilotInspectAutoSpin,
+  onSetPilotInspectAngle,
+  onSetPlayerShipLevel,
+  onDesignOpenChange,
 }: BlackHoleHUDProps) {
   const centralType: CentralBlackHoleType = config.centralBlackHoleType ?? 'bh3';
   const [activeTab, setActiveTab] = useState<DockTab>('disk');
   const [activeBhTarget, setActiveBhTarget] = useState<CentralBlackHoleType>(centralType);
   const [selectedBh3Id, setSelectedBh3Id] = useState<string>('blackhole3');
+  const [multiBhDrawerOpen, setMultiBhDrawerOpen] = useState(false);
+  const [selectedDetailBhId, setSelectedDetailBhId] = useState<string>('blackhole2');
   const [fleetMenuOpen, setFleetMenuOpen] = useState(false);
+  const [pilotSlideOpen, setPilotSlideOpen] = useState(false);
+  const [pilotPanelHidden, setPilotPanelHidden] = useState(false);
+  const [shipDesignOpen, setShipDesignOpen] = useState(false);
+  const [inspectAutoSpin, setInspectAutoSpin] = useState(false);
+  const [pilotJumpMenuOpen, setPilotJumpMenuOpen] = useState(false);
+  const [pilotJumpTargets, setPilotJumpTargets] = useState<JumpTargetOption[]>([]);
+  const [pilotLockMenuOpen, setPilotLockMenuOpen] = useState(false);
+  const [pilotLockTargets, setPilotLockTargets] = useState<JumpTargetOption[]>([]);
   const nudgeTimerRef = useRef<number | null>(null);
   const nudgeLastTsRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (config.pilotMode) {
+      setPilotPanelHidden(false);
+      const raf = requestAnimationFrame(() => setPilotSlideOpen(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    setPilotSlideOpen(false);
+    setShipDesignOpen(false);
+    setInspectAutoSpin(false);
+    onSetPilotInspectAutoSpin?.(false);
+    return undefined;
+  }, [config.pilotMode, onSetPilotInspectAutoSpin]);
+
+  useEffect(() => {
+    onDesignOpenChange?.(Boolean(config.pilotMode && shipDesignOpen));
+    return () => onDesignOpenChange?.(false);
+  }, [config.pilotMode, shipDesignOpen, onDesignOpenChange]);
 
   useEffect(() => {
     setActiveBhTarget(config.centralBlackHoleType ?? 'bh3');
@@ -315,6 +478,16 @@ export function BlackHoleHUD({
     if (selectedTarget && (selectedTarget === 'blackhole3' || selectedTarget.startsWith('bh3_copy_'))) {
       setSelectedBh3Id(selectedTarget);
     }
+    if (
+      selectedTarget &&
+      (selectedTarget === 'horizon' ||
+        selectedTarget === 'blackhole2' ||
+        selectedTarget === 'blackhole3' ||
+        selectedTarget.startsWith('custom_bh_') ||
+        selectedTarget.startsWith('bh3_copy_'))
+    ) {
+      setSelectedDetailBhId(selectedTarget);
+    }
   }, [selectedTarget]);
 
   const activeBh3Summary =
@@ -327,10 +500,6 @@ export function BlackHoleHUD({
   const isBinaryCompanion = centralType !== 'bh2' && config.binaryBlackHole;
   const nonPrimaryBh3List = cinematicBlackHoles.filter((b) => !b.isPrimary);
   const nonPrimaryVisibleBh3Count = nonPrimaryBh3List.filter((b) => b.config.visible).length;
-  const bh1ExtraCount = customBlackHoles.filter((b) => (b.style ?? 'bh1') === 'bh1').length;
-  const bh2ExtraCount = customBlackHoles.filter((b) => b.style === 'bh2').length;
-  const bh3ExtraCount = nonPrimaryBh3List.length;
-  const totalExtraMultiBhCount = customBlackHoles.length + nonPrimaryBh3List.length;
 
   const updateActiveBh3 = (patch: Partial<BlackHole3Config>) => {
     if (activeBh3Summary?.isPrimary || activeBh3Id === 'blackhole3') {
@@ -1153,6 +1322,26 @@ export function BlackHoleHUD({
                       )}
                     </div>
 
+                    {!isStarSelection && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            planetExplosion: {
+                              ...prev.planetExplosion,
+                              targetBodyId: inspected.id,
+                            },
+                          }));
+                          onStartPlanetExplosion(inspected.id, 1);
+                        }}
+                        className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-orange-400/50 bg-orange-500/18 px-2.5 text-[11px] font-medium text-orange-100 transition-colors hover:border-orange-300 hover:bg-orange-500/32 hover:text-white whitespace-nowrap"
+                      >
+                        <Flame className="h-3 w-3 text-orange-300" />
+                        <span>Kích nổ hành tinh</span>
+                      </button>
+                    )}
+
                     {isStarSelection && (
                       <p className="text-[10px] leading-snug text-stone-400">
                         Kéo chuột hoặc <span className="font-mono text-stone-200">Shift+Kéo</span> để dời sao &amp; hệ hành tinh.
@@ -1292,191 +1481,6 @@ export function BlackHoleHUD({
         )}
       </div>
 
-      {/* Compact Camera Directional Nudge Pad, Free Camera & Pilot Spacecraft Toggle */}
-      <div
-        aria-label="Điều khiển xoay góc nhìn"
-        onPointerDown={(e) => e.stopPropagation()}
-        onWheel={(e) => e.stopPropagation()}
-        className={`pointer-events-auto fixed right-2 z-20 flex flex-col items-center gap-0.5 rounded-lg border border-white/14 bg-[#0b090d]/92 p-1 shadow-xl xl:bottom-2.5 sm:right-2.5 ${
-          dockCollapsed ? 'bottom-2.5' : 'bottom-[31vh]'
-        }`}
-      >
-        <button
-          type="button"
-          title="Chuyển sang chế độ Chiến đấu cơ 3D thế hệ mới (Phím K)"
-          onClick={() => {
-            if (!config.fighterMode && !dockCollapsed) {
-              onToggleDock();
-            }
-            onChangeConfig((prev) => ({
-              ...prev,
-              fighterMode: !prev.fighterMode,
-              pilotMode: !prev.fighterMode ? false : prev.pilotMode,
-              freeCameraMode: !prev.fighterMode ? false : prev.freeCameraMode,
-              starMoveMode: !prev.fighterMode ? false : prev.starMoveMode,
-              clickSpawnMode: !prev.fighterMode ? 'off' : prev.clickSpawnMode,
-            }));
-          }}
-          className={`mb-0.5 inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
-            config.fighterMode
-              ? 'border-cyan-400 bg-cyan-400 text-stone-950'
-              : 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200 hover:border-cyan-400/70 hover:text-white'
-          }`}
-        >
-          <Crosshair className="h-2.5 w-2.5" />
-          <span>Chiến đấu cơ (K)</span>
-        </button>
-
-        <button
-          type="button"
-          title="Bật/tắt chế độ lái tàu vũ trụ tấn công hành tinh (Phím P)"
-          onClick={() => {
-            if (!config.pilotMode && !dockCollapsed) {
-              onToggleDock();
-            }
-            onChangeConfig((prev) => ({
-              ...prev,
-              pilotMode: !prev.pilotMode,
-              fighterMode: !prev.pilotMode ? false : prev.fighterMode,
-              freeCameraMode: !prev.pilotMode ? false : prev.freeCameraMode,
-              starMoveMode: !prev.pilotMode ? false : prev.starMoveMode,
-              clickSpawnMode: !prev.pilotMode ? 'off' : prev.clickSpawnMode,
-            }));
-          }}
-          className={`mb-0.5 inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
-            config.pilotMode
-              ? 'border-amber-400 bg-amber-400 text-stone-950'
-              : 'border-white/12 bg-white/6 text-stone-200 hover:border-amber-400/50 hover:text-white'
-          }`}
-        >
-          <Rocket className="h-2.5 w-2.5" />
-          <span>{config.pilotMode ? 'Đang lái' : 'Lái tàu (P)'}</span>
-        </button>
-
-        <button
-          type="button"
-          title="Bật/tắt chế độ góc nhìn tự do không khóa vào tâm (Phím F)"
-          onClick={() =>
-            onChangeConfig((prev) => ({
-              ...prev,
-              freeCameraMode: !prev.freeCameraMode,
-              pilotMode: !prev.freeCameraMode ? false : prev.pilotMode,
-            }))
-          }
-          className={`mb-0.5 inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
-            config.freeCameraMode
-              ? 'border-sky-400 bg-sky-400 text-stone-950'
-              : 'border-white/12 bg-white/6 text-stone-300 hover:border-sky-400/50 hover:text-white'
-          }`}
-        >
-          <Compass className="h-2.5 w-2.5" />
-          <span>{config.freeCameraMode ? 'Cam tự do' : 'Khóa tâm'}</span>
-        </button>
-
-        <button
-          type="button"
-          title={config.pilotMode ? 'Quay lên (W)' : config.freeCameraMode ? 'Ngước lên' : 'Xoay lên'}
-          aria-label="Xoay lên"
-          onPointerDown={() => startCameraHold('up')}
-          onPointerUp={stopCameraHold}
-          onPointerLeave={stopCameraHold}
-          onPointerCancel={stopCameraHold}
-          className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
-        >
-          <ArrowUp className="h-3 w-3" />
-        </button>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            title={config.pilotMode ? 'Quay sang trái (A)' : config.freeCameraMode ? 'Quay sang trái' : 'Xoay sang trái'}
-            aria-label="Xoay sang trái"
-            onPointerDown={() => startCameraHold('left')}
-            onPointerUp={stopCameraHold}
-            onPointerLeave={stopCameraHold}
-            onPointerCancel={stopCameraHold}
-            className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
-          >
-            <ArrowLeft className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            title={config.pilotMode ? 'Dừng tàu' : followingLabel ? 'Dừng theo dõi' : 'Về góc nhìn mẫu'}
-            aria-label={config.pilotMode ? 'Dừng tàu' : followingLabel ? 'Dừng theo dõi' : 'Về góc nhìn mẫu'}
-            onClick={() => {
-              if (config.pilotMode) {
-                onStopPilotShip();
-              } else if (followingLabel) {
-                onStopFollowing();
-              } else {
-                onSelectPreset('reference');
-              }
-            }}
-            className={`flex h-5.5 w-5.5 items-center justify-center rounded border text-[10px] font-semibold transition-colors ${
-              config.pilotMode || followingLabel
-                ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/35'
-                : 'border-white/12 bg-white/6 text-amber-300 hover:bg-white/15'
-            }`}
-          >
-            {config.pilotMode || followingLabel ? (
-              <Square className="h-2.5 w-2.5 fill-current" />
-            ) : (
-              <RotateCcw className="h-2.5 w-2.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            title={config.pilotMode ? 'Quay sang phải (D)' : config.freeCameraMode ? 'Quay sang phải' : 'Xoay sang phải'}
-            aria-label="Xoay sang phải"
-            onPointerDown={() => startCameraHold('right')}
-            onPointerUp={stopCameraHold}
-            onPointerLeave={stopCameraHold}
-            onPointerCancel={stopCameraHold}
-            className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
-          >
-            <ArrowRight className="h-3 w-3" />
-          </button>
-        </div>
-        <button
-          type="button"
-          title={config.pilotMode ? 'Quay xuống (S)' : config.freeCameraMode ? 'Cúi xuống' : 'Xoay xuống'}
-          aria-label="Xoay xuống"
-          onPointerDown={() => startCameraHold('down')}
-          onPointerUp={stopCameraHold}
-          onPointerLeave={stopCameraHold}
-          onPointerCancel={stopCameraHold}
-          className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
-        >
-          <ArrowDown className="h-3 w-3" />
-        </button>
-
-        {(config.freeCameraMode || config.pilotMode) && (
-          <div className="mt-0.5 flex w-full items-center gap-0.5 border-t border-white/10 pt-0.5">
-            <button
-              type="button"
-              title="Bay tiến tới"
-              onPointerDown={() => startCameraHold('forward')}
-              onPointerUp={stopCameraHold}
-              onPointerLeave={stopCameraHold}
-              onPointerCancel={stopCameraHold}
-              className="flex h-5 flex-1 items-center justify-center rounded border border-white/12 bg-white/6 text-[9px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
-            >
-              Tiến
-            </button>
-            <button
-              type="button"
-              title={config.pilotMode ? 'Lùi / Phanh' : 'Bay lùi lại'}
-              onPointerDown={() => startCameraHold('backward')}
-              onPointerUp={stopCameraHold}
-              onPointerLeave={stopCameraHold}
-              onPointerCancel={stopCameraHold}
-              className="flex h-5 flex-1 items-center justify-center rounded border border-white/12 bg-white/6 text-[9px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
-            >
-              Lùi
-            </button>
-          </div>
-        )}
-      </div>
-
       {/* Non-intrusive Top-Center Warship Visual Evolution Banner */}
       {config.pilotMode && shipUpgradeNotice && (
         <div className="pointer-events-none fixed left-1/2 top-14 z-20 -translate-x-1/2 rounded-md border border-cyan-400/65 bg-[#090d16]/94 px-3.5 py-1.5 text-center shadow-2xl">
@@ -1491,223 +1495,81 @@ export function BlackHoleHUD({
         </div>
       )}
 
-      {/* Compact Collapsible Bottom Control Dock & Pilot Tactical Weapon Strip */}
-      <div className="pointer-events-none flex flex-col items-center">
-        {config.pilotMode && (
-          <div
-            aria-label="Bảng vũ khí tàu vũ trụ"
-            onPointerDown={(e) => e.stopPropagation()}
-            onWheel={(e) => e.stopPropagation()}
-            className="pointer-events-auto mb-1 flex max-w-[94vw] flex-wrap items-center justify-center gap-1 rounded-lg border border-amber-400/35 bg-[#0b090d]/95 px-2.5 py-1 shadow-xl"
-          >
-            {/* Hull Integrity / HP Bar & Level + Escorts */}
-            <div className="flex items-center gap-1.5 rounded border border-white/10 bg-white/5 px-1.5 py-0.5">
-              <span className="rounded bg-amber-400/20 px-1 py-0.2 font-mono text-[10px] font-semibold text-amber-300 whitespace-nowrap">
-                Cấp {playerLevel}/{playerMaxLevel}
-              </span>
-              {playerTierName && (
-                <span
-                  title={`Thế hệ ngoại hình hiện tại: ${playerTierName}`}
-                  className="rounded border border-cyan-400/30 bg-cyan-500/12 px-1 py-0.2 font-mono text-[9px] font-semibold text-cyan-200 whitespace-nowrap"
-                >
-                  {playerTierName}
-                </span>
-              )}
-              <span className="text-[10px] font-semibold text-stone-300">Giáp</span>
-              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/12">
-                <div
-                  className={`h-full rounded-full transition-all duration-150 ${
-                    playerHp / Math.max(1, playerMaxHp) > 0.55
-                      ? 'bg-emerald-400'
-                      : playerHp / Math.max(1, playerMaxHp) > 0.28
-                        ? 'bg-amber-400'
-                        : 'bg-rose-500'
-                  }`}
-                  style={{
-                    width: `${Math.max(0, Math.min(100, Math.round((playerHp / Math.max(1, playerMaxHp)) * 100)))}%`,
-                  }}
-                />
-              </div>
-              <span className="font-mono text-[10px] tabular-nums text-stone-200">
-                {Math.round(playerHp)}
-              </span>
-              {config.pilotShipClass === 'fortress' && (
-                <span
-                  title="Số tàu hộ tống bảo vệ tàu mẹ còn sống — Pháo đài chỉ bị phá hủy khi hộ tống bị tiêu diệt hết hoặc địch đâm thủng vào sát lõi"
-                  className="rounded border border-sky-400/30 bg-sky-500/15 px-1 font-mono text-[10px] tabular-nums text-sky-200 whitespace-nowrap"
-                >
-                  Hộ tống {playerEscortsAlive}/{playerEscortsMax}
-                </span>
-              )}
-            </div>
+      {/* Compact Collapsible Bottom Control Dock, 3D Placement Confirm Bar & Detail Drawer */}
+      <div
+        className={`pointer-events-none flex flex-col ${
+          config.pilotMode ? 'items-end' : 'items-center'
+        }`}
+      >
+        <PlacementConfirmBar
+          pendingPlacement={pendingPlacement}
+          onConfirm={onConfirmPendingPlacement}
+          onUnlock={onUnlockPendingPlacement}
+          onCancel={onCancelPendingPlacement}
+        />
 
-            {/* Ship Class Selector: Model 1 Cruiser vs Model 2 Titan Fortress + Escorts */}
-            <div className="flex items-center gap-0.5 rounded border border-white/10 bg-white/5 p-0.5">
-              {(
-                [
-                  { id: 'cruiser', label: 'Mẫu 1: Tuần dương' },
-                  { id: 'fortress', label: 'Mẫu 2: Pháo đài' },
-                ] as const
-              ).map((cls) => (
-                <button
-                  key={cls.id}
-                  type="button"
-                  title={
-                    cls.id === 'fortress'
-                      ? 'Chiến hạm Pháo đài: 20 cấp (đổi hình dạng mỗi 5 cấp), thêm 2-5 tàu hộ tống mỗi cấp bảo vệ, giáp 6500+'
-                      : 'Tàu Tuần dương hạng nặng: 10 cấp tiến hóa hình dạng & vũ khí, giáp 2200+'
-                  }
-                  onClick={() => onChangeConfig((prev) => ({ ...prev, pilotShipClass: cls.id }))}
-                  className={`h-5 rounded px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    config.pilotShipClass === cls.id
-                      ? 'bg-amber-400 text-stone-950 font-semibold'
-                      : 'text-stone-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {cls.label}
-                </button>
-              ))}
-            </div>
-
-            {/* 6 Flight Speed Tiers (1x..8x) + Free Spatial Hyper-Jump Toggle + Stop */}
-            <div className="flex items-center gap-0.5 rounded border border-white/10 bg-white/5 p-0.5">
-              {([1, 2, 3, 4, 6, 8] as const).map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  title={
-                    tier === 8
-                      ? 'Mốc 8x: Tốc độ tăng tốc tối đa (Phím C để chuyển)'
-                      : `Chế độ tốc độ ${tier}x (Phím C để chuyển)`
-                  }
-                  onClick={() => onChangeConfig((prev) => ({ ...prev, pilotSpeedTier: tier }))}
-                  className={`h-5 rounded px-1.5 text-[10px] font-mono font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    config.pilotSpeedTier === tier
-                      ? tier === 8
-                        ? 'bg-cyan-400 text-stone-950'
-                        : 'bg-sky-400 text-stone-950'
-                      : 'text-stone-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {tier}x
-                </button>
-              ))}
-              <button
-                type="button"
-                title="Bật/tắt Nhảy Không Gian tự do khi giữ Shift tăng tốc (Phím V)"
-                onClick={() =>
-                  onChangeConfig((prev) => ({
-                    ...prev,
-                    pilotHyperJumpEnabled: !prev.pilotHyperJumpEnabled,
-                  }))
-                }
-                className={`ml-0.5 inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  config.pilotHyperJumpEnabled
-                    ? 'border-violet-300 bg-violet-400 text-stone-950 font-semibold'
-                    : 'border-white/15 bg-white/6 text-stone-300 hover:border-violet-400/50 hover:text-white'
-                }`}
-              >
-                <Sparkles className="h-2.5 w-2.5" />
-                <span>Nhảy KG (V)</span>
-              </button>
-              <button
-                type="button"
-                title="Dừng hẳn tàu tại chỗ (Phím X)"
-                onClick={onStopPilotShip}
-                className="ml-0.5 inline-flex h-5 items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/20 px-1.5 text-[10px] font-medium text-rose-100 transition-colors hover:bg-rose-500/35 whitespace-nowrap shrink-0"
-              >
-                <Square className="h-2 w-2 fill-current" />
-                <span>Dừng (X)</span>
-              </button>
-            </div>
-
-            {(
-              [
-                { id: 'plasma_cannon', keyNum: '1', label: 'Plasma', icon: Zap },
-                { id: 'missile_salvo', keyNum: '2', label: 'Tên lửa', icon: Rocket },
-                { id: 'ion_beam', keyNum: '3', label: 'Ion', icon: Crosshair },
-                { id: 'nova_bomb', keyNum: '4', label: 'Nova', icon: Flame },
-                { id: 'black_hole_orb', keyNum: '5', label: 'Hố đen', icon: Orbit },
-              ] as Array<{ id: PilotWeaponMode; keyNum: string; label: string; icon: typeof Zap }>
-            ).map((w) => {
-              const Icon = w.icon;
-              const active = config.pilotWeaponMode === w.id;
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() =>
-                    onChangeConfig((prev) => ({ ...prev, pilotWeaponMode: w.id }))
-                  }
-                  className={`inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'border-amber-400 bg-amber-400 text-stone-950'
-                      : 'border-white/12 bg-white/6 text-stone-200 hover:border-amber-400/50 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-2.5 w-2.5" />
-                  <span>
-                    {w.keyNum}.{w.label}
-                  </span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={onTriggerPilotAttack}
-              className="inline-flex h-6 items-center gap-1 rounded border border-rose-400/70 bg-rose-500 px-2 text-[10px] font-semibold text-white transition-colors hover:bg-rose-400 whitespace-nowrap shrink-0"
-            >
-              <Crosshair className="h-2.5 w-2.5" />
-              <span>Bắn</span>
-            </button>
-
-            <span className="px-1 text-[10px] font-mono tabular-nums text-stone-300 whitespace-nowrap">
-              Hạ <strong className="text-cyan-300">{playerKills}</strong>/<strong className="text-amber-300">{playerPlanetsDestroyed}</strong>
-            </span>
-
-            <button
-              type="button"
-              onClick={() => onChangeConfig((prev) => ({ ...prev, pilotMode: false }))}
-              className="inline-flex h-6 items-center gap-0.5 rounded border border-white/15 bg-white/8 px-1.5 text-[10px] font-medium text-stone-300 transition-colors hover:bg-white/15 hover:text-white whitespace-nowrap shrink-0"
-            >
-              <X className="h-2.5 w-2.5" />
-              <span>Thoát</span>
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={onToggleDock}
-          className={`pointer-events-auto inline-flex h-6 items-center gap-1 rounded border border-white/14 bg-[#0b090d]/90 px-2 text-[10px] font-medium text-stone-200 transition-colors hover:border-amber-400/50 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 ${
-            dockCollapsed ? 'mb-0' : 'mb-1'
-          }`}
-        >
-          {dockCollapsed ? (
-            <>
-              <ChevronUp className="h-3 w-3 text-amber-400" />
-              <span>Điều khiển (H)</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3 w-3 text-amber-400" />
-              <span>Thu gọn (H)</span>
-            </>
-          )}
-        </button>
+        <MultiBlackHoleDetailDrawer
+          open={activeTab === 'binary' && multiBhDrawerOpen && !dockCollapsed}
+          config={config}
+          customBlackHoles={customBlackHoles}
+          cinematicBlackHoles={cinematicBlackHoles}
+          multiBlackHoles={multiBlackHoles}
+          selectedDetailBhId={selectedDetailBhId}
+          onSelectDetailBhId={setSelectedDetailBhId}
+          onClose={() => setMultiBhDrawerOpen(false)}
+          onChangeConfig={onChangeConfig}
+          onUpdateCustomBlackHole={onUpdateCustomBlackHole}
+          onUpdateCinematicBh={onUpdateCinematicBh}
+          onRemoveMultiBhById={onRemoveMultiBhById}
+          onFocusBody={onFocusBody}
+          onResetMultiBhScope={onResetMultiBhScope}
+        />
 
         <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onWheel={(e) => e.stopPropagation()}
-          className={`pointer-events-auto grid w-full max-w-[min(1200px,97vw)] transition-[grid-template-rows,opacity] duration-200 ease-out ${
-            dockCollapsed
-              ? 'pointer-events-none grid-rows-[0fr] opacity-0'
-              : 'grid-rows-[1fr] opacity-100'
+          className={`pointer-events-none flex w-full flex-col gap-1.5 lg:flex-row lg:items-end ${
+            config.pilotMode
+              ? 'items-end justify-end'
+              : 'max-w-[min(1440px,98vw)] items-center justify-center'
           }`}
         >
-          <div className="overflow-hidden">
-            <div className="cosmos-scroll max-h-[30vh] overflow-y-auto rounded-lg border border-white/14 bg-[#0b090d]/94 px-3.5 py-2 shadow-2xl">
-            {/* Single-Row Dock Header: 5 Tabs + Speed + Graphics Quality + Click-Spawn + Playback */}
+          {/* Collapsible Main Control Dock */}
+          <div
+            className={`pointer-events-none flex min-w-0 flex-col ${
+              config.pilotMode ? 'items-end' : 'items-center'
+            } ${dockCollapsed ? 'w-auto shrink-0' : 'w-full lg:flex-1'}`}
+          >
+            <button
+              type="button"
+              onClick={onToggleDock}
+              className={`pointer-events-auto inline-flex h-6 items-center gap-1 rounded border border-white/14 bg-[#0b090d]/90 px-2 text-[10px] font-medium text-stone-200 transition-colors hover:border-amber-400/50 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-400 whitespace-nowrap shrink-0 ${
+                dockCollapsed ? 'mb-0' : 'mb-1'
+              }`}
+            >
+              {dockCollapsed ? (
+                <>
+                  <ChevronUp className="h-3 w-3 text-amber-400" />
+                  <span>Điều khiển (H)</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3 text-amber-400" />
+                  <span>Thu gọn (H)</span>
+                </>
+              )}
+            </button>
+
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              className={`pointer-events-auto grid w-full max-w-[min(1220px,100%)] transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                dockCollapsed
+                  ? 'pointer-events-none grid-rows-[0fr] opacity-0'
+                  : 'grid-rows-[1fr] opacity-100'
+              }`}
+            >
+              <div className="overflow-hidden">
+                <div className="cosmos-scroll max-h-[30vh] overflow-y-auto rounded-lg border border-white/14 bg-[#0b090d]/94 px-3.5 py-2 shadow-2xl">
+            {/* Single-Row Dock Header: 8 Tabs + Speed + Graphics Quality + Click-Spawn + Playback */}
             <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-1.5">
               <div className="flex flex-wrap items-center gap-0.5 rounded-md bg-white/6 p-0.5">
                 <button
@@ -1723,6 +1585,20 @@ export function BlackHoleHUD({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('spawn')}
+                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    activeTab === 'spawn'
+                      ? 'bg-amber-500 text-stone-950'
+                      : config.clickSpawnMode !== 'off'
+                        ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                        : 'text-stone-300 hover:bg-white/8 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  <span>Tạo thêm</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('bodies')}
                   className={`h-6 rounded px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                     activeTab === 'bodies'
@@ -1731,6 +1607,34 @@ export function BlackHoleHUD({
                   }`}
                 >
                   Hành tinh ({enabledCount + customPlanetCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('explosion')}
+                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-orange-400 ${
+                    activeTab === 'explosion'
+                      ? 'bg-orange-500 text-stone-950 font-semibold'
+                      : explosionStatus.active
+                        ? 'bg-orange-500/25 text-orange-200 hover:bg-orange-500/35'
+                        : 'text-stone-300 hover:bg-white/8 hover:text-white'
+                  }`}
+                >
+                  <Flame className="h-2.5 w-2.5" />
+                  <span>Nổ hành tinh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('camera')}
+                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-rose-400 ${
+                    activeTab === 'camera'
+                      ? 'bg-rose-500 text-white font-semibold'
+                      : config.cinematicCamera.cinematicEnabled
+                        ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                        : 'text-stone-300 hover:bg-white/8 hover:text-white'
+                  }`}
+                >
+                  <Film className="h-2.5 w-2.5" />
+                  <span>Camera & Đồ họa</span>
                 </button>
                 <button
                   type="button"
@@ -1755,20 +1659,6 @@ export function BlackHoleHUD({
                 >
                   <Orbit className="h-2.5 w-2.5" />
                   <span>Đa Hố đen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('spawn')}
-                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                    activeTab === 'spawn'
-                      ? 'bg-amber-500 text-stone-950'
-                      : config.clickSpawnMode !== 'off'
-                        ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                        : 'text-stone-300 hover:bg-white/8 hover:text-white'
-                  }`}
-                >
-                  <Sparkles className="h-2.5 w-2.5" />
-                  <span>Tạo thêm</span>
                 </button>
               </div>
 
@@ -1806,6 +1696,7 @@ export function BlackHoleHUD({
                 >
                   <option value="low">Đồ họa: Hiệu năng</option>
                   <option value="medium_high">Đồ họa: Trung bình cao</option>
+                  <option value="high">Đồ họa: Cao</option>
                   <option value="ultra">Đồ họa: Siêu thực</option>
                 </select>
 
@@ -3586,6 +3477,24 @@ export function BlackHoleHUD({
                     >
                       Chỉ mẫu gốc
                     </button>
+                    <button
+                      type="button"
+                      title="Bật/tắt đường quỹ đạo bay của các hành tinh"
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          showOrbitPath: !prev.showOrbitPath,
+                        }))
+                      }
+                      className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        config.showOrbitPath
+                          ? 'border-amber-400/70 bg-amber-400/20 text-amber-100'
+                          : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/14 hover:text-white'
+                      }`}
+                    >
+                      <Orbit className="h-3 w-3 shrink-0" />
+                      <span>Quỹ đạo: {config.showOrbitPath ? 'Bật' : 'Tắt'}</span>
+                    </button>
                   </div>
 
                   {customPlanetCount > 0 && (
@@ -3795,6 +3704,27 @@ export function BlackHoleHUD({
                       <span>Văn minh: {config.spawnCivilizationsEnabled ? 'Bật' : 'Tắt'}</span>
                     </button>
 
+                    <label className="inline-flex h-6.5 items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-500/8 px-2 text-[10px] text-emerald-100 whitespace-nowrap shrink-0">
+                      <span>Tỉ lệ</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={Math.round((config.civSpawnChance ?? 0.2) * 100)}
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            civSpawnChance: Number(e.target.value) / 100,
+                          }))
+                        }
+                        className="w-16 accent-emerald-400"
+                      />
+                      <span className="font-mono tabular-nums w-7 text-right">
+                        {Math.round((config.civSpawnChance ?? 0.2) * 100)}%
+                      </span>
+                    </label>
+
                     <button
                       type="button"
                       title="Bật/tắt sinh các hạm đội tàu chiến mới"
@@ -3811,6 +3741,24 @@ export function BlackHoleHUD({
                       }`}
                     >
                       <span>Hạm đội: {config.spawnFleetsEnabled ? 'Bật' : 'Tắt'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      title="Tự động tạo ngoại hình và vai trò đa dạng cho các hạm đội AI mới"
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          fleetDiverseDesignsEnabled: !prev.fleetDiverseDesignsEnabled,
+                        }))
+                      }
+                      className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        config.fleetDiverseDesignsEnabled
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                          : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/12'
+                      }`}
+                    >
+                      <span>Mẫu đa dạng: {config.fleetDiverseDesignsEnabled ? 'Bật' : 'Tắt'}</span>
                     </button>
 
                     <button
@@ -3931,385 +3879,28 @@ export function BlackHoleHUD({
 
             {/* Tab 4: Binary & Multi-Black-Hole System Controls */}
             {activeTab === 'binary' && (
-              <div className="mt-2 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {centralType === 'bh2' ? (
-                      <span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cyan-400/50 bg-cyan-500/18 px-2.5 text-[11px] font-medium text-cyan-100 whitespace-nowrap shrink-0">
-                        <Orbit className="h-3 w-3" />
-                        <span>HĐ2 đang là Hố đen Trung tâm (chế độ song hành tắt)</span>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChangeConfig((prev) => ({
-                              ...prev,
-                              binaryBlackHole: !prev.binaryBlackHole,
-                            }))
-                          }
-                          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                            config.binaryBlackHole
-                              ? 'border-cyan-400 bg-cyan-400 text-stone-950'
-                              : 'border-white/14 bg-white/6 text-stone-200 hover:bg-white/12'
-                          }`}
-                        >
-                          <Orbit className="h-3 w-3" />
-                          <span>
-                            {config.binaryBlackHole ? 'Hố đen 2 song hành: Bật' : 'Bật Hố đen 2 song hành'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBh2({ interactionEnabled: !config.bh2.interactionEnabled }, true)
-                          }
-                          className={`inline-flex h-7 items-center rounded-md border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-                            config.bh2.interactionEnabled
-                              ? 'border-violet-400 bg-violet-500/25 text-violet-100'
-                              : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                          }`}
-                        >
-                          <span>
-                            {config.bh2.interactionEnabled
-                              ? 'Tương tác hấp dẫn đôi'
-                              : 'Độc lập (Tâm giữ nguyên)'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={!config.binaryBlackHole || !config.bh2.interactionEnabled}
-                          onClick={() => {
-                            const nextMode: Bh2InteractionMode =
-                              config.bh2.interactionMode === 'inspiral' ? 'barycenter' : 'inspiral';
-                            updateBh2({ interactionMode: nextMode }, true);
-                          }}
-                          className={`inline-flex h-7 items-center rounded-md border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                            !config.binaryBlackHole || !config.bh2.interactionEnabled
-                              ? 'cursor-not-allowed border-white/6 bg-white/3 text-stone-500'
-                              : config.bh2.interactionMode === 'inspiral'
-                                ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
-                                : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/12'
-                          }`}
-                        >
-                          <span>
-                            {config.bh2.interactionMode === 'inspiral'
-                              ? 'Xoắn ốc sáp nhập'
-                              : 'Quay đôi ổn định'}
-                          </span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveBhTarget('bh2');
-                        setActiveTab('disk');
-                      }}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-cyan-400/45 bg-cyan-500/15 px-2.5 text-[11px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/28 whitespace-nowrap shrink-0"
-                    >
-                      <span>Chỉnh thông số HĐ2</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={centralType !== 'bh2' && (!config.binaryBlackHole || binaryMerged)}
-                      onClick={() => onSelectPreset('blackhole2')}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        centralType !== 'bh2' && (!config.binaryBlackHole || binaryMerged)
-                          ? 'cursor-not-allowed border-white/6 bg-white/3 text-stone-500'
-                          : 'border-white/14 bg-white/8 text-stone-100 hover:bg-white/16'
-                      }`}
-                    >
-                      <Focus className="h-3 w-3" />
-                      <span>Theo dõi HĐ2</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!isBinaryCompanion}
-                      onClick={onResetBinary}
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        !isBinaryCompanion
-                          ? 'cursor-not-allowed border-white/6 bg-white/3 text-stone-500'
-                          : 'border-white/14 bg-white/8 text-stone-200 hover:bg-white/16'
-                      }`}
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Đặt lại</span>
-                    </button>
-                  </div>
-                </div>
-
-                {centralType !== 'bh2' && (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
-                    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-stone-300">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate">Khoảng cách HĐ2</span>
-                        <span className="w-10 text-right font-mono tabular-nums text-cyan-300">
-                          {config.bh2.orbitDistance.toFixed(0)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={12}
-                        max={95}
-                        step={1}
-                        value={config.bh2.orbitDistance}
-                        onChange={(e) =>
-                          updateBh2({ orbitDistance: parseFloat(e.target.value) })
-                        }
-                        className="cosmos-slider w-full"
-                      />
-                    </label>
-
-                    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-stone-300">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate">Độ nghiêng quỹ đạo</span>
-                        <span className="w-10 text-right font-mono tabular-nums text-cyan-300">
-                          {config.bh2.orbitInclination.toFixed(0)}°
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-55}
-                        max={55}
-                        step={1}
-                        value={config.bh2.orbitInclination}
-                        onChange={(e) =>
-                          updateBh2({ orbitInclination: parseFloat(e.target.value) })
-                        }
-                        className="cosmos-slider w-full"
-                      />
-                    </label>
-
-                    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-stone-300">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate">Tốc độ bay quỹ đạo</span>
-                        <span className="w-10 text-right font-mono tabular-nums text-cyan-300">
-                          {config.bh2.orbitSpeed.toFixed(2)}x
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={2.5}
-                        step={0.05}
-                        value={config.bh2.orbitSpeed}
-                        onChange={(e) => updateBh2({ orbitSpeed: parseFloat(e.target.value) })}
-                        className="cosmos-slider w-full"
-                      />
-                    </label>
-
-                    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-stone-300">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate">Tỷ lệ khối lượng</span>
-                        <span className="w-10 text-right font-mono tabular-nums text-cyan-300">
-                          {config.bh2.massRatio.toFixed(2)}M
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.25}
-                        max={2.5}
-                        step={0.05}
-                        value={config.bh2.massRatio}
-                        onChange={(e) => updateBh2({ massRatio: parseFloat(e.target.value) })}
-                        className="cosmos-slider w-full"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                {/* Multi-Black-Hole Controls for All 3 Styles (BH1 | BH2 | BH3) */}
-                <div className="flex flex-col gap-1.5 border-t border-white/8 pt-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[11px] font-medium text-stone-200">
-                      Đa Hố Đen (Thêm / Bớt cả 3 kiểu):
-                    </span>
-                    {totalExtraMultiBhCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={onClearAllMultiBlackHoles}
-                        className="inline-flex h-6 items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/12 px-2 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/24 whitespace-nowrap shrink-0"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        <span>Xóa hết HĐ thêm ({totalExtraMultiBhCount})</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                    {(
-                      [
-                        {
-                          style: 'bh1' as const,
-                          title: 'HĐ1 Kinh điển',
-                          count: bh1ExtraCount,
-                          canAdd: customBlackHoles.length < 8,
-                          spawnMode: 'blackhole' as const,
-                          accentCls: 'border-amber-400/25 bg-amber-500/8',
-                          textCls: 'text-amber-200',
-                          activeSpawnCls: 'border-amber-400 bg-amber-500 text-stone-950',
-                        },
-                        {
-                          style: 'bh2' as const,
-                          title: 'HĐ2 Quasar',
-                          count: bh2ExtraCount,
-                          canAdd: customBlackHoles.length < 8,
-                          spawnMode: 'blackhole2' as const,
-                          accentCls: 'border-cyan-400/25 bg-cyan-500/8',
-                          textCls: 'text-cyan-200',
-                          activeSpawnCls: 'border-cyan-400 bg-cyan-400 text-stone-950',
-                        },
-                        {
-                          style: 'bh3' as const,
-                          title: 'HĐ3 Siêu thực',
-                          count: bh3ExtraCount,
-                          canAdd: bh3ExtraCount < 7,
-                          spawnMode: 'blackhole3' as const,
-                          accentCls: 'border-indigo-400/30 bg-indigo-500/10',
-                          textCls: 'text-indigo-200',
-                          activeSpawnCls: 'border-indigo-400 bg-indigo-400 text-stone-950',
-                        },
-                      ]
-                    ).map((item) => {
-                      const isSpawnActive = config.clickSpawnMode === item.spawnMode;
-                      return (
-                        <div
-                          key={item.style}
-                          className={`flex flex-wrap items-center justify-between gap-1 rounded-md border px-2 py-1 ${item.accentCls}`}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className={`text-[11px] font-medium ${item.textCls}`}>
-                              {item.title}
-                            </span>
-                            <span className="rounded bg-black/35 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-stone-200">
-                              +{item.count}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={!item.canAdd}
-                              onClick={() => {
-                                const newId = onAddMultiBlackHole(item.style);
-                                if (newId && item.style === 'bh3') {
-                                  setSelectedBh3Id(newId);
-                                }
-                              }}
-                              className={`h-6 rounded border px-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
-                                item.canAdd
-                                  ? 'border-emerald-400/45 bg-emerald-500/18 text-emerald-100 hover:bg-emerald-500/30'
-                                  : 'cursor-not-allowed border-white/8 bg-white/4 text-stone-500'
-                              }`}
-                            >
-                              + Thêm
-                            </button>
-                            <button
-                              type="button"
-                              disabled={item.count === 0}
-                              onClick={() => onRemoveMultiBlackHoleByStyle(item.style)}
-                              className={`h-6 rounded border px-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
-                                item.count > 0
-                                  ? 'border-rose-400/45 bg-rose-500/15 text-rose-100 hover:bg-rose-500/28'
-                                  : 'cursor-not-allowed border-white/8 bg-white/4 text-stone-500'
-                              }`}
-                            >
-                              - Bớt
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setClickSpawnMode(isSpawnActive ? 'off' : item.spawnMode)
-                              }
-                              className={`h-6 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
-                                isSpawnActive
-                                  ? item.activeSpawnCls
-                                  : 'border-white/12 bg-white/6 text-stone-200 hover:bg-white/14'
-                              }`}
-                            >
-                              {isSpawnActive ? 'Click...' : '+ Click'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Quick-focus chips for spawned multi-black-holes */}
-                  {(customBlackHoles.length > 0 || nonPrimaryBh3List.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      {customBlackHoles.map((bh) => {
-                        const isSel = selectedTarget === bh.id;
-                        const styleTag = bh.style === 'bh2' ? 'HĐ2' : 'HĐ1';
-                        return (
-                          <button
-                            key={bh.id}
-                            type="button"
-                            onClick={() => onFocusBody(bh.id)}
-                            className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                              isSel
-                                ? bh.style === 'bh2'
-                                  ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
-                                  : 'border-amber-400 bg-amber-500/25 text-amber-200'
-                                : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/14 hover:text-white'
-                            }`}
-                          >
-                            <Focus className="h-2.5 w-2.5" />
-                            <span>{styleTag}: {bh.label}</span>
-                          </button>
-                        );
-                      })}
-                      {nonPrimaryBh3List.map((bh3) => {
-                        const isSel = selectedTarget === bh3.id;
-                        return (
-                          <button
-                            key={bh3.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedBh3Id(bh3.id);
-                              if (bh3.config.visible) {
-                                onFocusBody(bh3.id);
-                              } else {
-                                setActiveBhTarget('bh3');
-                                setActiveTab('disk');
-                              }
-                            }}
-                            className={`inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                              isSel
-                                ? 'border-indigo-400 bg-indigo-500/28 text-indigo-100'
-                                : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/14 hover:text-white'
-                            }`}
-                          >
-                            <Focus className="h-2.5 w-2.5" />
-                            <span>{bh3.label}</span>
-                            {!bh3.config.visible && (
-                              <span className="text-[9px] text-stone-500">(Ẩn)</span>
-                            )}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveBhTarget('bh3');
-                          setActiveTab('disk');
-                        }}
-                        className="ml-auto inline-flex h-6 items-center gap-1 rounded border border-indigo-400/45 bg-indigo-500/15 px-2 text-[10px] font-medium text-indigo-100 transition-colors hover:bg-indigo-500/28 whitespace-nowrap shrink-0"
-                      >
-                        <span>Chỉnh thông số HĐ3</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <MultiBlackHoleTab
+                config={config}
+                centralType={centralType}
+                binaryMerged={binaryMerged}
+                binaryStatus={binaryStatus}
+                customBlackHoles={customBlackHoles}
+                cinematicBlackHoles={cinematicBlackHoles}
+                multiBlackHoles={multiBlackHoles}
+                drawerOpen={multiBhDrawerOpen}
+                selectedDetailBhId={selectedDetailBhId}
+                onToggleDrawer={() => setMultiBhDrawerOpen((prev) => !prev)}
+                onSelectDetailBhId={(id) => setSelectedDetailBhId(id)}
+                onChangeConfig={onChangeConfig}
+                onSelectPreset={(preset) => onSelectPreset(preset)}
+                onFocusBody={onFocusBody}
+                onAddMultiBlackHole={onAddMultiBlackHole}
+                onRemoveMultiBlackHoleByStyle={onRemoveMultiBlackHoleByStyle}
+                onClearAllMultiBlackHoles={onClearAllMultiBlackHoles}
+                onSetClickSpawnMode={setClickSpawnMode}
+                onResetMultiBhScope={onResetMultiBhScope}
+                onResetBinary={onResetBinary}
+              />
             )}
 
             {/* Tab 5: Click-to-Spawn Modes & Quick Spawn Actions */}
@@ -4420,6 +4011,27 @@ export function BlackHoleHUD({
                       <span>Văn minh: {config.spawnCivilizationsEnabled ? 'Bật' : 'Tắt'}</span>
                     </button>
 
+                    <label className="inline-flex h-6.5 items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-500/8 px-2 text-[10px] text-emerald-100 whitespace-nowrap shrink-0">
+                      <span>Tỉ lệ văn minh</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={Math.round((config.civSpawnChance ?? 0.2) * 100)}
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            civSpawnChance: Number(e.target.value) / 100,
+                          }))
+                        }
+                        className="w-20 accent-emerald-400"
+                      />
+                      <span className="font-mono tabular-nums w-7 text-right">
+                        {Math.round((config.civSpawnChance ?? 0.2) * 100)}%
+                      </span>
+                    </label>
+
                     <button
                       type="button"
                       title="Bật/tắt sinh các hạm đội tàu chiến mới"
@@ -4436,6 +4048,24 @@ export function BlackHoleHUD({
                       }`}
                     >
                       <span>Hạm đội: {config.spawnFleetsEnabled ? 'Bật' : 'Tắt'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      title="Tự động tạo ngoại hình và vai trò đa dạng cho các hạm đội AI mới"
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          fleetDiverseDesignsEnabled: !prev.fleetDiverseDesignsEnabled,
+                        }))
+                      }
+                      className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        config.fleetDiverseDesignsEnabled
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                          : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/12'
+                      }`}
+                    >
+                      <span>Mẫu đa dạng: {config.fleetDiverseDesignsEnabled ? 'Bật' : 'Tắt'}</span>
                     </button>
                   </div>
 
@@ -4458,10 +4088,1758 @@ export function BlackHoleHUD({
                 </div>
               </div>
             )}
+
+            {/* Tab 6: Multi-Stage Cinematic Planet Explosion */}
+            {activeTab === 'explosion' && (
+              <ExplosionTab
+                config={config}
+                customCatalog={customCatalog}
+                status={explosionStatus}
+                onChangeConfig={onChangeConfig}
+                onFocusBody={onFocusBody}
+                onStartExplosion={onStartPlanetExplosion}
+                onJumpStage={onJumpExplosionStage}
+                onRestorePlanet={onRestoreExplodedPlanet}
+                onPlaceInTidalZone={onPlacePlanetInTidalZone}
+              />
+            )}
+
+            {/* Tab 7: 4-Tier Graphics, Post-FX & Cinematic Camera Director */}
+            {activeTab === 'camera' && (
+              <CameraGraphicsTab
+                config={config}
+                onChangeConfig={onChangeConfig}
+                onSelectCinematicShot={onSelectCinematicShot}
+              />
+            )}
+                </div>
+              </div>
             </div>
           </div>
+
+          {/* Pilot Mode Slide-Out Bar (Stacks 360° Inspect Bar cleanly ABOVE it — zero overlap) */}
+          {config.pilotMode && (
+            <div className="pointer-events-none flex flex-col items-end justify-end gap-1.5 shrink-0">
+              {config.pilotCockpitView && !config.pilotInspect360 && (
+                <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
+                  <div
+                    className={`relative h-7 w-7 opacity-75 ${
+                      config.pilotShipClass === 'fortress' ? 'text-cyan-300' : 'text-amber-300'
+                    }`}
+                  >
+                    <span className="absolute top-1/2 left-0 h-[1.5px] w-2 -translate-y-1/2 bg-current" />
+                    <span className="absolute top-1/2 right-0 h-[1.5px] w-2 -translate-y-1/2 bg-current" />
+                    <span className="absolute top-0 left-1/2 h-2 w-[1.5px] -translate-x-1/2 bg-current" />
+                    <span className="absolute bottom-0 left-1/2 h-2 w-[1.5px] -translate-x-1/2 bg-current" />
+                    <span className="absolute top-1/2 left-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current" />
+                  </div>
+                  <div
+                    className={`fixed top-3 left-1/2 -translate-x-1/2 rounded border px-2 py-0.5 text-[9.5px] font-medium tracking-wide bg-[#060910]/65 ${
+                      config.pilotShipClass === 'fortress'
+                        ? 'border-cyan-400/40 text-cyan-200'
+                        : 'border-amber-400/40 text-amber-200'
+                    }`}
+                  >
+                    {config.pilotShipClass === 'fortress'
+                      ? 'Cầu Chỉ Huy · Pháo Đài (V để đổi góc)'
+                      : 'Buồng Lái · Tuần Dương (V để đổi góc)'}
+                  </div>
+                </div>
+              )}
+              {config.pilotInspect360 && (
+                <div
+                  aria-label="Bảng quan sát 360 độ"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerMove={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onPointerCancel={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  className={`pointer-events-auto relative z-50 w-[min(calc(100vw-20px),1160px)] select-none rounded-xl border border-sky-400/45 bg-stone-950/92 px-2.5 py-1.5 text-stone-100 shadow-2xl backdrop-blur-md ${
+                    dockCollapsed
+                      ? 'lg:max-w-[min(1160px,calc(100vw-110px))]'
+                      : 'lg:max-w-[min(1160px,calc(100vw-24px))]'
+                  }`}
+                >
+                  {/* Single horizontal top toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-white/10 pb-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-wide text-sky-300 whitespace-nowrap">
+                        <Orbit className="h-3.5 w-3.5" />
+                        Quan sát 360°
+                      </span>
+                      <span className="hidden text-[9px] text-stone-400 md:inline whitespace-nowrap">
+                        Kéo xoay · Cuộn zoom
+                      </span>
+                      <div className="flex items-center gap-0.5 rounded border border-white/10 bg-white/5 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig((prev) => ({ ...prev, pilotShipClass: 'cruiser' }))
+                          }
+                          className={`cursor-pointer rounded px-1.5 py-0.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                            config.pilotShipClass !== 'fortress'
+                              ? 'bg-amber-400 text-stone-950 font-semibold'
+                              : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          Mẫu 1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeConfig((prev) => ({ ...prev, pilotShipClass: 'fortress' }))
+                          }
+                          className={`cursor-pointer rounded px-1.5 py-0.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                            config.pilotShipClass === 'fortress'
+                              ? 'bg-amber-400 text-stone-950 font-semibold'
+                              : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          Pháo đài
+                        </button>
+                        {config.pilotShipClass !== 'fortress' && (() => {
+                          const isSpecialActive = isFighterSpecialDesign(
+                            config.playerShipDesigns?.cruiser,
+                          );
+                          const isGunmetalActive = isGunmetalSpecialDesign(
+                            config.playerShipDesigns?.cruiser,
+                          );
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                title="Bật/tắt ngoại hình đặc biệt Chiến cơ cho tàu Mẫu 1"
+                                onClick={() =>
+                                  onChangeConfig((prev) => {
+                                    const base =
+                                      prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                    const nextCruiser = isSpecialActive
+                                      ? createDefaultDesignForSlot('cruiser')
+                                      : applyPresetToDesign(
+                                          'cruiser',
+                                          CRUISER_FIGHTER_SPECIAL_PRESET_ID,
+                                        );
+                                    return {
+                                      ...prev,
+                                      playerShipDesigns: {
+                                        ...base,
+                                        cruiser: nextCruiser,
+                                      },
+                                    };
+                                  })
+                                }
+                                className={`cursor-pointer rounded px-1.5 py-0.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                                  isSpecialActive
+                                    ? 'bg-cyan-400 text-stone-950 font-semibold'
+                                    : 'text-cyan-200 hover:bg-cyan-500/20 hover:text-white'
+                                }`}
+                              >
+                                Chiến cơ
+                              </button>
+                              <button
+                                type="button"
+                                title="Bật/tắt ngoại hình đặc biệt Chiến cơ LE (Gunmetal Huyền thoại) cho tàu Mẫu 1"
+                                onClick={() =>
+                                  onChangeConfig((prev) => {
+                                    const base =
+                                      prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                    const nextCruiser = isGunmetalActive
+                                      ? createDefaultDesignForSlot('cruiser')
+                                      : applyPresetToDesign(
+                                          'cruiser',
+                                          CRUISER_GUNMETAL_SPECIAL_PRESET_ID,
+                                        );
+                                    return {
+                                      ...prev,
+                                      playerShipDesigns: {
+                                        ...base,
+                                        cruiser: nextCruiser,
+                                      },
+                                    };
+                                  })
+                                }
+                                className={`cursor-pointer rounded px-1.5 py-0.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                                  isGunmetalActive
+                                    ? 'bg-orange-500 text-stone-950 font-semibold'
+                                    : 'text-orange-200 hover:bg-orange-500/20 hover:text-white'
+                                }`}
+                              >
+                                Chiến cơ LE
+                              </button>
+                              {isGunmetalActive && (() => {
+                                const curArmor =
+                                  config.playerShipDesigns?.cruiser?.gunmetalLEConfig?.armorId ??
+                                  config.playerShipDesigns?.cruiser?.gunmetalSkinId ??
+                                  DEFAULT_GUNMETAL_LE_CONFIG.armorId;
+                                const isPhotoSkin = curArmor === 'photo_extracted';
+                                return (
+                                  <button
+                                    type="button"
+                                    title="Đổi skin bề mặt Chiến cơ LE giữa bản Đặc vụ và bản trích xuất từ ảnh gốc"
+                                    onClick={() =>
+                                      onChangeConfig((prev) => {
+                                        const base =
+                                          prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                        const nextArmor = isPhotoSkin
+                                          ? DEFAULT_GUNMETAL_LE_CONFIG.armorId
+                                          : 'photo_extracted';
+                                        return {
+                                          ...prev,
+                                          playerShipDesigns: {
+                                            ...base,
+                                            cruiser: {
+                                              ...base.cruiser,
+                                              gunmetalSkinId:
+                                                nextArmor === 'photo_extracted'
+                                                  ? 'photo_extracted'
+                                                  : 'legendary',
+                                              gunmetalLEConfig: {
+                                                ...(base.cruiser.gunmetalLEConfig ??
+                                                  DEFAULT_GUNMETAL_LE_CONFIG),
+                                                armorId: nextArmor,
+                                              },
+                                            },
+                                          },
+                                        };
+                                      })
+                                    }
+                                    className={`cursor-pointer rounded px-1.5 py-0.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                                      isPhotoSkin
+                                        ? 'bg-slate-200 text-stone-950 font-semibold'
+                                        : 'bg-white/10 text-slate-200 hover:bg-white/20 hover:text-white'
+                                    }`}
+                                  >
+                                    {isPhotoSkin ? 'Skin: Ảnh gốc' : 'Skin: LE'}
+                                  </button>
+                                );
+                              })()}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Bật/tắt tự xoay 360° quanh tàu"
+                        onClick={() => {
+                          const nextSpin = !inspectAutoSpin;
+                          setInspectAutoSpin(nextSpin);
+                          onSetPilotInspectAutoSpin?.(nextSpin);
+                        }}
+                        className={`cursor-pointer inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                          inspectAutoSpin
+                            ? 'border-sky-300 bg-sky-400 text-stone-950 font-semibold'
+                            : 'border-white/15 bg-white/5 text-stone-200 hover:bg-white/12'
+                        }`}
+                      >
+                        <RefreshCw className="h-2.5 w-2.5" />
+                        <span>Tự xoay</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="Bật/tắt khiên bảo vệ để quan sát hiệu ứng khiên"
+                        onClick={() =>
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            pilotShieldEnabled: !prev.pilotShieldEnabled,
+                          }))
+                        }
+                        className={`cursor-pointer inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                          config.pilotShieldEnabled
+                            ? 'border-cyan-300 bg-cyan-400 text-stone-950 font-semibold'
+                            : 'border-white/15 bg-white/5 text-stone-200 hover:bg-white/12'
+                        }`}
+                      >
+                        <Shield className="h-2.5 w-2.5" />
+                        <span>Khiên</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="Bật/tắt tàu hộ tống đi kèm tàu bạn (mặc định tắt)"
+                          onClick={() =>
+                            onChangeConfig((prev) => {
+                              const nextEnabled = !prev.pilotEscortsEnabled;
+                              return {
+                                ...prev,
+                                pilotEscortsEnabled: nextEnabled,
+                                pilotFiveBeamPortal: nextEnabled ? prev.pilotFiveBeamPortal : false,
+                              };
+                            })
+                          }
+                        className={`cursor-pointer inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                          config.pilotEscortsEnabled
+                            ? 'border-indigo-300 bg-indigo-400 text-stone-950 font-semibold'
+                            : 'border-white/15 bg-white/5 text-stone-200 hover:bg-white/12'
+                        }`}
+                      >
+                        <Rocket className="h-2.5 w-2.5" />
+                        <span>Hộ tống</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="Mở bảng ngoại hình & hiệu ứng đuôi cháy"
+                        onClick={() => setShipDesignOpen((prev) => !prev)}
+                        className={`cursor-pointer inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap ${
+                          shipDesignOpen
+                            ? 'border-amber-400 bg-amber-400 text-stone-950 font-semibold'
+                            : 'border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-2.5 w-2.5" />
+                        <span>Ngoại hình</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectAutoSpin(false);
+                          onSetPilotInspectAutoSpin?.(false);
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            pilotInspect360: false,
+                            pilotInspectThrottle: 0,
+                          }));
+                        }}
+                        className="cursor-pointer inline-flex h-5 items-center gap-0.5 rounded border border-rose-400/45 bg-rose-500/20 px-1.5 text-[9px] font-medium text-rose-100 transition-colors hover:bg-rose-500/35 whitespace-nowrap"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                        <span>Thoát 360°</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Horizontal side-by-side strip (3 modules aligned across 1 single row — no vertical stacking) */}
+                  <div className="mt-1.5 flex items-stretch gap-1.5 overflow-x-auto pb-0.5">
+                    {/* 1. Zoom & Quick Angles */}
+                    <div className="flex min-w-[215px] flex-1 flex-col justify-between gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1">
+                      <div className="flex items-center gap-1.5 text-[9px]">
+                        <span className="shrink-0 font-medium text-stone-300">Zoom</span>
+                        <button
+                          type="button"
+                          title="Phóng cực gần"
+                          onClick={() =>
+                            onSetPilotInspectZoom?.(Math.max(0.12, pilotInspectZoom - 0.14))
+                          }
+                          className="cursor-pointer inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-white/15 bg-white/6 text-stone-200 hover:bg-white/15"
+                        >
+                          <ZoomIn className="h-2.5 w-2.5" />
+                        </button>
+                        <input
+                          type="range"
+                          min={0.12}
+                          max={4.5}
+                          step={0.01}
+                          value={pilotInspectZoom}
+                          onChange={(e) => onSetPilotInspectZoom?.(Number(e.target.value))}
+                          className="h-1 min-w-[56px] flex-1 cursor-pointer accent-sky-400"
+                        />
+                        <button
+                          type="button"
+                          title="Thu xa hơn"
+                          onClick={() =>
+                            onSetPilotInspectZoom?.(Math.min(4.5, pilotInspectZoom + 0.25))
+                          }
+                          className="cursor-pointer inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-white/15 bg-white/6 text-stone-200 hover:bg-white/15"
+                        >
+                          <ZoomOut className="h-2.5 w-2.5" />
+                        </button>
+                        <span className="w-8 shrink-0 text-right font-mono tabular-nums text-sky-300">
+                          {Math.round(pilotInspectZoom * 100)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { label: 'Cận', yaw: 0.58, pitch: 0.22, zoom: 0.22 },
+                            { label: 'Sau', yaw: 0, pitch: 0.14, zoom: undefined },
+                            { label: 'Hông', yaw: Math.PI * 0.5, pitch: 0.08, zoom: undefined },
+                            { label: 'Trước', yaw: Math.PI, pitch: 0.12, zoom: undefined },
+                            { label: 'Trên', yaw: 0, pitch: Math.PI * 0.44, zoom: undefined },
+                          ] as const
+                        ).map((ang) => (
+                          <button
+                            key={ang.label}
+                            type="button"
+                            onClick={() => {
+                              setInspectAutoSpin(false);
+                              onSetPilotInspectAutoSpin?.(false);
+                              onSetPilotInspectAngle?.(ang.yaw, ang.pitch, ang.zoom);
+                            }}
+                            className="cursor-pointer flex-1 rounded border border-white/12 bg-white/6 px-1 py-0.5 text-[8.5px] font-medium text-stone-200 transition-colors hover:border-sky-400/55 hover:bg-sky-500/20 hover:text-white whitespace-nowrap"
+                          >
+                            {ang.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 2. Ship Level Control */}
+                    {onSetPlayerShipLevel && (
+                      <div className="flex min-w-[235px] flex-1 flex-col justify-between gap-1 rounded-lg border border-cyan-400/20 bg-white/[0.03] px-2 py-1">
+                        <div className="flex items-center gap-1.5 text-[9px]">
+                          <span className="shrink-0 font-medium text-cyan-200 whitespace-nowrap">
+                            Cấp tàu
+                          </span>
+                          <input
+                            type="range"
+                            min={1}
+                            max={playerMaxLevel}
+                            step={1}
+                            value={playerLevel}
+                            onChange={(e) => onSetPlayerShipLevel(Number(e.target.value))}
+                            className="h-1 min-w-[60px] flex-1 cursor-pointer accent-cyan-400"
+                          />
+                          <span className="shrink-0 font-mono tabular-nums text-amber-300 whitespace-nowrap">
+                            {playerLevel}/{playerMaxLevel}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5">
+                          {[1, 6, 11, 16, 21, 26, 31, 35].map((lv) => {
+                            const active = playerLevel === lv;
+                            return (
+                              <button
+                                key={lv}
+                                type="button"
+                                onClick={() => onSetPlayerShipLevel(lv)}
+                                className={`cursor-pointer flex-1 rounded border px-1 py-0.5 font-mono text-[8.5px] font-medium tabular-nums transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'border-cyan-300 bg-cyan-400 text-stone-950 font-semibold'
+                                    : 'border-white/12 bg-white/6 text-stone-200 hover:border-cyan-400/50 hover:text-white'
+                                }`}
+                              >
+                                {lv}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. Engine Throttle & Speed Tier */}
+                    <div className="flex min-w-[255px] flex-[1.1] flex-col justify-between gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1">
+                      <div className="flex items-center gap-1.5 text-[9px]">
+                        <Flame className="h-3 w-3 shrink-0 text-amber-300" />
+                        <span className="shrink-0 font-medium text-stone-300 whitespace-nowrap">
+                          Ga
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={config.pilotInspectThrottle ?? 0}
+                          onChange={(e) =>
+                            onChangeConfig((prev) => ({
+                              ...prev,
+                              pilotInspectThrottle: Number(e.target.value),
+                            }))
+                          }
+                          className="h-1 min-w-[48px] flex-1 cursor-pointer accent-amber-400"
+                        />
+                        <span className="w-7 shrink-0 text-right font-mono tabular-nums text-amber-300">
+                          {Math.round((config.pilotInspectThrottle ?? 0) * 100)}%
+                        </span>
+                        {(
+                          [
+                            { label: 'Đứng', v: 0 },
+                            { label: 'Bay', v: 0.55 },
+                            { label: 'Boost', v: 1 },
+                          ] as const
+                        ).map((preset) => {
+                          const active =
+                            Math.abs((config.pilotInspectThrottle ?? 0) - preset.v) < 0.03;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                onChangeConfig((prev) => ({
+                                  ...prev,
+                                  pilotInspectThrottle: preset.v,
+                                }))
+                              }
+                              className={`cursor-pointer shrink-0 rounded border px-1 py-0.5 text-[8.5px] font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'border-amber-300 bg-amber-400 text-stone-950 font-semibold'
+                                  : 'border-white/12 bg-white/6 text-stone-200 hover:bg-white/12'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="mr-0.5 text-[8.5px] text-stone-400 whitespace-nowrap">
+                          Tốc:
+                        </span>
+                        {([1, 2, 3, 4, 6, 8] as const).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() =>
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                pilotSpeedTier: tier,
+                              }))
+                            }
+                            className={`cursor-pointer flex-1 rounded border py-0.5 font-mono text-[8.5px] font-semibold transition-colors ${
+                              (config.pilotSpeedTier ?? 2) === tier
+                                ? tier === 8
+                                  ? 'border-fuchsia-300 bg-fuchsia-400 text-stone-950'
+                                  : 'border-sky-300 bg-sky-400 text-stone-950'
+                                : 'border-white/12 bg-white/6 text-stone-300 hover:bg-white/12 hover:text-white'
+                            }`}
+                          >
+                            {tier}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pointer-events-none flex items-end justify-end gap-1 shrink-0">
+              {pilotPanelHidden && (
+                <button
+                  type="button"
+                  title="Mở bảng thông tin & tùy chọn tàu (đẩy từ phải sang trái)"
+                  onClick={() => setPilotPanelHidden(false)}
+                  className="pointer-events-auto inline-flex h-7 items-center gap-1 rounded-lg border border-amber-400/45 bg-[#0b090d]/95 px-2 text-[10px] font-semibold text-amber-200 shadow-2xl transition-colors hover:border-amber-300 hover:bg-amber-500/20 whitespace-nowrap"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Tàu &amp; Vũ khí</span>
+                </button>
+              )}
+              <div
+                className={`grid origin-right transition-[grid-template-columns,opacity,transform] duration-300 ease-out ${
+                  pilotSlideOpen && !pilotPanelHidden
+                    ? 'pointer-events-auto grid-cols-[1fr] translate-x-0 opacity-100'
+                    : 'pointer-events-none grid-cols-[0fr] translate-x-4 opacity-0'
+                }`}
+              >
+                <div
+                  className={
+                    pilotSlideOpen && !pilotPanelHidden ? 'overflow-visible' : 'overflow-hidden'
+                  }
+                >
+                  <div
+                    aria-label="Bảng vũ khí tàu vũ trụ"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onWheel={(e) => e.stopPropagation()}
+                    className={`flex w-max flex-col items-end gap-0.5 rounded-lg border border-amber-400/40 bg-[#0b090d]/95 px-2 py-1 shadow-2xl max-w-[calc(100vw-20px)] ${
+                      dockCollapsed
+                        ? 'lg:max-w-[min(980px,calc(100vw-355px))]'
+                        : 'lg:max-w-[min(680px,48vw)]'
+                    }`}
+                  >
+                    {/* Row 1: Ship Status, Class, Shield & Speed */}
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      <div className="flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5">
+                        <span className="rounded bg-amber-400/20 px-1 font-mono text-[9px] font-semibold text-amber-300 whitespace-nowrap">
+                          Cấp {playerLevel}/{playerMaxLevel}
+                        </span>
+                        {onSetPlayerShipLevel && (
+                          <div
+                            className="flex items-center gap-1"
+                            title="Tự do điều chỉnh cấp độ tàu điều khiển (1–35)"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onSetPlayerShipLevel(Math.max(1, playerLevel - 1))}
+                              className="cursor-pointer inline-flex h-4 w-4 items-center justify-center rounded border border-white/15 bg-white/8 text-[10px] font-bold leading-none text-stone-200 hover:border-cyan-400/60 hover:text-white"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="range"
+                              min={1}
+                              max={playerMaxLevel}
+                              step={1}
+                              value={playerLevel}
+                              onChange={(e) => onSetPlayerShipLevel(Number(e.target.value))}
+                              className="h-1 w-14 cursor-pointer accent-cyan-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSetPlayerShipLevel(Math.min(playerMaxLevel, playerLevel + 1))
+                              }
+                              className="cursor-pointer inline-flex h-4 w-4 items-center justify-center rounded border border-white/15 bg-white/8 text-[10px] font-bold leading-none text-stone-200 hover:border-cyan-400/60 hover:text-white"
+                            >
+                              +
+                            </button>
+                          </div>
+                        )}
+                        {playerTierName && (
+                          <span
+                            title={`Thế hệ ngoại hình hiện tại: ${playerTierName}`}
+                            className="rounded border border-cyan-400/30 bg-cyan-500/12 px-1 font-mono text-[8px] font-semibold text-cyan-200 whitespace-nowrap"
+                          >
+                            {playerTierName}
+                          </span>
+                        )}
+                        <span className="text-[9px] font-semibold text-stone-300">Giáp</span>
+                        <div className="h-1 w-10 overflow-hidden rounded-full bg-white/12">
+                          <div
+                            className={`h-full rounded-full transition-all duration-150 ${
+                              playerHp / Math.max(1, playerMaxHp) > 0.55
+                                ? 'bg-emerald-400'
+                                : playerHp / Math.max(1, playerMaxHp) > 0.28
+                                  ? 'bg-amber-400'
+                                  : 'bg-rose-500'
+                            }`}
+                            style={{
+                              width: `${Math.max(0, Math.min(100, Math.round((playerHp / Math.max(1, playerMaxHp)) * 100)))}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono text-[9px] tabular-nums text-stone-200">
+                          {Math.round(playerHp)}
+                        </span>
+                        {config.pilotShieldEnabled && (
+                          <div
+                            title={`Khiên Lục Giác Bậc ${playerShieldTier} (${config.pilotShieldLayers} lớp) — Tiến hóa mỗi 5 cấp tàu`}
+                            className="flex items-center gap-1 rounded border border-cyan-400/35 bg-cyan-500/12 px-1"
+                          >
+                            <Shield className="h-2.5 w-2.5 text-cyan-300" />
+                            <span className="font-mono text-[8px] font-semibold text-cyan-200 whitespace-nowrap">
+                              T{playerShieldTier}
+                            </span>
+                            <div className="h-1 w-8 overflow-hidden rounded-full bg-white/12">
+                              <div
+                                className={`h-full rounded-full transition-all duration-150 ${
+                                  playerShieldRecharging ? 'bg-amber-400' : 'bg-cyan-400'
+                                }`}
+                                style={{
+                                  width: `${
+                                    playerShieldRecharging
+                                      ? 100
+                                      : Math.max(
+                                          0,
+                                          Math.min(100, Math.round((playerShieldHp / Math.max(1, playerShieldMaxHp)) * 100)),
+                                        )
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                            <span className="font-mono text-[8px] tabular-nums text-cyan-100 whitespace-nowrap">
+                              {playerShieldRecharging ? 'Nạp' : Math.round(playerShieldHp)}
+                            </span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          title="Bật/tắt tàu hộ tống bay theo đội hình bảo vệ (mặc định tắt)"
+                          onClick={() =>
+                            onChangeConfig((prev) => {
+                              const nextEnabled = !prev.pilotEscortsEnabled;
+                              return {
+                                ...prev,
+                                pilotEscortsEnabled: nextEnabled,
+                                pilotFiveBeamPortal: nextEnabled ? prev.pilotFiveBeamPortal : false,
+                              };
+                            })
+                          }
+                          className={`cursor-pointer rounded border px-1.5 font-mono text-[8px] tabular-nums whitespace-nowrap transition-colors ${
+                            !config.pilotEscortsEnabled
+                              ? 'border-white/15 bg-white/5 text-stone-400 hover:border-indigo-400/45 hover:text-stone-200'
+                              : playerEscortsEngaging > 0
+                                ? 'border-rose-400/45 bg-rose-500/20 text-rose-200'
+                                : 'border-sky-400/40 bg-sky-500/20 text-sky-100'
+                          }`}
+                        >
+                          {config.pilotEscortsEnabled
+                            ? `Hộ tống ${playerEscortsAlive}/${playerEscortsMax}${playerEscortsEngaging > 0 ? ` · ${playerEscortsEngaging}` : ''}`
+                            : 'Hộ tống: Tắt'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 rounded border border-white/10 bg-white/5 p-0.5">
+                        {(
+                          [
+                            { id: 'cruiser', label: 'Mẫu 1' },
+                            { id: 'fortress', label: 'Mẫu 2' },
+                          ] as const
+                        ).map((cls) => (
+                          <button
+                            key={cls.id}
+                            type="button"
+                            title={
+                              cls.id === 'fortress'
+                                ? 'Chiến hạm Pháo đài: 35 cấp, giáp tối đa 24,000+ và tối đa 56 tàu hộ tống'
+                                : 'Tàu Tuần dương hạng nặng: 35 cấp tiến hóa hình dạng & vũ khí, giáp 8,500+ và đội hình hộ tống'
+                            }
+                            onClick={() => onChangeConfig((prev) => ({ ...prev, pilotShipClass: cls.id }))}
+                            className={`h-4.5 rounded px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              config.pilotShipClass === cls.id
+                                ? 'bg-amber-400 text-stone-950 font-semibold'
+                                : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            {cls.label}
+                          </button>
+                        ))}
+                        {config.pilotShipClass !== 'fortress' && (() => {
+                          const isSpecialActive = isFighterSpecialDesign(
+                            config.playerShipDesigns?.cruiser,
+                          );
+                          const isGunmetalActive = isGunmetalSpecialDesign(
+                            config.playerShipDesigns?.cruiser,
+                          );
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                title="Bật/tắt ngoại hình đặc biệt Chiến cơ cho tàu Mẫu 1"
+                                onClick={() =>
+                                  onChangeConfig((prev) => {
+                                    const base =
+                                      prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                    const nextCruiser = isSpecialActive
+                                      ? createDefaultDesignForSlot('cruiser')
+                                      : applyPresetToDesign(
+                                          'cruiser',
+                                          CRUISER_FIGHTER_SPECIAL_PRESET_ID,
+                                        );
+                                    return {
+                                      ...prev,
+                                      playerShipDesigns: {
+                                        ...base,
+                                        cruiser: nextCruiser,
+                                      },
+                                    };
+                                  })
+                                }
+                                className={`h-4.5 rounded px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                  isSpecialActive
+                                    ? 'bg-cyan-400 text-stone-950 font-semibold'
+                                    : 'text-cyan-200 hover:bg-cyan-500/20 hover:text-white'
+                                }`}
+                              >
+                                Chiến cơ
+                              </button>
+                              <button
+                                type="button"
+                                title="Bật/tắt ngoại hình đặc biệt Chiến cơ LE (Gunmetal Huyền thoại) cho tàu Mẫu 1"
+                                onClick={() =>
+                                  onChangeConfig((prev) => {
+                                    const base =
+                                      prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                    const nextCruiser = isGunmetalActive
+                                      ? createDefaultDesignForSlot('cruiser')
+                                      : applyPresetToDesign(
+                                          'cruiser',
+                                          CRUISER_GUNMETAL_SPECIAL_PRESET_ID,
+                                        );
+                                    return {
+                                      ...prev,
+                                      playerShipDesigns: {
+                                        ...base,
+                                        cruiser: nextCruiser,
+                                      },
+                                    };
+                                  })
+                                }
+                                className={`h-4.5 rounded px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                  isGunmetalActive
+                                    ? 'bg-orange-500 text-stone-950 font-semibold'
+                                    : 'text-orange-200 hover:bg-orange-500/20 hover:text-white'
+                                }`}
+                              >
+                                Chiến cơ LE
+                              </button>
+                              {isGunmetalActive && (() => {
+                                const curArmor =
+                                  config.playerShipDesigns?.cruiser?.gunmetalLEConfig?.armorId ??
+                                  config.playerShipDesigns?.cruiser?.gunmetalSkinId ??
+                                  DEFAULT_GUNMETAL_LE_CONFIG.armorId;
+                                const isPhotoSkin = curArmor === 'photo_extracted';
+                                return (
+                                  <button
+                                    type="button"
+                                    title="Đổi skin bề mặt Chiến cơ LE giữa bản Đặc vụ và bản trích xuất từ ảnh gốc"
+                                    onClick={() =>
+                                      onChangeConfig((prev) => {
+                                        const base =
+                                          prev.playerShipDesigns ?? DEFAULT_PLAYER_SHIP_DESIGNS;
+                                        const nextArmor = isPhotoSkin
+                                          ? DEFAULT_GUNMETAL_LE_CONFIG.armorId
+                                          : 'photo_extracted';
+                                        return {
+                                          ...prev,
+                                          playerShipDesigns: {
+                                            ...base,
+                                            cruiser: {
+                                              ...base.cruiser,
+                                              gunmetalSkinId:
+                                                nextArmor === 'photo_extracted'
+                                                  ? 'photo_extracted'
+                                                  : 'legendary',
+                                              gunmetalLEConfig: {
+                                                ...(base.cruiser.gunmetalLEConfig ??
+                                                  DEFAULT_GUNMETAL_LE_CONFIG),
+                                                armorId: nextArmor,
+                                              },
+                                            },
+                                          },
+                                        };
+                                      })
+                                    }
+                                    className={`h-4.5 rounded px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                      isPhotoSkin
+                                        ? 'bg-slate-200 text-stone-950 font-semibold'
+                                        : 'bg-white/10 text-slate-200 hover:bg-white/20 hover:text-white'
+                                    }`}
+                                  >
+                                    {isPhotoSkin ? 'Skin: Ảnh gốc' : 'Skin: LE'}
+                                  </button>
+                                );
+                              })()}
+                            </>
+                          );
+                        })()}
+                        {onEnterStation && (
+                          <button
+                            type="button"
+                            title="Trạm Không Gian Quân Sự Cá Nhân — Pháo đài phòng thủ độc lập (Phím O)"
+                            onClick={onEnterStation}
+                            className={`h-4.5 rounded px-1.5 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              stationDestroyed
+                                ? 'bg-rose-500/25 text-rose-200 hover:bg-rose-500/35'
+                                : stationDeployed
+                                  ? 'bg-sky-500/25 text-sky-200 hover:bg-sky-500/35'
+                                  : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            {stationDestroyed ? 'Trạm (Hỏng)' : 'Trạm'}
+                          </button>
+                        )}
+                        {stationDestroyed && onRebuildStation && (
+                          <button
+                            type="button"
+                            title="Tái tạo lại Trạm Không Gian sau khi bị phá hủy"
+                            onClick={onRebuildStation}
+                            className="h-4.5 rounded bg-sky-500/30 border border-sky-400/60 px-1.5 text-[9px] font-semibold text-sky-100 hover:bg-sky-500/45 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            Tái tạo trạm
+                          </button>
+                        )}
+                      </div>
+
+                      {onChangeStationRelation && (
+                        <div
+                          title="Quan hệ ngoại giao với Trạm Không Gian: Đồng minh, Liên kết (hồi khiên/giáp qua tia năng lượng), Trung lập (bắn vào sẽ thành địch), Kẻ địch (bắn trả nhau)"
+                          className="flex items-center gap-0.5 rounded border border-white/12 bg-white/5 p-0.5"
+                        >
+                          {(
+                            [
+                              { id: 'ally', label: 'Đ.minh', active: 'bg-emerald-500/35 text-emerald-100 border border-emerald-400/50' },
+                              {
+                                id: 'linked',
+                                label: stationLinkedActive ? 'Đang LK' : 'L.kết',
+                                active: stationLinkedActive
+                                  ? 'bg-cyan-500/40 text-cyan-50 border border-emerald-300/70'
+                                  : 'bg-cyan-500/30 text-cyan-100 border border-cyan-400/50',
+                              },
+                              { id: 'neutral', label: 'T.lập', active: 'bg-amber-500/30 text-amber-100 border border-amber-400/50' },
+                              { id: 'enemy', label: 'Địch', active: 'bg-rose-500/35 text-rose-100 border border-rose-400/55' },
+                            ] as const
+                          ).map((rel) => (
+                            <button
+                              key={rel.id}
+                              type="button"
+                              onClick={() => onChangeStationRelation(rel.id)}
+                              className={`h-4.5 rounded px-1.5 text-[8.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                stationRelation === rel.id
+                                  ? rel.active
+                                  : 'border border-transparent text-stone-300 hover:bg-white/10 hover:text-white'
+                              }`}
+                            >
+                              {rel.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        title="Tùy chỉnh ngoại hình, thân tàu, cánh, động cơ và giáp"
+                        onClick={() => setShipDesignOpen((prev) => !prev)}
+                        className={`inline-flex h-5.5 items-center gap-1 rounded border px-1.5 text-[9.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          shipDesignOpen
+                            ? 'border-amber-400 bg-amber-400 text-stone-950 font-semibold'
+                            : 'border-amber-400/35 bg-amber-500/12 text-amber-200 hover:bg-amber-500/24'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-2.5 w-2.5" />
+                        <span>Ngoại hình</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Mở chế độ Quan sát 360° quanh tàu: kéo chuột xoay, cuộn để zoom, chỉnh tốc độ và xem hiệu ứng"
+                        onClick={() => {
+                          const nextInspect = !config.pilotInspect360;
+                          if (nextInspect) {
+                            onSetPilotInspectAngle?.(0.65, 0.24, 1.0);
+                          } else {
+                            setInspectAutoSpin(false);
+                            onSetPilotInspectAutoSpin?.(false);
+                          }
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            pilotInspect360: nextInspect,
+                            pilotCockpitView: nextInspect ? false : prev.pilotCockpitView,
+                            pilotInspectThrottle: nextInspect ? (prev.pilotInspectThrottle ?? 0) : 0,
+                          }));
+                        }}
+                        className={`inline-flex h-5.5 items-center gap-1 rounded border px-1.5 text-[9.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          config.pilotInspect360
+                            ? 'border-sky-300 bg-sky-400 text-stone-950 font-semibold'
+                            : 'border-sky-400/35 bg-sky-500/12 text-sky-200 hover:bg-sky-500/24'
+                        }`}
+                      >
+                        <Orbit className="h-2.5 w-2.5" />
+                        <span>360°</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Bật/tắt góc nhìn buồng lái riêng cho tàu đang lái (Phím V)"
+                        onClick={() => {
+                          const nextCockpit = !(config.pilotCockpitView && !config.pilotInspect360);
+                          if (nextCockpit) {
+                            setInspectAutoSpin(false);
+                            onSetPilotInspectAutoSpin?.(false);
+                          }
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            pilotCockpitView: nextCockpit,
+                            pilotInspect360: nextCockpit ? false : prev.pilotInspect360,
+                            pilotInspectThrottle: nextCockpit ? 0 : prev.pilotInspectThrottle,
+                          }));
+                        }}
+                        className={`inline-flex h-5.5 items-center gap-1 rounded border px-1.5 text-[9.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          config.pilotCockpitView && !config.pilotInspect360
+                            ? config.pilotShipClass === 'fortress'
+                              ? 'border-cyan-300 bg-cyan-400 text-stone-950 font-semibold'
+                              : 'border-amber-300 bg-amber-400 text-stone-950 font-semibold'
+                            : 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/24'
+                        }`}
+                      >
+                        <Eye className="h-2.5 w-2.5" />
+                        <span>Buồng lái</span>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 rounded border border-cyan-400/25 bg-cyan-950/25 p-0.5">
+                        <button
+                          type="button"
+                          title="Bật/tắt Khiên Lục Giác xoay quanh tàu (Phím G) — Tiến hóa mỗi 5 cấp"
+                          onClick={() =>
+                            onChangeConfig((prev) => ({
+                              ...prev,
+                              pilotShieldEnabled: !prev.pilotShieldEnabled,
+                            }))
+                          }
+                          className={`inline-flex h-4.5 items-center gap-0.5 rounded border px-1 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            config.pilotShieldEnabled
+                              ? 'border-cyan-300 bg-cyan-400 text-stone-950 font-semibold'
+                              : 'border-white/15 bg-white/5 text-stone-300 hover:border-cyan-400/50 hover:text-white'
+                          }`}
+                        >
+                          <Shield className="h-2.5 w-2.5" />
+                          <span>Khiên(G)</span>
+                        </button>
+                        {([1, 2, 3] as PilotShieldLayers[]).map((layers) => (
+                          <button
+                            key={layers}
+                            type="button"
+                            title={`Chọn ${layers} lớp khiên lục giác xoay bảo vệ (Phím B để đổi)`}
+                            onClick={() =>
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                pilotShieldLayers: layers,
+                              }))
+                            }
+                            className={`h-4.5 rounded px-1 font-mono text-[8px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              config.pilotShieldLayers === layers
+                                ? 'bg-sky-400 text-stone-950'
+                                : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            {layers}L
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-0.5 rounded border border-white/10 bg-white/5 p-0.5">
+                        {([1, 2, 3, 4, 6, 8] as const).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            title={
+                              tier === 8
+                                ? 'Mốc 8x: Tốc độ tăng tốc tối đa (Phím C để chuyển)'
+                                : `Chế độ tốc độ ${tier}x (Phím C để chuyển)`
+                            }
+                            onClick={() => onChangeConfig((prev) => ({ ...prev, pilotSpeedTier: tier }))}
+                            className={`h-4.5 rounded px-1 text-[8px] font-mono font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              config.pilotSpeedTier === tier
+                                ? tier === 8
+                                  ? 'bg-cyan-400 text-stone-950'
+                                  : 'bg-sky-400 text-stone-950'
+                                : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            {tier}x
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          title="Bật/tắt Nhảy Không Gian tự do khi giữ Shift tăng tốc (Phím V)"
+                          onClick={() =>
+                            onChangeConfig((prev) => ({
+                              ...prev,
+                              pilotHyperJumpEnabled: !prev.pilotHyperJumpEnabled,
+                            }))
+                          }
+                          className={`inline-flex h-4.5 items-center gap-0.5 rounded border px-1 text-[8px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            config.pilotHyperJumpEnabled
+                              ? 'border-violet-300 bg-violet-400 text-stone-950 font-semibold'
+                              : 'border-white/15 bg-white/6 text-stone-300 hover:border-violet-400/50 hover:text-white'
+                          }`}
+                        >
+                          <Sparkles className="h-2.5 w-2.5" />
+                          <span>Nhảy</span>
+                        </button>
+                        {onPlayerJumpCommand && (
+                          <div className="relative flex items-center gap-0.5">
+                            {onStartJumpPointPick && (
+                              <button
+                                type="button"
+                                disabled={Boolean(playerJumpTelemetry && playerJumpTelemetry.phase !== 'idle')}
+                                title="Chọn điểm 3D tự do trong không gian rồi xác nhận mở cổng nhảy (Phím J)"
+                                onClick={() => {
+                                  setPilotJumpMenuOpen(false);
+                                  onStartJumpPointPick();
+                                }}
+                                className="inline-flex h-4.5 items-center gap-0.5 rounded border border-sky-400/45 bg-sky-500/18 px-1 text-[8px] font-medium text-sky-100 transition-colors hover:border-sky-300 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                              >
+                                <Crosshair className="h-2.5 w-2.5" />
+                                <span>Điểm 3D</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={Boolean(playerJumpTelemetry && playerJumpTelemetry.phase !== 'idle' && playerJumpTelemetry.phase !== 'opening')}
+                              title="Chọn điểm đến trước khi mở cổng nhảy không gian lục giác (Phím J)"
+                              onClick={() => {
+                                if (playerJumpTelemetry?.phase === 'opening' && onCancelPlayerJump) {
+                                  onCancelPlayerJump();
+                                  return;
+                                }
+                                const next = !pilotJumpMenuOpen;
+                                setPilotJumpMenuOpen(next);
+                                if (next && onGetJumpTargets) {
+                                  setPilotJumpTargets(onGetJumpTargets());
+                                }
+                              }}
+                              className={`inline-flex h-4.5 items-center gap-0.5 rounded border px-1 text-[8px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                                playerJumpTelemetry?.phase === 'opening'
+                                  ? 'border-rose-400/55 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                                  : pilotJumpMenuOpen
+                                    ? 'border-cyan-300 bg-cyan-400 text-stone-950 font-semibold'
+                                    : 'border-violet-400/45 bg-violet-500/18 text-violet-100 hover:border-violet-300'
+                              }`}
+                            >
+                              <Hexagon className="h-2.5 w-2.5" />
+                              <span>
+                                {playerJumpTelemetry?.phase === 'opening'
+                                  ? 'Hủy cổng'
+                                  : playerJumpTelemetry && playerJumpTelemetry.phase !== 'idle'
+                                    ? 'Đang nhảy...'
+                                    : 'Cổng (J)'}
+                              </span>
+                            </button>
+                            {pilotJumpMenuOpen && (
+                              <div className="absolute right-0 bottom-6 z-50 w-64 rounded-lg border border-violet-400/45 bg-[#090c12]/96 p-2 text-left text-[11px] space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold text-violet-200">Cổng nhảy lục giác</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPilotJumpMenuOpen(false)}
+                                    className="text-stone-400 hover:text-white"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {(
+                                    [
+                                      { preset: 'forward', label: 'Phía trước' },
+                                      { preset: 'near_bh', label: 'Gần hố đen' },
+                                      { preset: 'deep_space', label: 'Không gian sâu' },
+                                      { preset: 'random', label: 'Ngẫu nhiên' },
+                                    ] as const
+                                  ).map((p) => (
+                                    <button
+                                      key={p.preset}
+                                      type="button"
+                                      onClick={() => {
+                                        setPilotJumpMenuOpen(false);
+                                        onPlayerJumpCommand({ kind: 'preset', preset: p.preset });
+                                      }}
+                                      className="rounded border border-violet-400/35 bg-violet-500/12 px-1.5 py-1 text-[10px] text-violet-100 hover:bg-violet-500/28 whitespace-nowrap"
+                                    >
+                                      {p.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {onStartJumpPointPick && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPilotJumpMenuOpen(false);
+                                      onStartJumpPointPick();
+                                    }}
+                                    className="w-full flex items-center justify-center gap-1 rounded border border-sky-400/50 bg-sky-500/18 py-1 text-[10px] font-medium text-sky-100 hover:bg-sky-500/30"
+                                  >
+                                    <Crosshair className="h-3 w-3" />
+                                    <span>Chọn điểm 3D</span>
+                                  </button>
+                                )}
+                                {pilotJumpTargets.length > 0 && (
+                                  <div className="max-h-36 overflow-y-auto rounded border border-white/10 bg-[#0d1119] divide-y divide-white/5">
+                                    {pilotJumpTargets.map((tgt) => (
+                                      <button
+                                        key={tgt.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setPilotJumpMenuOpen(false);
+                                          onPlayerJumpCommand({
+                                            kind: 'entity',
+                                            entityType: tgt.entityType,
+                                            id: tgt.id,
+                                            label: tgt.label,
+                                            pos: tgt.pos,
+                                          });
+                                        }}
+                                        className="w-full flex items-center justify-between gap-2 px-2 py-1 text-left text-[10px] hover:bg-white/[0.06]"
+                                      >
+                                        <span className="truncate text-stone-200">{tgt.label}</span>
+                                        <span className="font-mono tabular-nums text-sky-300 shrink-0">
+                                          {tgt.distance}u
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          title="Dừng hẳn tàu tại chỗ (Phím X)"
+                          onClick={onStopPilotShip}
+                          className="inline-flex h-4.5 items-center gap-0.5 rounded border border-rose-400/40 bg-rose-500/20 px-1 text-[8px] font-medium text-rose-100 transition-colors hover:bg-rose-500/35 whitespace-nowrap shrink-0"
+                        >
+                          <Square className="h-2 w-2 fill-current" />
+                          <span>Dừng</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        title="Thu gọn bảng tàu về bên phải"
+                        onClick={() => setPilotPanelHidden(true)}
+                        className="inline-flex h-4.5 items-center rounded border border-white/15 bg-white/8 px-1 text-[9px] text-stone-300 transition-colors hover:bg-white/15 hover:text-white"
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectAutoSpin(false);
+                          onSetPilotInspectAutoSpin?.(false);
+                          onChangeConfig((prev) => ({
+                            ...prev,
+                            pilotMode: false,
+                            pilotInspect360: false,
+                            pilotInspectThrottle: 0,
+                          }));
+                        }}
+                        className="inline-flex h-4.5 items-center gap-0.5 rounded border border-white/15 bg-white/8 px-1.5 text-[9px] font-medium text-stone-300 transition-colors hover:bg-white/15 hover:text-white whitespace-nowrap shrink-0"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                        <span>Thoát</span>
+                      </button>
+                    </div>
+
+                    {/* Row 2: Escort Formation, Weapons & Ion Cannon Graphics */}
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      <div className="flex items-center gap-0.5 rounded border border-indigo-400/25 bg-indigo-950/20 p-0.5">
+                        <button
+                          type="button"
+                          title="Bật/tắt tàu hộ tống đi kèm tàu bạn (mặc định tắt)"
+                          onClick={() =>
+                            onChangeConfig((prev) => {
+                              const nextEnabled = !prev.pilotEscortsEnabled;
+                              return {
+                                ...prev,
+                                pilotEscortsEnabled: nextEnabled,
+                                pilotFiveBeamPortal: nextEnabled ? prev.pilotFiveBeamPortal : false,
+                              };
+                            })
+                          }
+                          className={`cursor-pointer h-4.5 rounded px-1.5 text-[8px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            config.pilotEscortsEnabled
+                              ? 'bg-indigo-400 text-stone-950'
+                              : 'bg-white/5 text-stone-400 hover:bg-white/10 hover:text-stone-200'
+                          }`}
+                        >
+                          {config.pilotEscortsEnabled ? 'Hộ tống: Bật' : 'Hộ tống: Tắt'}
+                        </button>
+                        {config.pilotEscortsEnabled && (
+                          <button
+                            type="button"
+                            title="Mở cổng không gian đặc biệt bằng tối đa 5 tàu hộ tống bắn tia laze tụ hội xé mặt phẳng lục giác"
+                            onClick={() =>
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                pilotFiveBeamPortal: !prev.pilotFiveBeamPortal,
+                              }))
+                            }
+                            className={`cursor-pointer h-4.5 rounded border px-1.5 text-[8px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              config.pilotFiveBeamPortal
+                                ? 'border-violet-300 bg-violet-500 text-white'
+                                : 'border-violet-400/35 bg-violet-950/40 text-violet-200 hover:bg-violet-800/40'
+                            }`}
+                          >
+                            {config.pilotFiveBeamPortal ? 'Cổng 5 tia: Bật' : 'Cổng 5 tia: Tắt'}
+                          </button>
+                        )}
+                        <span className="px-0.5 text-[8px] font-semibold text-sky-300/80 whitespace-nowrap">
+                          (T)
+                        </span>
+                        {(
+                          [
+                            { id: 'arrow', label: 'Mũi tên' },
+                            { id: 'diamond', label: 'Kim cương' },
+                            { id: 'ring', label: 'Vòng tròn' },
+                            { id: 'columns', label: 'Song song' },
+                            { id: 'wall', label: 'Bức tường' },
+                          ] as Array<{ id: PilotEscortFormation; label: string }>
+                        ).map((fmt) => (
+                          <button
+                            key={fmt.id}
+                            type="button"
+                            title={`Đội hình hộ tống: ${fmt.label} (Phím T để chuyển)`}
+                            onClick={() =>
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                pilotEscortFormation: fmt.id,
+                              }))
+                            }
+                            className={`h-4.5 rounded px-1 text-[8px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              config.pilotEscortFormation === fmt.id
+                                ? 'bg-indigo-400 text-stone-950 font-semibold'
+                                : 'text-stone-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-0.5">
+                        {(
+                          [
+                            { id: 'plasma_cannon', keyNum: '1', label: 'Plasma', icon: Zap },
+                            { id: 'missile_salvo', keyNum: '2', label: 'Tên lửa', icon: Rocket },
+                            { id: 'ion_beam', keyNum: '3', label: 'Ion', icon: Crosshair },
+                            { id: 'nova_bomb', keyNum: '4', label: 'Nova', icon: Flame },
+                            { id: 'black_hole_orb', keyNum: '5', label: 'Hố đen', icon: Orbit },
+                            { id: 'magnetic_sphere', keyNum: '6', label: 'Từ trường', icon: Magnet },
+                          ] as Array<{ id: PilotWeaponMode; keyNum: string; label: string; icon: typeof Zap }>
+                        ).map((w) => {
+                          const Icon = w.icon;
+                          const active = config.pilotWeaponMode === w.id;
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() =>
+                                onChangeConfig((prev) => ({ ...prev, pilotWeaponMode: w.id }))
+                              }
+                              className={`inline-flex h-4.5 items-center gap-0.5 rounded border px-1 text-[9px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                active
+                                  ? 'border-amber-400 bg-amber-400 text-stone-950'
+                                  : 'border-white/12 bg-white/6 text-stone-200 hover:border-amber-400/50 hover:text-white'
+                              }`}
+                            >
+                              <Icon className="h-2.5 w-2.5" />
+                              <span>
+                                {w.keyNum}.{w.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        {config.pilotWeaponMode === 'magnetic_sphere' && (
+                          <div className="relative flex items-center gap-0.5 rounded border border-fuchsia-400/40 bg-fuchsia-500/12 px-1 py-0.5 text-[9px] text-fuchsia-100 whitespace-nowrap shrink-0">
+                            <button
+                              type="button"
+                              onClick={onLockNearestMagTarget}
+                              title="Chuyển khóa mục tiêu (hành tinh / hạm đội / trạm) theo khoảng cách (Phím L)"
+                              className="inline-flex items-center gap-0.5 hover:text-white"
+                            >
+                              <Crosshair className="h-2.5 w-2.5 text-fuchsia-300" />
+                              <span className="max-w-[92px] truncate">
+                                {playerJumpTelemetry?.lockedTargetLabel ?? 'Khóa (L)'}
+                              </span>
+                            </button>
+                            {onGetJumpTargets && onSelectMagTarget && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = !pilotLockMenuOpen;
+                                  if (next) {
+                                    const all = onGetJumpTargets();
+                                    setPilotLockTargets(all);
+                                  }
+                                  setPilotLockMenuOpen(next);
+                                }}
+                                title="Chọn khóa mục tiêu (hành tinh, sao, hố đen, hạm đội hoặc trạm)"
+                                className="text-fuchsia-300 hover:text-white"
+                              >
+                                <ChevronDown className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                            {playerJumpTelemetry?.lockedTargetLabel && onClearMagTargetLock && (
+                              <button
+                                type="button"
+                                onClick={onClearMagTargetLock}
+                                title="Bỏ khóa mục tiêu"
+                                className="text-fuchsia-300 hover:text-white"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                            {pilotLockMenuOpen && onSelectMagTarget && (
+                              <div
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onWheel={(e) => e.stopPropagation()}
+                                className="cosmos-scroll absolute bottom-full right-0 z-[120] mb-2 w-72 max-w-[calc(100vw-24px)] max-h-[min(60vh,420px)] overflow-y-auto rounded-lg border border-fuchsia-400/45 bg-[#090c12] px-1.5 pb-1.5 shadow-2xl"
+                              >
+                                <div className="sticky top-0 z-10 mb-1 flex items-center justify-between border-b border-white/10 bg-[#090c12] px-1.5 pb-1 pt-1.5 text-[10px] font-semibold text-fuchsia-200">
+                                  <span>Chọn mục tiêu khóa ({pilotLockTargets.length})</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPilotLockMenuOpen(false)}
+                                    className="text-slate-400 hover:text-white"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                {pilotLockTargets.length === 0 ? (
+                                  <div className="px-2 py-2 text-[10px] text-slate-400">
+                                    Chưa có mục tiêu khả dụng.
+                                  </div>
+                                ) : (
+                                  <div className="space-y-0.5">
+                                    {pilotLockTargets.map((t) => (
+                                      <button
+                                        key={t.id}
+                                        type="button"
+                                        onClick={() => {
+                                          onSelectMagTarget(t.id);
+                                          setPilotLockMenuOpen(false);
+                                        }}
+                                        className="flex w-full items-center justify-between rounded px-1.5 py-1 text-left text-[10px] text-slate-100 hover:bg-fuchsia-500/25"
+                                      >
+                                        <span className="flex min-w-0 items-center gap-1">
+                                          <span
+                                            className={`shrink-0 rounded px-1 py-0.5 text-[8px] font-semibold ${
+                                              t.entityType === 'fleet'
+                                                ? 'bg-rose-500/25 text-rose-200'
+                                                : t.entityType === 'station'
+                                                  ? 'bg-amber-500/25 text-amber-200'
+                                                  : t.entityType === 'blackhole'
+                                                    ? 'bg-purple-500/25 text-purple-200'
+                                                    : 'bg-sky-500/25 text-sky-200'
+                                            }`}
+                                          >
+                                            {t.entityType === 'fleet'
+                                              ? 'HĐ'
+                                              : t.entityType === 'station'
+                                                ? 'Trạm'
+                                                : t.entityType === 'blackhole'
+                                                  ? 'HĐen'
+                                                  : t.entityType === 'star'
+                                                    ? 'Sao'
+                                                    : 'HT'}
+                                          </span>
+                                          <span className="truncate">{t.label}</span>
+                                        </span>
+                                        <span className="ml-1.5 shrink-0 font-mono text-[9px] text-slate-400">
+                                          {t.distance}u
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={onTriggerPilotAttack}
+                          className="inline-flex h-4.5 items-center gap-0.5 rounded border border-rose-400/70 bg-rose-500 px-1.5 text-[9px] font-semibold text-white transition-colors hover:bg-rose-400 whitespace-nowrap shrink-0"
+                        >
+                          <Crosshair className="h-2.5 w-2.5" />
+                          <span>Bắn</span>
+                        </button>
+
+                        <span className="px-0.5 text-[9px] font-mono tabular-nums text-stone-300 whitespace-nowrap">
+                          Hạ <strong className="text-cyan-300">{playerKills}</strong>/<strong className="text-amber-300">{playerPlanetsDestroyed}</strong>
+                        </span>
+                      </div>
+
+                      <div
+                        aria-label="ION CANNON GRAPHICS"
+                        className="flex items-center gap-0.5 rounded border border-cyan-400/30 bg-cyan-950/35 px-1 py-0.5"
+                      >
+                        <span className="mr-0.5 font-mono text-[8px] font-semibold uppercase tracking-wider text-cyan-300 whitespace-nowrap shrink-0">
+                          ION
+                        </span>
+                        {ION_CANNON_TIER_OPTIONS.map((opt) => {
+                          const active = config.ionCannonGraphics === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              title={`Cấp ${opt.level} · ${opt.label}: ${opt.summary}`}
+                              onClick={() => {
+                                saveIonCannonGraphicsTier(opt.id);
+                                onChangeConfig((prev) => ({ ...prev, ionCannonGraphics: opt.id }));
+                              }}
+                              className={`h-4 rounded border px-1 font-mono text-[8px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                active
+                                  ? 'border-cyan-300 bg-cyan-400 text-stone-950'
+                                  : 'border-white/12 bg-white/5 text-stone-300 hover:border-cyan-400/50 hover:text-white'
+                              }`}
+                            >
+                              {opt.level}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              </div>
+            </div>
+          )}
+
+          {/* Dedicated Streamlined Quick-Options Section (Always Open on Right Side of Dock) */}
+          <aside
+            aria-label="Tùy chọn chế độ và góc nhìn"
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="pointer-events-auto shrink-0 rounded-lg border border-white/14 bg-[#0b090d]/94 px-2 py-1.5 shadow-2xl"
+          >
+            <div className="mb-1 flex items-center justify-between gap-2 border-b border-white/10 pb-0.5">
+              <span className="text-[10px] font-semibold tracking-wide text-amber-300/90 whitespace-nowrap">
+                Tùy chọn
+              </span>
+              <span className="font-mono text-[9px] text-stone-400 whitespace-nowrap">
+                {config.pilotMode
+                  ? 'Lái tàu'
+                  : config.freeCameraMode
+                    ? 'Cam tự do'
+                    : 'Khóa tâm'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div className="flex w-[116px] flex-col gap-1">
+                {playerJumpTelemetry && playerJumpTelemetry.phase !== 'idle' && (
+                  <div className="fixed top-20 left-1/2 z-40 -translate-x-1/2 w-72 rounded-lg border border-violet-400/55 bg-[#090c12]/95 px-3.5 py-2 text-center">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-violet-100">
+                      <span className="truncate">{playerJumpTelemetry.label || 'Đang mở cổng lục giác'}</span>
+                      {onCancelPlayerJump && (
+                        <button
+                          type="button"
+                          onClick={onCancelPlayerJump}
+                          className="rounded border border-rose-400/45 bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/35 shrink-0"
+                        >
+                          Hủy
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full rounded bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-sky-400 via-violet-400 to-cyan-300 transition-all duration-150"
+                        style={{
+                          width: `${Math.round(Math.min(1, Math.max(0, playerJumpTelemetry.progress)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {onEnterStation && (
+                  <button
+                    type="button"
+                    title="Triển khai hoặc điều khiển Trạm Không Gian Cá Nhân (Phím O)"
+                    onClick={onEnterStation}
+                    className={`inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      stationDestroyed
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-100 hover:border-rose-400'
+                        : stationDeployed
+                          ? 'border-sky-400/60 bg-sky-500/20 text-sky-100 hover:border-sky-400'
+                          : 'border-sky-400/30 bg-sky-500/10 text-sky-200 hover:border-sky-400/65 hover:text-white'
+                    }`}
+                  >
+                    <Shield className="h-2.5 w-2.5 shrink-0" />
+                    <span>
+                      {stationDestroyed
+                        ? 'Trạm đã phá hủy'
+                        : stationDeployed
+                          ? 'Trạm đang trực (O)'
+                          : 'Trạm (O)'}
+                    </span>
+                  </button>
+                )}
+                {stationDestroyed && onRebuildStation && (
+                  <button
+                    type="button"
+                    title="Tái tạo thủ công Trạm Không Gian"
+                    onClick={onRebuildStation}
+                    className="inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border border-sky-400/70 bg-sky-500/25 px-1.5 text-[10px] font-semibold text-sky-50 hover:bg-sky-500/40 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5 shrink-0" />
+                    <span>Tái tạo trạm</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  title="Bật/tắt chế độ lái tàu vũ trụ tấn công hành tinh (Phím P)"
+                  onClick={() => {
+                    if (!config.pilotMode && !dockCollapsed) {
+                      onToggleDock();
+                    }
+                    setInspectAutoSpin(false);
+                    onSetPilotInspectAutoSpin?.(false);
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      pilotMode: !prev.pilotMode,
+                      pilotInspect360: false,
+                      pilotInspectThrottle: 0,
+                      freeCameraMode: !prev.pilotMode ? false : prev.freeCameraMode,
+                      starMoveMode: !prev.pilotMode ? false : prev.starMoveMode,
+                      clickSpawnMode: !prev.pilotMode ? 'off' : prev.clickSpawnMode,
+                    }));
+                  }}
+                  className={`inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    config.pilotMode
+                      ? 'border-amber-400 bg-amber-400 text-stone-950'
+                      : 'border-white/12 bg-white/6 text-stone-200 hover:border-amber-400/50 hover:text-white'
+                  }`}
+                >
+                  <Rocket className="h-2.5 w-2.5 shrink-0" />
+                  <span>{config.pilotMode ? 'Đang lái' : 'Lái tàu (P)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  title="Bật/tắt chế độ góc nhìn tự do không khóa vào tâm (Phím F)"
+                  onClick={() => {
+                    setInspectAutoSpin(false);
+                    onSetPilotInspectAutoSpin?.(false);
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      freeCameraMode: !prev.freeCameraMode,
+                      pilotMode: !prev.freeCameraMode ? false : prev.pilotMode,
+                      pilotInspect360: !prev.freeCameraMode ? false : prev.pilotInspect360,
+                      pilotInspectThrottle: !prev.freeCameraMode ? 0 : prev.pilotInspectThrottle,
+                    }));
+                  }}
+                  className={`inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    config.freeCameraMode
+                      ? 'border-sky-400 bg-sky-400 text-stone-950'
+                      : 'border-white/12 bg-white/6 text-stone-300 hover:border-sky-400/50 hover:text-white'
+                  }`}
+                >
+                  <Compass className="h-2.5 w-2.5 shrink-0" />
+                  <span>{config.freeCameraMode ? 'Cam tự do' : 'Khóa tâm'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  title="Bật/tắt đường quỹ đạo bay của các hành tinh"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      showOrbitPath: !prev.showOrbitPath,
+                    }))
+                  }
+                  className={`inline-flex h-5.5 w-full items-center justify-center gap-1 rounded border px-1.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    config.showOrbitPath
+                      ? 'border-amber-400 bg-amber-400 text-stone-950'
+                      : 'border-white/12 bg-white/6 text-stone-300 hover:border-amber-400/50 hover:text-white'
+                  }`}
+                >
+                  <Orbit className="h-2.5 w-2.5 shrink-0" />
+                  <span>Quỹ đạo: {config.showOrbitPath ? 'Bật' : 'Tắt'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col items-center gap-0.5 border-l border-white/10 pl-1.5">
+                <button
+                  type="button"
+                  title={config.pilotMode ? 'Quay lên (W)' : config.freeCameraMode ? 'Ngước lên' : 'Xoay lên'}
+                  aria-label="Xoay lên"
+                  onPointerDown={() => startCameraHold('up')}
+                  onPointerUp={stopCameraHold}
+                  onPointerLeave={stopCameraHold}
+                  onPointerCancel={stopCameraHold}
+                  className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    title={config.pilotMode ? 'Quay sang trái (A)' : config.freeCameraMode ? 'Quay sang trái' : 'Xoay sang trái'}
+                    aria-label="Xoay sang trái"
+                    onPointerDown={() => startCameraHold('left')}
+                    onPointerUp={stopCameraHold}
+                    onPointerLeave={stopCameraHold}
+                    onPointerCancel={stopCameraHold}
+                    className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title={config.pilotMode ? 'Dừng tàu' : followingLabel ? 'Dừng theo dõi' : 'Về góc nhìn mẫu'}
+                    aria-label={config.pilotMode ? 'Dừng tàu' : followingLabel ? 'Dừng theo dõi' : 'Về góc nhìn mẫu'}
+                    onClick={() => {
+                      if (config.pilotMode) {
+                        onStopPilotShip();
+                      } else if (followingLabel) {
+                        onStopFollowing();
+                      } else {
+                        onSelectPreset('reference');
+                      }
+                    }}
+                    className={`flex h-5.5 w-5.5 items-center justify-center rounded border text-[10px] font-semibold transition-colors ${
+                      config.pilotMode || followingLabel
+                        ? 'border-rose-400/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/35'
+                        : 'border-white/12 bg-white/6 text-amber-300 hover:bg-white/15'
+                    }`}
+                  >
+                    {config.pilotMode || followingLabel ? (
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    ) : (
+                      <RotateCcw className="h-2.5 w-2.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    title={config.pilotMode ? 'Quay sang phải (D)' : config.freeCameraMode ? 'Quay sang phải' : 'Xoay sang phải'}
+                    aria-label="Xoay sang phải"
+                    onPointerDown={() => startCameraHold('right')}
+                    onPointerUp={stopCameraHold}
+                    onPointerLeave={stopCameraHold}
+                    onPointerCancel={stopCameraHold}
+                    className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
+                  >
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  title={config.pilotMode ? 'Quay xuống (S)' : config.freeCameraMode ? 'Cúi xuống' : 'Xoay xuống'}
+                  aria-label="Xoay xuống"
+                  onPointerDown={() => startCameraHold('down')}
+                  onPointerUp={stopCameraHold}
+                  onPointerLeave={stopCameraHold}
+                  onPointerCancel={stopCameraHold}
+                  className="flex h-5.5 w-5.5 items-center justify-center rounded border border-white/12 bg-white/6 text-stone-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 hover:text-white active:bg-amber-500 active:text-stone-950"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+
+                {(config.freeCameraMode || config.pilotMode) && (
+                  <div className="mt-0.5 flex w-full items-center gap-0.5 border-t border-white/10 pt-0.5">
+                    <button
+                      type="button"
+                      title="Bay tiến tới"
+                      onPointerDown={() => startCameraHold('forward')}
+                      onPointerUp={stopCameraHold}
+                      onPointerLeave={stopCameraHold}
+                      onPointerCancel={stopCameraHold}
+                      className="flex h-4.5 flex-1 items-center justify-center rounded border border-white/12 bg-white/6 px-1 text-[9px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 whitespace-nowrap"
+                    >
+                      Tiến
+                    </button>
+                    <button
+                      type="button"
+                      title={config.pilotMode ? 'Lùi / Phanh' : 'Bay lùi lại'}
+                      onPointerDown={() => startCameraHold('backward')}
+                      onPointerUp={stopCameraHold}
+                      onPointerLeave={stopCameraHold}
+                      onPointerCancel={stopCameraHold}
+                      className="flex h-4.5 flex-1 items-center justify-center rounded border border-white/12 bg-white/6 px-1 text-[9px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 whitespace-nowrap"
+                    >
+                      Lùi
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
+
+      {config.pilotMode && shipDesignOpen && (
+        <ShipDesignPanel
+          slot={config.pilotShipClass === 'fortress' ? 'fortress' : 'cruiser'}
+          design={
+            config.pilotShipClass === 'fortress'
+              ? config.playerShipDesigns?.fortress ?? DEFAULT_PLAYER_SHIP_DESIGNS.fortress
+              : config.playerShipDesigns?.cruiser ?? DEFAULT_PLAYER_SHIP_DESIGNS.cruiser
+          }
+          onChange={(next) =>
+            onChangePlayerShipDesign(
+              config.pilotShipClass === 'fortress' ? 'fortress' : 'cruiser',
+              next,
+            )
+          }
+          onClose={() => setShipDesignOpen(false)}
+          tone="amber"
+          className={`fixed right-2.5 z-50 sm:right-3.5 ${
+            config.pilotInspect360
+              ? 'top-14 max-h-[min(420px,calc(100vh-260px))]'
+              : 'bottom-24 max-h-[min(430px,calc(100vh-112px))] sm:bottom-28'
+          }`}
+        />
+      )}
     </div>
   );
 }
+
+export const BlackHoleHUD = memo(BlackHoleHUDImpl);
